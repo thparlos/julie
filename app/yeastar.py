@@ -1,6 +1,7 @@
 """Client Yeastar P-Series Cloud (API v1.0, CDR v2.0), repris du connecteur v0.5."""
 import re
 import threading
+from urllib.parse import urljoin
 from time import monotonic
 
 import httpx
@@ -69,7 +70,8 @@ class Client:
     def lire(self, chemin: str, **params) -> tuple[int | None, dict]:
         """Lecture brute : (errcode, corps), sans lever d'erreur sur un errcode non nul."""
         params["access_token"] = self.jeton_valide()
-        url = chemin if chemin.startswith("/") else str(self.http.base_url) + chemin
+        # urljoin : un chemin absolu (/openapi/v2.0/...) remplace /openapi/v1.0/ au lieu de s'y ajouter
+        url = urljoin(str(self.http.base_url), chemin)
         try:
             r = self.http.get(url, params=params)
             corps = r.json()
