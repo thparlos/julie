@@ -9,7 +9,7 @@ sys.path.insert(0, str(__import__("pathlib").Path(__file__).resolve().parents[1]
 import logging
 mails = []
 import emails
-emails.envoyer = lambda to, sujet, texte: mails.append((to, sujet, texte))
+emails.envoyer = lambda to, sujet, texte, bouton=None: mails.append((to, sujet, texte))
 import yeastar, collecte
 
 class FauxClient:
@@ -102,6 +102,27 @@ with TestClient(main.app) as app:
     TestClient(main.app).post("/lien-magique", data={"email": "claire@hotel.test"})
     lm = re.search(r"/lien/\S+", mails[-1][2]).group(0); t = TestClient(main.app)
     ok(t.get(lm, follow_redirects=False).status_code == 303 and t.get(lm, follow_redirects=False).status_code == 400, "lien magique à usage unique")
+    # 8b. Mot de passe oublié : lien à usage unique, refusé par /lien, l'ancien mot de passe ne marche plus
+    n = len(mails); TestClient(main.app).post("/mot-de-passe-oublie", data={"email": "inconnu@nulle.part"})
+    ok(len(mails) == n, "mot de passe oublié : rien n'est envoyé à une adresse inconnue")
+    r = TestClient(main.app).post("/mot-de-passe-oublie", data={"email": "Claire@Hotel.test"})
+    ok("Vérifiez votre boîte mail" in r.text and mails[-1][0] == "claire@hotel.test", "mot de passe oublié : e-mail envoyé")
+    rl = re.search(r"/reinitialiser/\S+", mails[-1][2]).group(0); t = TestClient(main.app)
+    ok(t.get(rl.replace("/reinitialiser/", "/lien/"), follow_redirects=False).status_code == 400, "jeton de réinitialisation refusé par /lien")
+    ok("claire@hotel.test" in t.get(rl).text, "page nouveau mot de passe")
+    ok("10 caractères" in t.post(rl, data={"mot_de_passe": "court"}).text, "mot de passe trop court refusé")
+    r = t.post(rl, data={"mot_de_passe": "nouveaumotdepasse"}, follow_redirects=False)
+    ok(r.status_code == 303 and t.get("/compte").status_code == 200, "nouveau mot de passe enregistré, connecté")
+    ok(t.get(rl).status_code == 400, "lien de réinitialisation à usage unique")
+    c2 = TestClient(main.app)
+    ok("incorrect" in c2.post("/connexion", data={"email": "claire@hotel.test", "mot_de_passe": "motdepasse1"}).text, "ancien mot de passe refusé")
+    ok(c2.post("/connexion", data={"email": "claire@hotel.test", "mot_de_passe": "nouveaumotdepasse"}, follow_redirects=False).status_code == 303, "nouveau mot de passe accepté")
+    ok("Mot de passe oublié" in TestClient(main.app).get("/connexion").text and TestClient(main.app).get("/mot-de-passe-oublie").status_code == 200, "lien « mot de passe oublié » sur la connexion")
+    # 8c. Mise en forme des e-mails (texte + HTML avec bouton)
+    m = emails.composer("a@b.test", "Sujet", f"Bonjour <toi>,\n\nCliquez :\n{main.config.URL}/lien/abc\n\nMerci.", "Me connecter")
+    corps = m.get_body(("html",)).get_content(); texte = m.get_body(("plain",)).get_content()
+    ok("Me connecter" in corps and f'href="{main.config.URL}/lien/abc"' in corps and "&lt;toi&gt;" in corps, "e-mail HTML : bouton et texte échappé")
+    ok("/lien/abc" in texte and m["Message-ID"] and m["Date"], "e-mail texte, Date et Message-ID")
     for p in ["/", f"/h/{hid}", f"/h/{hid}/standard", f"/h/{hid}/membres", f"/h/{hid}/integration", "/compte", f"/h/{hid}?periode=jour"]:
         ok(dir_.get(p).status_code == 200, f"page {p}")
     # 9. Transferts (reprise de la recette du labo) : Réception décroche puis transfère au Spa

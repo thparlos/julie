@@ -16,9 +16,9 @@ CHIFFREMENT = _obligatoire("JULIE_CHIFFREMENT")    # clé Fernet des secrets Yea
 HMAC = _obligatoire("JULIE_HMAC")                  # empreinte des numéros appelants
 URL = os.getenv("JULIE_URL", "http://127.0.0.1:8000").rstrip("/")
 
-SMTP_HOTE = os.getenv("JULIE_SMTP_HOTE", "")       # ex. smtp.tem.scw.cloud
-SMTP_PORT = int(os.getenv("JULIE_SMTP_PORT", "587"))
-SMTP_UTILISATEUR = os.getenv("JULIE_SMTP_UTILISATEUR", "")
+SMTP_HOTE = os.getenv("JULIE_SMTP_HOTE", "")       # OVH : ssl0.ovh.net
+SMTP_PORT = int(os.getenv("JULIE_SMTP_PORT", "465"))  # 465 = SSL direct, 587 = STARTTLS
+SMTP_UTILISATEUR = os.getenv("JULIE_SMTP_UTILISATEUR", "")  # adresse complète, ex. noreply@callplot.io
 SMTP_MOT_DE_PASSE = os.getenv("JULIE_SMTP_MOT_DE_PASSE", "")
 EXPEDITEUR = os.getenv("JULIE_EXPEDITEUR", "Julie <noreply@example.invalid>")
 

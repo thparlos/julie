@@ -10,6 +10,7 @@
     <input type="hidden" name="suite" value="{{ suite }}">
     <label class="champ">Adresse e-mail<input type="email" name="email" value="{{ email or '' }}" required autocomplete="email"></label>
     <label class="champ">Mot de passe<input type="password" name="mot_de_passe" required autocomplete="current-password"></label>
+    <p class="discret" style="margin:0"><a href="/mot-de-passe-oublie">Mot de passe oublié ?</a></p>
     <button class="btn">Se connecter</button>
   </form>
   <form method="post" action="/lien-magique" class="ligne">
