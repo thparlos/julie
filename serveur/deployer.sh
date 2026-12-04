@@ -60,6 +60,16 @@ $JULIE_DOMAINE {
     reverse_proxy 127.0.0.1:8000
 }
 FIN
+case "$JULIE_DOMAINE" in
+  www.*|*.scw.cloud) ;;
+  *) cat >> /etc/caddy/Caddyfile <<FIN
+
+www.$JULIE_DOMAINE {
+    redir https://$JULIE_DOMAINE{uri} permanent
+}
+FIN
+  ;;
+esac
 if [ -n "$JULIE_ANCIEN_DOMAINE" ] && [ "$JULIE_ANCIEN_DOMAINE" != "$JULIE_DOMAINE" ]; then
   cat >> /etc/caddy/Caddyfile <<FIN
 
