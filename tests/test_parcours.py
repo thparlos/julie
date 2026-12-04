@@ -123,4 +123,62 @@ with TestClient(main.app) as app:
     ok(ap == {"Réception → Spa Répondu", "Réception → Spa Messagerie", "Spa Messagerie", "Réception → Spa Abandonné"}, f"parcours et statut final {ap}")
     ch = main.indicateurs.chiffres(marc, hp, "30j"); spa = [s for s in ch["par_service"] if s["nom"] == "Spa"][0]
     ok(ch["test"] and spa["transferts"] == 3 and spa["transferts_decroches"] == 1 and spa["messagerie"] == 2, f"Spa : transferts et messagerie {spa}")
+    # 10. Tableau de bord : 400 appels entrants simulés sur 35 jours, onglets, cache, réglages
+    import random, json, stats
+    from datetime import datetime as _dt, timedelta as _td
+    from zoneinfo import ZoneInfo
+    random.seed(1)
+    maint = _dt.now(ZoneInfo("Europe/Paris")).replace(tzinfo=None)
+    with db.proprio() as c:
+        for i in range(400):
+            d = maint - _td(days=random.uniform(0, 35))
+            d = d.replace(hour=random.choice([2, 8, 9, 10, 11, 14, 15, 17, 18, 21]))
+            if d > maint: d -= _td(days=1)
+            aid = c.execute("insert into appels (hotel_id, connexion_id, uid, debut, type, origine_empreinte, did, statut_final, duree_s, traitement_s) "
+                            "values (%s,%s,%s,%s,'Inbound',%s,%s,'ANSWERED',%s,%s) returning id",
+                            (hp, cxp["id"], f"sim{i}", d, f"emp{random.randint(1, 150)}", random.choice(["0493000010", "0494000020"]),
+                             random.randint(5, 600), random.randint(5, 600))).fetchone()["id"]
+            r1 = random.random() < 0.8; tr = r1 and random.random() < 0.3
+            c.execute("insert into etapes (appel_id, numero, vers_numero, service_id, statut, sonnerie_s, conversation_s, attente_s, messagerie, decroche_humain) "
+                      "values (%s,1,'1001',%s,%s,%s,%s,%s,false,%s)", (aid, sr, "ANSWERED" if r1 else "NO ANSWER", random.randint(2, 50), 60 if r1 else 0, random.choice([0, 0, 20]), r1))
+            if tr:
+                r2 = random.random() < 0.5
+                c.execute("insert into etapes (appel_id, numero, vers_numero, service_id, statut, sonnerie_s, conversation_s, messagerie, decroche_humain) "
+                          "values (%s,2,'1002',%s,%s,8,%s,%s,%s)", (aid, ss, "ANSWERED" if r2 else "VOICEMAIL", 40 if r2 else 0, not r2, r2))
+    res = TestClient(main.app); res.cookies = pre.cookies
+    for onglet in ("telephonie", "transferts", "conversationnel", "multilingue"):
+        ok(pre.get(f"/h/{hp}?onglet={onglet}").status_code == 200, f"onglet {onglet}")
+    st = pre.get(f"/h/{hp}/stats.json?periode=30j").json()
+    cartes = {c["id"]: c for c in st["cartes"]}
+    manquent = [i for i, c in cartes.items() if not c["ok"] and i[:2] in ("te", "tr")]
+    ok(not manquent, f"toutes les cartes Téléphonie et Transferts disponibles (manquent : {manquent})")
+    ok(all(not c["ok"] for i, c in cartes.items() if i[:2] in ("cv", "ml")), "Conversationnel et Multilingue : en attente des synthèses")
+    trs = cartes["tr-services"]["donnees"]
+    ok(trs["objectifs"] == [90, 90], f"objectif par défaut 90 % {trs['objectifs']}")
+    prof = cartes["tel-profil"]["donnees"]
+    ok(prof["nuit"][2] and not prof["nuit"][9] and prof["nuit"][22], "heures de nuit repérées (2h et 22h nuit, 9h journée)")
+    ok(st["contexte"]["services"] == ["Réception", "Spa"] and len(st["contexte"]["numeros"]) == 2, "listes des filtres")
+    f = pre.get(f"/h/{hp}/stats.json?periode=30j&service=Spa&type=tous&comparer=non").json()
+    ok(f["contexte"]["appels"] < st["contexte"]["appels"] and f["contexte"]["comparaison"] is None, "filtre service et sans comparaison")
+    ok(pre.get(f"/h/{hp}/stats.json?du=2026-11-01&au=2026-11-30").status_code == 200, "dates précises")
+    ok(pre.get(f"/h/{hp}/stats.json?du=x&au=y").status_code == 400, "dates invalides refusées")
+    ok(dir_.get(f"/h/{hp}/stats.json").status_code == 403, "stats d'un autre hôtel refusées")
+    # réglages : objectif Spa 70 %, journée 8h-20h
+    with db.proprio() as c: sid = c.execute("select id from services where hotel_id=%s and nom='Spa'", (hp,)).fetchone()["id"]
+    ok(pre.get(f"/h/{hp}/reglages").status_code == 200, "page réglages")
+    r = pre.post(f"/h/{hp}/reglages", data={"objectif_decroche": "85", "jour_debut": "8", "jour_fin": "20", f"service_{sid}": "70"}, follow_redirects=False)
+    ok(r.status_code == 303 and "enregistre=1" in r.headers["location"], "réglages enregistrés")
+    ok("erreur" in pre.post(f"/h/{hp}/reglages", data={"objectif_decroche": "85", "jour_debut": "20", "jour_fin": "8"}, follow_redirects=False).headers["location"], "réglages incohérents refusés")
+    st = pre.get(f"/h/{hp}/stats.json?periode=30j").json(); cartes = {c["id"]: c for c in st["cartes"]}
+    ok(cartes["tr-services"]["donnees"]["objectifs"] == [85, 70], f"objectifs global et Spa {cartes['tr-services']['donnees']['objectifs']}")
+    ok(cartes["tel-profil"]["donnees"]["nuit"][21] and not cartes["tel-profil"]["donnees"]["nuit"][8], "nouvelles heures de journée")
+    # pré-calcul toutes les 10 minutes
+    collecte.precalculer()
+    with db.proprio() as c:
+        nb = c.execute("select count(*) n from stats_cache where hotel_id = %s", (hp,)).fetchone()["n"]
+    ok(nb == 4, f"pré-calcul des 4 périodes ({nb})")
+    ok(pre.get(f"/h/{hp}/stats.json?periode=7j").json()["contexte"]["periode"] == "7 derniers jours", "lecture depuis le cache")
+    with db.web(None) as c:
+        ok(c.execute("select count(*) n from stats_cache").fetchone()["n"] == 0, "cache invisible sans compte (RLS)")
+    json.dumps(st)
 print("Tous les tests sont passés.")

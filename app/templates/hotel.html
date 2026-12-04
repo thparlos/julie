@@ -11,28 +11,27 @@
 </div>
 {% else %}
 {% if derniere and derniere.erreur %}<div class="alerte ko">La dernière collecte a échoué : {{ derniere.erreur }}</div>{% endif %}
-<div class="ligne periodes">
-  {% for k, v in periodes.items() %}<a href="?periode={{ k }}" class="{{ 'actif' if chiffres.periode == k }}">{{ v[0] }}</a>{% endfor %}
-</div>
-{% if chiffres.test %}<div class="alerte att">Aucun appel entrant pour l'instant : les chiffres incluent les appels internes (PBX de test).</div>{% endif %}
-<div class="grille">
-  <div class="tuile"><div class="lib">{{ 'Appels (entrants et internes)' if chiffres.test else 'Appels entrants' }}</div><div class="valeur">{{ chiffres.entrants }}</div></div>
-  <div class="tuile"><div class="lib">Taux de décroché</div><div class="valeur">{{ chiffres.taux ~ ' %' if chiffres.taux is not none else '—' }}</div></div>
-  <div class="tuile"><div class="lib">Appels non décrochés</div><div class="valeur">{{ chiffres.manques }}</div></div>
-  <div class="tuile"><div class="lib">Conversation moyenne</div><div class="valeur">{{ duree(chiffres.conv_moy) }}</div></div>
-</div>
-{% if chiffres.par_service %}
-<div class="carte" style="padding:8px 0">
-  <div style="padding:12px 16px"><h2>Par service · {{ chiffres.libelle|lower }}</h2></div>
-  <div class="tableau"><table>
-    <thead><tr><th>Service</th><th>Appels reçus</th><th>Décrochés</th><th>Transferts reçus</th><th>Transferts décrochés</th><th>Messagerie</th><th>Sonnerie moyenne</th></tr></thead>
-    <tbody>{% for s in chiffres.par_service %}
-      <tr><td><strong>{{ s.nom }}</strong></td><td>{{ s.appels }}</td><td>{{ s.decroches }}</td><td>{{ s.transferts }}</td>
-        <td>{{ s.transferts_decroches }}{% if s.transferts %} / {{ s.transferts }} ({{ (100 * s.transferts_decroches / s.transferts)|round|int }} %){% endif %}</td>
-        <td>{{ s.messagerie }}</td><td>{{ duree(s.sonnerie) }}</td></tr>
-    {% endfor %}</tbody></table></div>
-</div>
-{% endif %}
+<nav class="onglets" aria-label="Onglets du tableau de bord">
+  {% for k, v in onglets.items() %}<a href="?onglet={{ k }}" data-onglet="{{ k }}" class="{{ 'actif' if onglet == k }}"{% if onglet == k %} aria-current="page"{% endif %}>{{ v }}</a>{% endfor %}
+</nav>
+<form class="filtres" id="filtres" aria-label="Filtres">
+  <input type="hidden" name="onglet" value="{{ onglet }}">
+  <label>Période<select name="periode">
+    {% for k, v in periodes.items() %}<option value="{{ k }}"{% if k == '7j' %} selected{% endif %}>{{ v }}</option>{% endfor %}
+    <option value="dates">Dates précises…</option></select></label>
+  <label class="dates" hidden>Du<input type="date" name="du"></label>
+  <label class="dates" hidden>Au<input type="date" name="au"></label>
+  <label>Type d'appel<select name="type"><option value="">Entrants</option><option value="sortants">Sortants</option>
+    <option value="internes">Internes</option><option value="tous">Tous</option></select></label>
+  <label>Service<select name="service"><option value="">Tous</option></select></label>
+  <label>Numéro appelé<select name="numero"><option value="">Tous</option></select></label>
+  <label class="case"><input type="checkbox" name="comparer" value="precedente" checked> Comparer à la période précédente</label>
+</form>
+<div id="etat" class="discret" role="status">Chargement des statistiques…</div>
+<div id="cartes" class="cartes" data-hotel="{{ h.id }}" data-onglet="{{ onglet }}"></div>
+<details id="absentes" class="carte absentes" hidden><summary><strong>Pas encore assez de données</strong> <span class="discret" id="nb-absentes"></span></summary><ul></ul></details>
+
+{% if onglet == 'telephonie' %}
 <div class="carte" style="padding:8px 0">
   <div style="padding:12px 16px" class="ligne"><h2 class="pousse">Derniers appels</h2>
     <span class="discret">{% if derniere %}Mis à jour {{ derniere.fin.strftime('%d/%m à %H:%M') if derniere.fin }}{% endif %}</span></div>
@@ -52,5 +51,8 @@
     </tbody></table></div>
 </div>
 <p class="discret">Les numéros des appelants ne sont pas conservés : « Client #a1f3 » est une empreinte qui permet de repérer les rappels.</p>
+{% endif %}
+<script src="/static/vendor/echarts-6.1.0.min.js"></script>
+<script src="/static/tableau.js"></script>
 {% endif %}
 {% endblock %}

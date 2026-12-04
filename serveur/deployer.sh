@@ -16,7 +16,7 @@ echo "== Environnement Python"
 /opt/julie/venv/bin/pip install -q --upgrade pip
 /opt/julie/venv/bin/pip install -q -r /opt/julie/app/requirements.txt
 echo "== Migrations de la base"
-for f in /opt/julie/db/0002_*.sql; do
+for f in /opt/julie/db/000[2-9]_*.sql; do
   [ -e "$f" ] && psql "$JULIE_DB_PROPRIO" -v ON_ERROR_STOP=1 -q -f "$f"
 done
 echo "== Service systemd"

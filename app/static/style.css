@@ -41,3 +41,27 @@ tr.pris td{color:#6B7774;background:var(--fond)}
 .choix label:has(input:checked){border-color:var(--accent);background:var(--accent-doux)}
 .periodes a{padding:6px 12px;border-radius:999px;border:1px solid var(--bord);text-decoration:none;color:var(--encre);font-size:13px}
 .periodes a.actif{background:var(--encre);color:#fff;border-color:var(--encre)}
+/* tableau de bord */
+.onglets{display:flex;flex-wrap:wrap;gap:4px;border-bottom:1px solid var(--bord)}
+.onglets a{display:flex;align-items:center;min-height:44px;padding:0 16px;text-decoration:none;color:var(--gris);font-weight:600;border-bottom:3px solid transparent;margin-bottom:-1px}
+.onglets a.actif{color:var(--encre);border-bottom-color:#257de0}
+.filtres{display:flex;flex-wrap:wrap;gap:12px;align-items:flex-end}
+.filtres label{display:flex;flex-direction:column;gap:4px;font-size:12px;font-weight:600;color:var(--gris)}
+.filtres label.case{flex-direction:row;align-items:center;gap:8px;min-height:44px;font-size:14px;color:var(--encre)}
+.filtres input[type=date]{min-height:44px;padding:0 10px;border:1px solid #C9D2CF;border-radius:8px;font:inherit}
+.cartes{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,480px),1fr));gap:16px}
+.cartes .carte{padding:20px;gap:10px;min-width:0}
+.cartes .carte.large{grid-column:1/-1}
+.cartes .graphe{width:100%;height:280px}
+.tuiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px}
+.tuiles .tuile{padding:14px}
+.tuiles .valeur{font-size:26px;font-weight:700;color:#191919;font-variant-numeric:tabular-nums}
+.evol{font-size:12px;color:#666;margin-top:4px}.evol .mieux{color:#006c10;font-weight:600}.evol .moins{color:#b42b2c;font-weight:600}
+.legende{display:flex;flex-wrap:wrap;gap:14px;font-size:12px;color:#666}.legende i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:6px;vertical-align:-1px}
+.entonnoir{display:flex;flex-direction:column;gap:8px}
+.entonnoir .barre{display:grid;grid-template-columns:minmax(150px,200px) 1fr 110px;gap:10px;align-items:center;font-size:14px}
+.entonnoir .fond{background:#f1f1f1;border-radius:4px;height:18px}.entonnoir .plein{background:#257de0;height:18px;border-radius:4px;min-width:2px}
+.absentes ul{margin:0;padding-left:18px;display:flex;flex-direction:column;gap:6px;font-size:14px}
+.absentes summary{cursor:pointer;min-height:28px}
+.vide{padding:24px;text-align:center}
+[hidden]{display:none!important}

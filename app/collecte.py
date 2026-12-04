@@ -124,6 +124,17 @@ def _poste(conn, cx, hotel_id, num, nom):
     return None, None
 
 
+def _sortant(row, basic=None) -> bool:
+    return str(row.get("call_type") or (basic or {}).get("call_type") or "").lower() == "outbound"
+
+
+def _externe(row):
+    """Numéro du correspondant externe : l'appelant, ou l'appelé pour un appel sortant."""
+    if _sortant(row):
+        return numero(row.get("call_to"), row.get("call_to_number"))
+    return numero(row.get("call_from"), row.get("call_from_number"))
+
+
 def enregistrer_appel(conn, cx, hotel_id, row, detail):
     uid = row["uid"]
     basic = (detail or {}).get("basic") or {}
@@ -137,8 +148,8 @@ def enregistrer_appel(conn, cx, hotel_id, row, detail):
              traitement_s = excluded.traitement_s
            returning id""",
         (hotel_id, cx["id"], uid, debut, row.get("time"), row.get("call_type") or basic.get("call_type"),
-         securite.empreinte_numero(numero(row.get("call_from"), row.get("call_from_number"))),
-         numero(row.get("call_to"), row.get("call_to_number")), yeastar.did(row),
+         securite.empreinte_numero(_externe(row)),
+         None if _sortant(row, basic) else numero(row.get("call_to"), row.get("call_to_number")), yeastar.did(row),
          row.get("last_status") or basic.get("last_status"),
          entier(row.get("segments")) or len((detail or {}).get("timeline") or []) or None,
          entier(row.get("call_duration")), entier(row.get("routing_duration")),
@@ -227,11 +238,33 @@ def tour():
                      f", erreur : {r['erreur']}" if r["erreur"] else "")
 
 
+def precalculer():
+    """Pré-calcule le tableau de bord (filtres par défaut) de chaque hôtel qui a des appels."""
+    import stats
+    from psycopg.types.json import Jsonb
+    with db.proprio() as conn:
+        hotels = [r["hotel_id"] for r in conn.execute("select distinct hotel_id from appels")]
+    for hid in hotels:
+        try:
+            with db.proprio() as conn:
+                for periode in stats.PERIODES:
+                    v = stats.calculer(conn, hid, periode)
+                    conn.execute("insert into stats_cache (hotel_id, cle, valeur, calcule_le) values (%s, %s, %s, now()) "
+                                 "on conflict (hotel_id, cle) do update set valeur = excluded.valeur, calcule_le = now()",
+                                 (hid, periode, Jsonb(v)))
+        except Exception:                                # noqa: BLE001
+            log.exception("Pré-calcul du tableau de bord en échec (hôtel %s)", hid)
+
+
 def boucle(arret: threading.Event):
+    dernier_calcul = 0.0
     while not arret.is_set():
         try:
             tour()
         except Exception:                                # noqa: BLE001
             log.exception("Tour de collecte en échec")
+        if time.time() - dernier_calcul >= config.STATS_INTERVALLE - 5:
+            precalculer()
+            dernier_calcul = time.time()
         _reveil.wait(config.COLLECTE_INTERVALLE)
         _reveil.clear()

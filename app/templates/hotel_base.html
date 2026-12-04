@@ -6,6 +6,7 @@
   {% if 'consultation' in roles %}<a href="/h/{{ h.id }}" class="{{ 'actif' if menu == 'tableau' }}">Tableau de bord</a>{% endif %}
   {% if 'administration' in roles %}<a href="/h/{{ h.id }}/standard" class="{{ 'actif' if menu == 'standard' }}">Standard téléphonique</a>
   {% elif 'integration' in roles %}<a href="/h/{{ h.id }}/integration" class="{{ 'actif' if menu == 'integration' }}">Standard téléphonique</a>{% endif %}
+  {% if 'administration' in roles %}<a href="/h/{{ h.id }}/reglages" class="{{ 'actif' if menu == 'reglages' }}">Réglages du tableau de bord</a>{% endif %}
   {% if 'administration' in roles %}<a href="/h/{{ h.id }}/membres" class="{{ 'actif' if menu == 'membres' }}">Membres et rôles</a>{% endif %}
   <div class="roles">Vos rôles ici : <strong>{{ roles_libelle }}</strong></div>
 </nav>
