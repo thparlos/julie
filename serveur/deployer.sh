@@ -7,9 +7,11 @@ ICI="$(cd "$(dirname "$0")/.." && pwd)"
 val() { grep -m1 "^$1=" /etc/julie/julie.env | cut -d= -f2- | sed 's/^"//; s/"$//'; }
 JULIE_DB_PROPRIO="$(val JULIE_DB_PROPRIO)"
 JULIE_DOMAINE="$(val JULIE_DOMAINE)"
+JULIE_ANCIEN_DOMAINE="$(val JULIE_ANCIEN_DOMAINE || true)"
 echo "== Copie du code"
 rsync -a --delete --exclude '__pycache__' "$ICI/app/" /opt/julie/app/ 2>/dev/null || { rm -rf /opt/julie/app; cp -r "$ICI/app" /opt/julie/app; }
 mkdir -p /opt/julie/db && cp "$ICI"/db/*.sql /opt/julie/db/
+cp "$ICI"/serveur/tester-email.sh /opt/julie/tester-email.sh
 chown -R root:julie /opt/julie/app && chmod -R g+rX,o-rwx /opt/julie/app
 echo "== Environnement Python"
 [ -d /opt/julie/venv ] || python3 -m venv /opt/julie/venv
@@ -58,6 +60,14 @@ $JULIE_DOMAINE {
     reverse_proxy 127.0.0.1:8000
 }
 FIN
+if [ -n "$JULIE_ANCIEN_DOMAINE" ] && [ "$JULIE_ANCIEN_DOMAINE" != "$JULIE_DOMAINE" ]; then
+  cat >> /etc/caddy/Caddyfile <<FIN
+
+$JULIE_ANCIEN_DOMAINE {
+    redir https://$JULIE_DOMAINE{uri} permanent
+}
+FIN
+fi
 systemctl reload caddy || systemctl restart caddy
 sleep 3
 if curl -fsS http://127.0.0.1:8000/sante >/dev/null; then

@@ -174,7 +174,7 @@ def lien_magique(request: Request, email: str = Form(...), suite: str = Form("/"
         emails.envoyer(email, "Votre lien de connexion à Julie",
                        f"Bonjour,\n\nCliquez sur ce lien pour vous connecter à Julie (valable 20 minutes) :\n"
                        f"{config.URL}/lien/{jeton}?suite={quote(suite)}\n\n"
-                       f"Si vous n'avez rien demandé, ignorez cet e-mail.")
+                       f"Si vous n'avez rien demandé, ignorez cet e-mail.", bouton="Me connecter")
     return message(request, "Vérifiez votre boîte mail",
                    "Si l'adresse est valide, un lien de connexion vient d'être envoyé. Il est valable 20 minutes.")
 
@@ -183,7 +183,7 @@ def lien_magique(request: Request, email: str = Form(...), suite: str = Form("/"
 def lien(request: Request, jeton: str, suite: str = "/"):
     with db.proprio() as c:
         j = c.execute("update jetons_connexion set utilise_le = now() where jeton_hash = %s and utilise_le is null "
-                      "and expire_le > now() returning utilisateur_id",
+                      "and usage <> 'reinitialisation' and expire_le > now() returning utilisateur_id",
                       (securite.empreinte_jeton(jeton),)).fetchone()
         if j:
             c.execute("update utilisateurs set email_verifie_le = coalesce(email_verifie_le, now()) where id = %s",
@@ -192,6 +192,71 @@ def lien(request: Request, jeton: str, suite: str = "/"):
         return message(request, "Lien expiré", "Ce lien n'est plus valable. Demandez-en un nouveau.",
                        "/connexion", "Retour à la connexion", 400)
     return ouvrir_session(j["utilisateur_id"], suite)
+
+
+@app.get("/mot-de-passe-oublie", response_class=HTMLResponse)
+def oubli_page(request: Request, email: str = ""):
+    return page(request, "oubli.html", email=email)
+
+
+@app.post("/mot-de-passe-oublie")
+def oubli(request: Request, email: str = Form(...)):
+    email = email.strip().lower()
+    ip = request.client.host if request.client else "?"
+    if EMAIL_RE.match(email) and securite.limiteur_emails.autorise(f"{ip}|{email}"):
+        with db.proprio() as c:
+            u = c.execute("select id, nom from utilisateurs where lower(email) = %s", (email,)).fetchone()
+            if u:
+                jeton, empreinte = securite.nouveau_jeton()
+                c.execute("insert into jetons_connexion (jeton_hash, utilisateur_id, usage, expire_le) "
+                          "values (%s, %s, 'reinitialisation', now() + interval '1 hour')", (empreinte, u["id"]))
+        if u:
+            emails.envoyer(email, "Réinitialisez votre mot de passe Julie",
+                           f"Bonjour{' ' + u['nom'] if u['nom'] else ''},\n\nVous avez demandé à changer votre mot de "
+                           f"passe Julie. Choisissez-en un nouveau avec ce lien (valable 1 heure) :\n"
+                           f"{config.URL}/reinitialiser/{jeton}\n\n"
+                           f"Si vous n'avez rien demandé, ignorez cet e-mail : votre mot de passe actuel reste valable.",
+                           bouton="Choisir un nouveau mot de passe")
+    return message(request, "Vérifiez votre boîte mail",
+                   "Si un compte existe avec cette adresse, un lien pour choisir un nouveau mot de passe vient "
+                   "d'être envoyé. Il est valable 1 heure. Pensez à regarder dans les indésirables.")
+
+
+def jeton_reinitialisation(c, jeton):
+    return c.execute("select j.utilisateur_id, u.email from jetons_connexion j join utilisateurs u "
+                     "on u.id = j.utilisateur_id where j.jeton_hash = %s and j.usage = 'reinitialisation' "
+                     "and j.utilise_le is null and j.expire_le > now()", (securite.empreinte_jeton(jeton),)).fetchone()
+
+
+def lien_expire(request):
+    return message(request, "Lien expiré", "Ce lien n'est plus valable. Demandez-en un nouveau.",
+                   "/mot-de-passe-oublie", "Mot de passe oublié", 400)
+
+
+@app.get("/reinitialiser/{jeton}", response_class=HTMLResponse)
+def reinitialiser_page(request: Request, jeton: str):
+    with db.proprio() as c:
+        j = jeton_reinitialisation(c, jeton)
+    if not j:
+        return lien_expire(request)
+    return page(request, "reinitialiser.html", jeton=jeton, email=j["email"])
+
+
+@app.post("/reinitialiser/{jeton}")
+def reinitialiser(request: Request, jeton: str, mot_de_passe: str = Form(...)):
+    with db.proprio() as c:
+        j = jeton_reinitialisation(c, jeton)
+        if not j:
+            return lien_expire(request)
+        if len(mot_de_passe) < 10:
+            return page(request, "reinitialiser.html", jeton=jeton, email=j["email"],
+                        erreur="Le mot de passe doit faire au moins 10 caractères.")
+        c.execute("update utilisateurs set mot_de_passe_hash = %s, email_verifie_le = coalesce(email_verifie_le, now()) "
+                  "where id = %s", (securite.hacher_mot_de_passe(mot_de_passe), j["utilisateur_id"]))
+        # Ce lien et les autres liens de réinitialisation en cours ne servent plus
+        c.execute("update jetons_connexion set utilise_le = now() where utilisateur_id = %s "
+                  "and usage = 'reinitialisation' and utilise_le is null", (j["utilisateur_id"],))
+    return ouvrir_session(j["utilisateur_id"], "/")
 
 
 @app.get("/inscription", response_class=HTMLResponse)
@@ -239,7 +304,8 @@ def inscription(request: Request, nom: str = Form(...), email: str = Form(...), 
         c.execute("insert into jetons_connexion (jeton_hash, utilisateur_id, usage, expire_le) "
                   "values (%s, %s, 'verification', now() + interval '3 days')", (empreinte, uid))
     emails.envoyer(email, "Confirmez votre adresse e-mail Julie",
-                   f"Bonjour {nom},\n\nConfirmez votre adresse en cliquant sur ce lien :\n{config.URL}/lien/{jeton}\n")
+                   f"Bonjour {nom},\n\nConfirmez votre adresse en cliquant sur ce lien :\n{config.URL}/lien/{jeton}\n",
+                   bouton="Confirmer mon adresse")
     return ouvrir_session(uid, suite_finale)
 
 
@@ -366,7 +432,8 @@ def inviter_prestataire(request: Request, hid: str, email: str = Form(...)):
                    f"Bonjour,\n\n{moi['nom'] or moi['email']} ({h['nom']}) vous demande de connecter son PBX Yeastar "
                    f"à Julie. Vous aurez le rôle Intégration sur cet hôtel : vous configurez la connexion et les "
                    f"postes, sans accès aux appels ni aux comptes rendus.\n\nAccepter l'invitation (valable 7 jours) :\n"
-                   f"{lien_}\n\nSi vous avez déjà un compte Julie, cet hôtel s'ajoutera à vos espaces.")
+                   f"{lien_}\n\nSi vous avez déjà un compte Julie, cet hôtel s'ajoutera à vos espaces.",
+                   bouton="Voir l'invitation")
     raise Redirection(f"/h/{hid}/standard?envoye=1")
 
 
@@ -538,7 +605,8 @@ async def enregistrer_postes(request: Request, hid: str):
             if adresse != moi["email"]:
                 emails.envoyer(adresse, f"Le standard de {h['nom']} est connecté à Julie",
                                f"Bonjour,\n\n{moi['nom'] or moi['email']} a terminé la connexion de votre standard. "
-                               f"Vos appels apparaissent dans Julie au fil de l'eau :\n{config.URL}/h/{hid}\n")
+                               f"Vos appels apparaissent dans Julie au fil de l'eau :\n{config.URL}/h/{hid}\n",
+                               bouton="Voir les appels")
     return message(request, f"Standard connecté · {h['nom']}",
                    f"{len(postes)} poste(s) et {len(numeros)} numéro(s) attribués. Les appels arrivent dans "
                    f"quelques minutes. La direction de l'hôtel a été prévenue.", f"/h/{hid}" if
@@ -612,7 +680,8 @@ async def inviter_personne(request: Request, hid: str):
                                  invite_par=moi["id"])
     emails.envoyer(email, f"Invitation à rejoindre {h['nom']} sur Julie",
                    f"Bonjour,\n\n{moi['nom'] or moi['email']} vous invite sur l'espace de {h['nom']} dans Julie "
-                   f"(rôles : {', '.join(NOMS_ROLES[r] for r in roles)}).\n\nAccepter (valable 7 jours) :\n{lien_}\n")
+                   f"(rôles : {', '.join(NOMS_ROLES[r] for r in roles)}).\n\nAccepter (valable 7 jours) :\n{lien_}\n",
+                   bouton="Voir l'invitation")
     raise Redirection(f"/h/{hid}/membres?envoye=1")
 
 
@@ -670,7 +739,8 @@ def proposer(request: Request, pid: str, nom_hotel: str = Form(...), email: str 
     emails.envoyer(email, f"{p['nom']} vous propose Julie pour {nom_hotel.strip()}",
                    f"Bonjour,\n\n{p['nom']}, votre prestataire téléphonique, vous propose Julie, l'analyse des appels "
                    f"de votre hôtel. Il demande l'accès pour {acces}.\n\nRien n'est connecté ni importé tant que vous "
-                   f"n'avez pas accepté. Voir la demande (valable 7 jours) :\n{lien_}\n")
+                   f"n'avez pas accepté. Voir la demande (valable 7 jours) :\n{lien_}\n",
+                   bouton="Voir la demande")
     raise Redirection(f"/p/{pid}?envoye=1")
 
 

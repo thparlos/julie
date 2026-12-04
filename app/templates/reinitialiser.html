@@ -1,0 +1,14 @@
+{% extends "base.html" %}
+{% block titre %}Nouveau mot de passe{% endblock %}
+{% block corps %}
+<div class="etroit"><div class="carte">
+  <div class="logo">Julie</div>
+  <h1 style="font-size:24px">Nouveau mot de passe</h1>
+  <p class="discret">Compte : {{ email }}</p>
+  {% if erreur %}<div class="alerte ko">{{ erreur }}</div>{% endif %}
+  <form method="post" action="/reinitialiser/{{ jeton }}" class="carte" style="padding:0;border:0">
+    <label class="champ">Nouveau mot de passe (10 caractères minimum)<input type="password" name="mot_de_passe" minlength="10" required autocomplete="new-password"></label>
+    <button class="btn">Enregistrer et me connecter</button>
+  </form>
+</div></div>
+{% endblock %}
