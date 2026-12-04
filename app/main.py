@@ -85,9 +85,9 @@ def connecte(request: Request):
     return moi
 
 
-def page(request, nom, **ctx):
+def page(request, gabarit, **ctx):
     ctx.setdefault("moi", utilisateur(request))
-    return tpl.TemplateResponse(request, nom, ctx)
+    return tpl.TemplateResponse(request, gabarit, ctx)
 
 
 def message(request, titre, texte, lien=None, libelle=None, code=200):
