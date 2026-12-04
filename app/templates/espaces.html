@@ -1,0 +1,45 @@
+{% extends "base.html" %}
+{% block titre %}Mes espaces{% endblock %}
+{% block corps %}
+<main><div class="contenu">
+  <h1>Vos espaces</h1>
+  {% if invitations %}
+  <div class="carte" style="border-color:var(--accent)">
+    <h2>Invitations à traiter</h2>
+    {% for i in invitations %}
+    <div class="ligne" style="border-top:1px solid #EEF1F0;padding-top:12px">
+      <div class="pousse"><strong>{{ i.hotel }}</strong><br><span class="discret">
+        {% if i.sens == 'prestataire_propose' %}{{ i.prestataire }} vous propose Julie pour cet hôtel.
+        {% elif i.cible == 'prestataire' %}Demande de connexion du standard (rôle Intégration).
+        {% else %}Invitation à rejoindre l'hôtel.{% endif %}</span></div>
+      {% if moi.email_verifie_le and not (i.cible == 'prestataire') and i.sens != 'prestataire_propose' %}
+        <form method="post" action="/invitations/{{ i.id }}/accepter"><button class="btn">Accepter</button></form>
+      {% else %}<span class="discret">Ouvrez le lien reçu par e-mail pour répondre.</span>{% endif %}
+    </div>
+    {% endfor %}
+  </div>
+  {% endif %}
+  <div class="grille">
+    {% for p in prestataires %}
+    <a class="tuile" href="/p/{{ p.id }}" style="text-decoration:none;color:inherit">
+      <div class="lib" style="color:var(--accent);font-weight:600">Entreprise prestataire</div>
+      <div style="font-size:17px;font-weight:700">{{ p.nom }}</div>
+    </a>
+    {% endfor %}
+    {% for h in hotels %}
+    <a class="tuile" href="/h/{{ h.id }}" style="text-decoration:none;color:inherit">
+      <div class="lib" style="color:var(--accent);font-weight:600">Hôtel</div>
+      <div style="font-size:17px;font-weight:700">{{ h.nom }}</div>
+      <div class="lib">Rôles : {{ h.roles }}</div>
+    </a>
+    {% endfor %}
+  </div>
+  {% if not hotels and not prestataires %}<p class="discret">Vous n'avez encore aucun espace.</p>{% endif %}
+  <div class="grille">
+    <form method="post" action="/espaces/hotel" class="carte"><h3>Créer un espace hôtel</h3>
+      <input type="text" name="nom" placeholder="Nom de l'hôtel" required aria-label="Nom de l'hôtel"><button class="btn2">Créer</button></form>
+    <form method="post" action="/espaces/prestataire" class="carte"><h3>Créer une entreprise prestataire</h3>
+      <input type="text" name="nom" placeholder="Nom de l'entreprise" required aria-label="Nom de l'entreprise"><button class="btn2">Créer</button></form>
+  </div>
+</div></main>
+{% endblock %}

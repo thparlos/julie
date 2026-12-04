@@ -1,0 +1,93 @@
+{% extends "hotel_base.html" %}
+{% block titre %}Intégration{% endblock %}
+{% block contenu %}
+<h1>Connecter le standard · {{ h.nom }}</h1>
+{% if seul_integ %}<div class="alerte att">Rôle <strong>Intégration</strong> sur cet hôtel : vous configurez la connexion et les postes. Les appels et les statistiques restent réservés à l'hôtel.</div>{% endif %}
+{% set q = ('&cx=' ~ cx.id) if cx else '' %}
+<ol class="etapes">
+  {% for n, lib in [(1,'Standard'),(2,'Autorisation'),(3,'Vérification'),(4,'Postes et numéros')] %}
+  <li class="{{ 'cours' if n == etape else ('fait' if n < etape else '') }}">{{ n }}. {{ lib }}</li>
+  {% endfor %}
+</ol>
+<div class="carte">
+{% if etape == 1 %}
+  <h2>Quel standard utilise l'hôtel ?</h2>
+  <p>Yeastar P-Series Cloud (les autres standards arriveront plus tard).</p>
+  <p class="discret">À préparer sur le PBX, dans Integrations → API : activer l'API, créer une application pour Julie,
+  noter le Client ID et le Client Secret, et autoriser l'adresse IP du serveur Julie : <strong>51.15.124.80</strong> (masque 255.255.255.255).</p>
+  <div><a class="btn" href="?etape=2{{ q }}">Continuer</a></div>
+{% elif etape == 2 %}
+  <h2>Autoriser Julie à lire le standard</h2>
+  {% if erreur %}<div class="alerte ko">{{ erreur }}</div>{% endif %}
+  <form method="post" action="/h/{{ h.id }}/integration/autorisation" class="carte" style="padding:0;border:0">
+    <div class="choix">
+      <label><input type="radio" name="mode" value="propre" checked> <span><strong>PBX propre à cet hôtel</strong><br><span class="discret">Je saisis les clés API de ce PBX.</span></span></label>
+      {% if prestas %}
+      <label><input type="radio" name="mode" value="mutualise"> <span><strong>Nouveau PBX mutualisé</strong><br><span class="discret">Un PBX qui sert plusieurs clients : les clés sont enregistrées une fois pour mon entreprise.</span></span></label>
+      {% endif %}
+      {% if mutualisees %}
+      <label><input type="radio" name="mode" value="existante"> <span><strong>PBX mutualisé déjà enregistré</strong><br><span class="discret">Aucune clé à ressaisir.</span></span></label>
+      {% endif %}
+    </div>
+    {% if mutualisees %}
+    <label class="champ">PBX mutualisé (si « déjà enregistré »)<select name="connexion_id">
+      {% for m in mutualisees %}<option value="{{ m.id }}">{{ m.nom }} · {{ m.hote }}</option>{% endfor %}</select></label>
+    {% endif %}
+    {% if prestas %}
+    <div class="ligne">
+      <label class="champ pousse">Entreprise (si mutualisé)<select name="prestataire_id">{% for p in prestas %}<option value="{{ p.id }}">{{ p.nom }}</option>{% endfor %}</select></label>
+      <label class="champ pousse">Nom du PBX mutualisé<input type="text" name="nom" placeholder="ex. PBX Sud"></label>
+    </div>
+    {% endif %}
+    <label class="champ">Adresse du PBX<input type="text" name="hote" placeholder="monhotel.yeastarcloud.com"></label>
+    <div class="ligne">
+      <label class="champ pousse">Client ID<input type="text" name="client_id" autocomplete="off"></label>
+      <label class="champ pousse">Client Secret<input type="password" name="secret" autocomplete="off"></label>
+    </div>
+    <p class="discret">Le secret est chiffré sur le serveur et n'est jamais réaffiché.</p>
+    <div class="ligne"><a class="btn2" href="?etape=1{{ q }}">Retour</a><button class="btn">Tester et continuer</button></div>
+  </form>
+{% elif etape == 3 %}
+  <h2>Vérification des accès</h2>
+  <div class="tableau"><table><tbody>
+  {% for c in controles %}
+    <tr><td>{{ c.nom }}</td><td><span class="badge {{ 'ok' if c.ok else 'ko' }}">{{ 'OK' if c.ok else 'Échec' }}</span></td>
+      <td class="discret">{{ c.detail }}{% if c.aide %}<br>{{ c.aide }}{% endif %}</td></tr>
+  {% endfor %}
+  </tbody></table></div>
+  <div class="ligne"><a class="btn2" href="?etape=2{{ q }}">Retour</a><a class="btn2" href="?etape=3{{ q }}">Revérifier</a>
+    {% if controles|selectattr('ok', 'equalto', false)|list|length == 0 %}<a class="btn" href="?etape=4{{ q }}">Continuer</a>{% endif %}</div>
+{% elif etape == 4 %}
+  <h2>{{ 'Choisissez les numéros et les postes de cet hôtel' if mutualise else 'À quel service correspond chaque poste ?' }}</h2>
+  <p class="discret">{% if mutualise %}Julie n'importera pour {{ h.nom }} que les appels des numéros et postes cochés. Les autres ne sont jamais récupérés. Ceux déjà attribués à un autre client sont grisés.
+  {% else %}Les appels de chaque poste seront rangés dans le service choisi.{% endif %}</p>
+  {% if erreur_pbx %}<div class="alerte ko">{{ erreur_pbx }}</div>{% endif %}
+  <form method="post" action="/h/{{ h.id }}/integration/postes" class="carte" style="padding:0;border:0">
+    <input type="hidden" name="cx" value="{{ cx.id }}">
+    {% if mutualise %}
+    <h3>Numéros entrants</h3>
+    <div class="tableau"><table><thead><tr><th>Inclure</th><th>Numéro</th><th></th></tr></thead><tbody>
+      {% for n in numeros %}
+      <tr class="{{ 'pris' if n.pris }}"><td><input type="checkbox" name="numero_{{ n.numero }}" aria-label="Inclure {{ n.numero }}" {{ 'checked' if n.coche }} {{ 'disabled' if n.pris }}></td>
+        <td>{{ n.numero }}</td><td class="discret">{{ 'Attribué à un autre hôtel' if n.pris }}</td></tr>
+      {% else %}<tr><td colspan="3" class="discret">Aucun numéro vu dans les appels récents.</td></tr>{% endfor %}
+    </tbody></table></div>
+    <label class="champ">Autres numéros de cet hôtel (séparés par des virgules)<input type="text" name="numeros_manuels" placeholder="+33493000000"></label>
+    {% endif %}
+    <h3>Postes</h3>
+    <div class="tableau"><table><thead><tr>{% if mutualise %}<th>Inclure</th>{% endif %}<th>Poste</th><th>Nom sur le PBX</th><th>Service</th></tr></thead><tbody>
+      {% for p in postes %}
+      <tr class="{{ 'pris' if p.pris }}">
+        {% if mutualise %}<td><input type="checkbox" name="poste_{{ p.numero }}" aria-label="Inclure le poste {{ p.numero }}" {{ 'checked' if p.coche }} {{ 'disabled' if p.pris }}></td>
+        {% else %}<input type="hidden" name="poste_{{ p.numero }}" value="1">{% endif %}
+        <td>{{ p.numero }}<input type="hidden" name="nom_{{ p.numero }}" value="{{ p.nom }}"></td><td>{{ p.nom or '—' }}{% if p.pris %}<br><span class="discret">Attribué à un autre hôtel</span>{% endif %}</td>
+        <td>{% if not p.pris %}<select name="service_{{ p.numero }}" aria-label="Service du poste {{ p.numero }}"><option value="">—</option>
+          {% for s in services %}<option {{ 'selected' if s == p.service }}>{{ s }}</option>{% endfor %}</select>{% endif %}</td></tr>
+      {% else %}<tr><td colspan="4" class="discret">Aucun poste trouvé sur le PBX.</td></tr>{% endfor %}
+    </tbody></table></div>
+    <label class="champ">Ajouter un service (facultatif)<input type="text" name="nouveau_service" placeholder="ex. Bar"></label>
+    <div class="ligne"><a class="btn2" href="?etape=3{{ q }}">Retour</a><button class="btn">Terminer la connexion</button></div>
+  </form>
+{% endif %}
+</div>
+{% endblock %}

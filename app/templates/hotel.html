@@ -1,0 +1,43 @@
+{% extends "hotel_base.html" %}
+{% block titre %}{{ h.nom }}{% endblock %}
+{% block contenu %}
+<h1>Tableau de bord · {{ h.nom }}</h1>
+{% if not cx or not cx.connecte_le %}
+<div class="carte">
+  <h2>Votre standard n'est pas encore connecté</h2>
+  {% if invitation %}<p class="discret">Invitation envoyée à {{ invitation.email }}. Vous serez prévenu(e) par e-mail dès que la connexion sera faite.</p>
+  {% else %}<p class="discret">Connectez votre PBX Yeastar pour voir vos appels et vos statistiques.</p>{% endif %}
+  {% if 'administration' in roles %}<div><a class="btn" href="/h/{{ h.id }}/standard">Connecter mon standard</a></div>{% endif %}
+</div>
+{% else %}
+{% if derniere and derniere.erreur %}<div class="alerte ko">La dernière collecte a échoué : {{ derniere.erreur }}</div>{% endif %}
+<div class="ligne periodes">
+  {% for k, v in periodes.items() %}<a href="?periode={{ k }}" class="{{ 'actif' if chiffres.periode == k }}">{{ v[0] }}</a>{% endfor %}
+</div>
+<div class="grille">
+  <div class="tuile"><div class="lib">Appels entrants</div><div class="valeur">{{ chiffres.entrants }}</div></div>
+  <div class="tuile"><div class="lib">Taux de décroché</div><div class="valeur">{{ chiffres.taux ~ ' %' if chiffres.taux is not none else '—' }}</div></div>
+  <div class="tuile"><div class="lib">Appels non décrochés</div><div class="valeur">{{ chiffres.manques }}</div></div>
+  <div class="tuile"><div class="lib">Conversation moyenne</div><div class="valeur">{{ duree(chiffres.conv_moy) }}</div></div>
+</div>
+<div class="carte" style="padding:8px 0">
+  <div style="padding:12px 16px" class="ligne"><h2 class="pousse">Derniers appels</h2>
+    <span class="discret">{% if derniere %}Mis à jour {{ derniere.fin.strftime('%d/%m à %H:%M') if derniere.fin }}{% endif %}</span></div>
+  <div class="tableau"><table>
+    <thead><tr><th>Date</th><th>Type</th><th>Appelant</th><th>Service</th><th>Durée</th><th>Statut</th><th>Synthèse</th></tr></thead>
+    <tbody>
+    {% for a in appels %}
+    <tr><td>{{ a.debut.strftime('%d/%m %H:%M') if a.debut else '—' }}</td>
+      <td>{{ {'Inbound':'Entrant','Outbound':'Sortant','Internal':'Interne'}.get(a.type, a.type or '—') }}</td>
+      <td>{% if a.appelant %}Client #{{ a.appelant }}{% if a.rappels %} <span class="badge att">rappel</span>{% endif %}{% else %}—{% endif %}</td>
+      <td>{{ a.service or '—' }}</td><td>{{ duree(a.traitement_s or a.duree_s) }}</td>
+      <td><span class="badge {{ {'Répondu':'ok','Manqué':'ko'}.get(a.statut, 'att') }}">{{ a.statut }}</span></td>
+      <td class="discret">{{ a.resume or 'à venir' }}</td></tr>
+    {% else %}
+    <tr><td colspan="7" class="discret">Aucun appel importé pour l'instant. La collecte passe toutes les 5 minutes.</td></tr>
+    {% endfor %}
+    </tbody></table></div>
+</div>
+<p class="discret">Les numéros des appelants ne sont pas conservés : « Client #a1f3 » est une empreinte qui permet de repérer les rappels.</p>
+{% endif %}
+{% endblock %}

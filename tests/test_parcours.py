@@ -1,0 +1,107 @@
+"""Parcours complet avec un faux PBX Yeastar : inscription, invitation, intégration mutualisée, collecte, RLS."""
+import os, re, sys
+from cryptography.fernet import Fernet
+os.environ.update(JULIE_DB_PROPRIO="postgresql://julie_admin:a@/julie?host=/tmp&port=5499",
+                  JULIE_DB_WEB="postgresql://julie_web:w@/julie?host=/tmp&port=5499",
+                  JULIE_SECRET="s"*32, JULIE_CHIFFREMENT=Fernet.generate_key().decode(), JULIE_HMAC="h"*32,
+                  JULIE_COLLECTE="0")
+sys.path.insert(0, str(__import__("pathlib").Path(__file__).resolve().parents[1] / "app"))
+import logging
+mails = []
+import emails
+emails.envoyer = lambda to, sujet, texte: mails.append((to, sujet, texte))
+import yeastar, collecte
+
+class FauxClient:
+    def __init__(self, hote, cid, secret, timeout=15):
+        self.hote, self.client_id = yeastar.normaliser_hote(hote), cid
+        if secret != "bon": raise yeastar.ErreurYeastar("Connexion refusée par Yeastar (code 20004).", 20004)
+    def fermer(self): pass
+    def jeton_valide(self): return "t"
+    def verifier(self): return [{"nom": "Connexion à l'API", "ok": True, "detail": "ok", "aide": None}]
+    def postes(self): return [{"numero": n, "nom": nom} for n, nom in [("201","Accueil"),("230","Spa"),("301","Dunes accueil")]]
+    def numeros(self): return ["0493000010", "0494000020"]
+    def requete(self, chemin, **p):
+        if "cdr/list" in chemin:
+            return {"data": [
+                {"uid": "20261204101500.1", "call_from_number": "0611111111", "call_to_number": "201", "call_type": "Inbound", "dids": [{"number": "0493000010"}], "call_duration": 70},
+                {"uid": "20261204101000.1", "call_from_number": "0622222222", "call_to_number": "301", "call_type": "Inbound", "dids": [{"number": "0494000020"}], "call_duration": 30},
+                {"uid": "20261204100000.1", "call_from_number": "0611111111", "call_to_number": "230", "call_type": "Inbound", "dids": [{"number": "0499999999"}], "call_duration": 0},
+            ]}
+        if "cdr/detail" in chemin:
+            to = {"20261204101500.1": "201", "20261204101000.1": "301", "20261204100000.1": "230"}[p["uid"]]
+            ans = p["uid"] == "20261204101500.1"
+            return {"data": {"timeline": [{"leg": 1, "call_from_number": "0611111111", "call_to": f"X<{to}>",
+                     "status": "ANSWERED" if ans else "NO ANSWER", "talk_duration": 60 if ans else 0, "ring_duration": 5}]}}
+yeastar.Client = FauxClient
+
+from fastapi.testclient import TestClient
+import main, db
+ok = lambda cond, msg: print(("OK   " if cond else "ÉCHEC ") + msg) or (cond or sys.exit(1))
+
+with TestClient(main.app) as app:
+    dir_ = TestClient(main.app); pre = TestClient(main.app)
+    # 1. La directrice crée son compte hôtel
+    r = dir_.post("/inscription", data={"nom": "Claire", "email": "claire@hotel.test", "mot_de_passe": "motdepasse1",
+                                        "type_espace": "hotel", "nom_espace": "Ki Space"}, follow_redirects=False)
+    hid = r.headers["location"].split("/")[2]; ok(r.status_code == 303, "inscription hôtel")
+    r = dir_.get(f"/h/{hid}"); ok("pas encore connecté" in r.text, "tableau de bord vide")
+    # 2. Elle invite son prestataire
+    r = dir_.post(f"/h/{hid}/inviter-prestataire", data={"email": "marc@presta.test"}, follow_redirects=False)
+    lien = re.search(r"/invitation/\S+", mails[-1][2]).group(0); ok("marc@presta.test" == mails[-1][0], "e-mail d'invitation")
+    # 3. Le prestataire crée son compte via l'invitation, puis accepte en créant son entreprise
+    r = pre.post("/inscription", data={"nom": "Marc", "email": "marc@presta.test", "mot_de_passe": "motdepasse2",
+                                       "type_espace": "invite", "suite": lien}, follow_redirects=False)
+    ok(r.headers["location"] == lien, "inscription prestataire depuis l'invitation")
+    r = pre.get(lien); ok("Intégration" in r.text, "page d'invitation")
+    r = pre.post(lien + "/accepter", data={"nouvelle_entreprise": "Presta SAS"}, follow_redirects=False)
+    ok(r.headers["location"] == f"/h/{hid}/integration", "acceptation → intégration")
+    ok(pre.get(f"/h/{hid}").status_code == 200 and "Connecter le standard" in pre.get(f"/h/{hid}").text, "rôle Intégration seul : redirigé vers l'intégration")
+    # 4. Mauvais secret puis PBX mutualisé
+    with db.proprio() as c: pid = c.execute("select id from prestataires").fetchone()["id"]
+    r = pre.post(f"/h/{hid}/integration/autorisation", data={"mode": "mutualise", "hote": "pbx-sud.yeastarcloud.com",
+                 "client_id": "x", "secret": "mauvais", "prestataire_id": str(pid), "nom": "PBX Sud"}, follow_redirects=False)
+    ok("erreur=" in r.headers["location"], "mauvais secret refusé")
+    r = pre.post(f"/h/{hid}/integration/autorisation", data={"mode": "mutualise", "hote": "pbx-sud.yeastarcloud.com",
+                 "client_id": "x", "secret": "bon", "prestataire_id": str(pid), "nom": "PBX Sud"}, follow_redirects=False)
+    cx = r.headers["location"].split("cx=")[1]; ok("etape=3" in r.headers["location"], "connexion mutualisée créée")
+    with db.proprio() as c:
+        sec = c.execute("select secret_chiffre from pbx_connexions where id=%s", (cx,)).fetchone()["secret_chiffre"]
+    ok(b"bon" not in bytes(sec), "secret chiffré en base")
+    r = pre.get(f"/h/{hid}/integration?etape=4&cx={cx}"); ok("Choisissez les numéros" in r.text, "étape 4 mutualisée")
+    r = pre.post(f"/h/{hid}/integration/postes", data={"cx": cx, "poste_201": "on", "poste_230": "on",
+                 "service_201": "Réception", "service_230": "Spa", "numero_0493000010": "on"})
+    ok("Standard connecté" in r.text and any("est connecté" in m[1] for m in mails), "intégration terminée, directrice prévenue")
+    # 5. Collecte : seuls les appels de l'hôtel sont importés
+    with db.proprio() as c: cxrow = c.execute("select * from pbx_connexions where id=%s", (cx,)).fetchone()
+    res = collecte.collecter(cxrow); ok(res["nouveaux"] == 2 and res["ignores"] == 1, f"collecte filtrée {res}")
+    with db.proprio() as c:
+        a = c.execute("select count(*) n, bool_and(origine_empreinte is not null) e from appels").fetchone()
+        brut = c.execute("select count(*) n from appels where origine_empreinte like '%%0611%%'").fetchone()["n"]
+    ok(a["n"] == 2 and a["e"] and brut == 0, "numéro appelant jamais stocké en clair")
+    # 6. La directrice voit ses appels, le prestataire non
+    r = dir_.get(f"/h/{hid}"); ok("Client #" in r.text and "rappel" in r.text and "Réception" in r.text, "directrice : appels, rappel détecté, service")
+    ok(main.indicateurs.chiffres(db.role and None, hid)["entrants"] == 0, "sans utilisateur : 0 appel visible (RLS)")
+    with db.proprio() as c: marc = c.execute("select id from utilisateurs where email='marc@presta.test'").fetchone()["id"]
+    ok(main.indicateurs.appels(marc, hid) == [], "prestataire Intégration seul : 0 appel visible (RLS)")
+    ok(dir_.get(f"/p/{pid}").status_code == 403, "directrice n'accède pas à l'espace prestataire")
+    # 7. Cas 1 : le prestataire propose Julie à un autre hôtel → bloqué jusqu'à l'accord
+    r = pre.post(f"/p/{pid}/proposer", data={"nom_hotel": "Hôtel des Dunes", "email": "dir@dunes.test", "consultation": "1"}, follow_redirects=False)
+    with db.proprio() as c: hd = c.execute("select id from hotels where nom='Hôtel des Dunes'").fetchone()["id"]
+    ok(pre.get(f"/h/{hd}/integration").status_code == 403, "intégration bloquée avant l'accord de l'hôtel")
+    lien2 = re.search(r"/invitation/\S+", mails[-1][2]).group(0)
+    d2 = TestClient(main.app)
+    d2.post("/inscription", data={"nom": "Dir", "email": "dir@dunes.test", "mot_de_passe": "motdepasse3", "type_espace": "invite", "suite": lien2})
+    r = d2.post(lien2 + "/accepter", follow_redirects=False); ok(r.headers["location"] == f"/h/{hd}", "la direction accepte")
+    ok(pre.get(f"/h/{hd}/integration").status_code == 200, "intégration ouverte après l'accord")
+    ok("Consulter" in pre.get(f"/p/{pid}").text, "vue multi-hôtels du prestataire")
+    # 8. Membres, lien magique, mauvais compte
+    ok("Presta SAS" in dir_.get(f"/h/{hid}/membres").text, "membres : entreprise listée")
+    dir_.post(f"/h/{hid}/acces/{pid}", data={})
+    ok(pre.get(f"/h/{hid}/integration").status_code == 403, "accès retiré par la directrice")
+    TestClient(main.app).post("/lien-magique", data={"email": "claire@hotel.test"})
+    lm = re.search(r"/lien/\S+", mails[-1][2]).group(0); t = TestClient(main.app)
+    ok(t.get(lm, follow_redirects=False).status_code == 303 and t.get(lm, follow_redirects=False).status_code == 400, "lien magique à usage unique")
+    for p in ["/", f"/h/{hid}", f"/h/{hid}/standard", f"/h/{hid}/membres", f"/h/{hid}/integration", "/compte", f"/h/{hid}?periode=jour"]:
+        ok(dir_.get(p).status_code == 200, f"page {p}")
+print("Tous les tests sont passés.")

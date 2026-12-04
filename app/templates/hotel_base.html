@@ -1,0 +1,14 @@
+{% extends "base.html" %}
+{% block espace %}{{ h.nom }}{% endblock %}
+{% block corps %}
+<div class="cadre">
+<nav class="menu" aria-label="Menu de l’hôtel">
+  {% if 'consultation' in roles %}<a href="/h/{{ h.id }}" class="{{ 'actif' if menu == 'tableau' }}">Tableau de bord</a>{% endif %}
+  {% if 'administration' in roles %}<a href="/h/{{ h.id }}/standard" class="{{ 'actif' if menu == 'standard' }}">Standard téléphonique</a>
+  {% elif 'integration' in roles %}<a href="/h/{{ h.id }}/integration" class="{{ 'actif' if menu == 'integration' }}">Standard téléphonique</a>{% endif %}
+  {% if 'administration' in roles %}<a href="/h/{{ h.id }}/membres" class="{{ 'actif' if menu == 'membres' }}">Membres et rôles</a>{% endif %}
+  <div class="roles">Vos rôles ici : <strong>{{ roles_libelle }}</strong></div>
+</nav>
+<main><div class="contenu">{% block contenu %}{% endblock %}</div></main>
+</div>
+{% endblock %}

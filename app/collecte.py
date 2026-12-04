@@ -1,0 +1,237 @@
+"""Collecte des appels Yeastar pour toutes les connexions PBX.
+
+Pour chaque connexion, toutes les JULIE_COLLECTE_INTERVALLE secondes :
+  1. lit les CDR récents jusqu'à la « frontière » de la dernière collecte complète ;
+  2. attribue chaque appel à un hôtel :
+     - PBX propre à un hôtel : tous ses appels ;
+     - PBX mutualisé : seulement si le numéro entrant (SDA) ou un poste de l'appel a été
+       attribué à un hôtel. Sinon l'appel est ignoré et rien n'est enregistré ;
+  3. enregistre l'appel et ses étapes, sans numéro appelant en clair (empreinte HMAC).
+L'audio n'est pas récupéré à cette étape (traitement + suppression : tranche suivante).
+"""
+import logging
+import re
+import threading
+import time
+
+import config
+import db
+import securite
+import yeastar
+
+log = logging.getLogger("julie.collecte")
+PAGE = 100
+MAX_PAGES = 20
+_clients: dict[int, yeastar.Client] = {}
+_reveil = threading.Event()
+
+
+def entier(v):
+    if v is None or v == "":
+        return None
+    if isinstance(v, (int, float)):
+        return int(v)
+    s = str(v).strip()
+    if re.fullmatch(r"\d+(\.\d+)?", s):
+        return int(float(s))
+    if re.fullmatch(r"\d+(:\d{1,2}){1,2}", s):
+        t = 0
+        for p in s.split(":"):
+            t = t * 60 + int(p)
+        return t
+    return None
+
+
+def debut_depuis_uid(uid: str):
+    m = re.match(r"(\d{4})(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})", uid or "")
+    return "{}-{}-{} {}:{}:{}".format(*m.groups()) if m else None
+
+
+def numero(texte, explicite=None):
+    if explicite not in (None, ""):
+        return str(explicite)
+    s = str(texte or "")
+    m = re.search(r"<(\d+)>", s) or re.search(r"\b(\d{3,})\b", s)
+    return m.group(1) if m else (s or None)
+
+
+def est_messagerie(leg: dict) -> bool:
+    if str(leg.get("status", "")).upper() == "VOICEMAIL":
+        return True
+    vers = f"{leg.get('call_to', '')} {leg.get('call_to_number', '')}".lower()
+    return "voicemail" in vers or "messagerie" in vers
+
+
+def client(cx: dict) -> yeastar.Client:
+    c = _clients.get(cx["id"])
+    if c is None or c.hote != cx["hote"] or c.client_id != cx["client_id"]:
+        if c:
+            c.fermer()
+        c = yeastar.Client(cx["hote"], cx["client_id"], securite.dechiffrer(cx["secret_chiffre"]))
+        _clients[cx["id"]] = c
+    return c
+
+
+def oublier(connexion_id: int):
+    c = _clients.pop(connexion_id, None)
+    if c:
+        c.fermer()
+
+
+def reveiller():
+    _reveil.set()
+
+
+# ----------------------------------------------------------------- attribution
+def _tables(conn, cx) -> tuple[dict, dict]:
+    numeros = {r["numero"]: r["hotel_id"] for r in conn.execute(
+        "select numero, hotel_id from numeros where connexion_id = %s", (cx["id"],))}
+    postes = {r["numero"]: r["hotel_id"] for r in conn.execute(
+        "select numero, hotel_id from postes where connexion_id = %s and valable_au is null", (cx["id"],))}
+    return numeros, postes
+
+
+def hotel_de_l_appel(cx, row, detail, numeros, postes):
+    if cx["hotel_id"]:
+        return cx["hotel_id"]
+    d = yeastar.did(row)
+    if d and d in numeros:
+        return numeros[d]
+    candidats = [numero(row.get("call_from"), row.get("call_from_number")),
+                 numero(row.get("call_to"), row.get("call_to_number"))]
+    for leg in (detail or {}).get("timeline") or []:
+        candidats += [numero(leg.get("call_to"), leg.get("call_to_number")),
+                      numero(leg.get("call_from"), leg.get("call_from_number"))]
+    for n in candidats:
+        if n in postes:
+            return postes[n]
+    return None
+
+
+def _poste(conn, cx, hotel_id, num, nom):
+    if not num:
+        return None, None
+    r = conn.execute("select id, service_id from postes where connexion_id = %s and hotel_id = %s "
+                     "and numero = %s and valable_au is null", (cx["id"], hotel_id, num)).fetchone()
+    if r:
+        return r["id"], r["service_id"]
+    # PBX propre : un nouveau poste est ajouté (sans service). PBX mutualisé : jamais.
+    if cx["hotel_id"] and re.fullmatch(r"\d{2,6}", num):
+        r = conn.execute("insert into postes (connexion_id, hotel_id, numero, nom_yeastar, detecte_le) "
+                         "values (%s, %s, %s, %s, now()) on conflict do nothing returning id",
+                         (cx["id"], hotel_id, num, nom)).fetchone()
+        return (r["id"] if r else None), None
+    return None, None
+
+
+def enregistrer_appel(conn, cx, hotel_id, row, detail):
+    uid = row["uid"]
+    basic = (detail or {}).get("basic") or {}
+    debut = debut_depuis_uid(uid)
+    appel_id = conn.execute(
+        """insert into appels (hotel_id, connexion_id, uid, debut, heure_yeastar, type, origine_empreinte,
+                               destination, did, statut_final, nb_etapes, duree_s, attente_s, traitement_s)
+           values (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
+           on conflict (connexion_id, uid) do update set statut_final = excluded.statut_final,
+             nb_etapes = excluded.nb_etapes, duree_s = excluded.duree_s, attente_s = excluded.attente_s,
+             traitement_s = excluded.traitement_s
+           returning id""",
+        (hotel_id, cx["id"], uid, debut, row.get("time"), row.get("call_type") or basic.get("call_type"),
+         securite.empreinte_numero(numero(row.get("call_from"), row.get("call_from_number"))),
+         numero(row.get("call_to"), row.get("call_to_number")), yeastar.did(row),
+         row.get("last_status") or basic.get("last_status"),
+         entier(row.get("segments")) or len((detail or {}).get("timeline") or []) or None,
+         entier(row.get("call_duration")), entier(row.get("routing_duration")),
+         entier(row.get("handling_duration")))).fetchone()["id"]
+    timeline = sorted((detail or {}).get("timeline") or [], key=lambda l: entier(l.get("leg")) or 0)
+    for i, leg in enumerate(timeline, start=1):
+        n = entier(leg.get("leg")) or i
+        vers_num = numero(leg.get("call_to"), leg.get("call_to_number"))
+        poste_id, service_id = _poste(conn, cx, hotel_id, vers_num, leg.get("call_to"))
+        interne = poste_id is not None
+        messagerie = est_messagerie(leg)
+        conv = entier(leg.get("talk_duration")) or 0
+        humain = str(leg.get("status", "")).upper() == "ANSWERED" and conv > 0 and not messagerie
+        # Les numéros externes ne sont jamais gardés en clair dans les étapes.
+        de_num = numero(leg.get("call_from"), leg.get("call_from_number"))
+        de = de_num if de_num in (None, "") or re.fullmatch(r"\d{2,6}", de_num) else "externe"
+        vers = vers_num if interne or not vers_num or re.fullmatch(r"\d{2,6}", vers_num) else "externe"
+        conn.execute(
+            """insert into etapes (appel_id, numero, heure, de, vers, vers_numero, poste_id, service_id, statut,
+                                   sonnerie_s, conversation_s, attente_s, messagerie, decroche_humain)
+               values (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
+               on conflict (appel_id, numero) do update set statut = excluded.statut,
+                 sonnerie_s = excluded.sonnerie_s, conversation_s = excluded.conversation_s,
+                 attente_s = excluded.attente_s, messagerie = excluded.messagerie,
+                 decroche_humain = excluded.decroche_humain, poste_id = excluded.poste_id,
+                 service_id = excluded.service_id""",
+            (appel_id, n, leg.get("time"), de, vers, vers, poste_id, service_id, leg.get("status"),
+             entier(leg.get("ring_duration")), conv, entier(leg.get("hold_duration")), messagerie, humain))
+    return appel_id
+
+
+# ----------------------------------------------------------------- collecte
+def collecter(cx: dict) -> dict:
+    res = {"nouveaux": 0, "ignores": 0, "erreur": None}
+    debut = time.time()
+    try:
+        c = client(cx)
+        with db.proprio() as conn:
+            numeros, postes = _tables(conn, cx)
+        if not cx["hotel_id"] and not numeros and not postes:
+            return res                                   # PBX mutualisé sans attribution : rien à prendre
+        frontiere, nouvelle = cx["frontiere"], None
+        for page in range(1, MAX_PAGES + 1):
+            corps = c.requete("/openapi/v2.0/cdr/list", page=page, page_size=PAGE, sort_by="time", order_by="desc")
+            rows = [r for r in corps.get("data", []) if r.get("uid")]
+            if page == 1 and rows:
+                nouvelle = max(r["uid"] for r in rows)
+            uids = [r["uid"] for r in rows]
+            with db.proprio() as conn:
+                connus = {r["uid"] for r in conn.execute(
+                    "select uid from appels where connexion_id = %s and uid = any(%s)", (cx["id"], uids))}
+            for row in rows:
+                if row["uid"] in connus or (frontiere and row["uid"] <= frontiere):
+                    continue
+                detail = c.requete("/openapi/v2.0/cdr/detail", uid=row["uid"]).get("data")
+                hotel_id = hotel_de_l_appel(cx, row, detail, numeros, postes)
+                if not hotel_id:
+                    res["ignores"] += 1
+                    continue
+                with db.proprio() as conn:
+                    enregistrer_appel(conn, cx, hotel_id, row, detail)
+                res["nouveaux"] += 1
+            if (frontiere and any(u <= frontiere for u in uids)) or len(rows) < PAGE:
+                break
+        if nouvelle and (frontiere is None or nouvelle > frontiere):
+            with db.proprio() as conn:
+                conn.execute("update pbx_connexions set frontiere = %s where id = %s", (nouvelle, cx["id"]))
+    except Exception as e:                               # noqa: BLE001 — journalisé et stocké
+        res["erreur"] = str(e)[:500]
+        log.warning("Collecte connexion %s : %s", cx["id"], e)
+    with db.proprio() as conn:
+        conn.execute("insert into collectes (connexion_id, debut, fin, nouveaux, audios, erreur) "
+                     "values (%s, to_timestamp(%s), now(), %s, 0, %s)",
+                     (cx["id"], debut, res["nouveaux"], res["erreur"]))
+    return res
+
+
+def tour():
+    with db.proprio() as conn:
+        connexions = conn.execute("select * from pbx_connexions where connecte_le is not null "
+                                  "and secret_chiffre is not null").fetchall()
+    for cx in connexions:
+        r = collecter(cx)
+        if r["nouveaux"] or r["erreur"]:
+            log.info("Connexion %s : +%s appel(s), %s ignoré(s)%s", cx["id"], r["nouveaux"], r["ignores"],
+                     f", erreur : {r['erreur']}" if r["erreur"] else "")
+
+
+def boucle(arret: threading.Event):
+    while not arret.is_set():
+        try:
+            tour()
+        except Exception:                                # noqa: BLE001
+            log.exception("Tour de collecte en échec")
+        _reveil.wait(config.COLLECTE_INTERVALLE)
+        _reveil.clear()

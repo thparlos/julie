@@ -1,0 +1,43 @@
+:root{--fond:#F6F7F6;--surface:#fff;--encre:#16201E;--gris:#5B6764;--bord:#DDE3E1;--accent:#0F6B66;--accent-doux:#E3F1EF;--ok:#1F5F38;--ok-fond:#E5F3EA;--ko:#9A2C26;--ko-fond:#FBE9E7;--att:#6E4100;--att-fond:#FDF3E2}
+*{box-sizing:border-box}body{margin:0;font-family:Inter,system-ui,-apple-system,"Segoe UI",sans-serif;color:var(--encre);background:var(--fond);font-size:15px;line-height:1.5}
+a{color:var(--accent)}a:hover{color:#0A4C48}
+header.barre{background:var(--surface);border-bottom:1px solid var(--bord);padding:12px 24px;display:flex;flex-wrap:wrap;gap:12px;align-items:center}
+.logo{font-size:20px;font-weight:700;color:var(--accent);text-decoration:none}
+.espace{flex:1;color:var(--gris)}
+.cadre{display:flex;flex-wrap:wrap;min-height:calc(100vh - 62px)}
+nav.menu{flex:1 1 220px;max-width:100%;background:var(--surface);border-right:1px solid var(--bord);padding:20px 12px;display:flex;flex-direction:column;gap:4px}
+nav.menu a{display:flex;align-items:center;min-height:44px;padding:0 12px;border-radius:8px;text-decoration:none;color:var(--encre);font-weight:500}
+nav.menu a.actif{background:var(--accent-doux);color:#0A4C48;font-weight:600}
+nav.menu .roles{margin-top:16px;padding:12px;font-size:12px;color:var(--gris);border-top:1px solid #EEF1F0}
+main{flex:999 1 560px;min-width:0;padding:28px 24px 48px}
+.contenu{max-width:1080px;margin:0 auto;display:flex;flex-direction:column;gap:20px}
+.etroit{max-width:440px;margin:48px auto;padding:0 16px}
+h1{margin:0;font-size:26px}h2{margin:0;font-size:18px}h3{margin:0;font-size:15px}
+.carte{background:var(--surface);border:1px solid var(--bord);border-radius:12px;padding:24px;display:flex;flex-direction:column;gap:14px}
+.grille{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px}
+.tuile{background:var(--surface);border:1px solid var(--bord);border-radius:12px;padding:18px}
+.tuile .valeur{font-size:28px;font-weight:700}.tuile .lib{font-size:13px;color:var(--gris)}
+.discret{color:var(--gris);font-size:14px;margin:0}
+label.champ{display:flex;flex-direction:column;gap:6px;font-weight:600;font-size:14px}
+input[type=text],input[type=email],input[type=password],select{min-height:44px;padding:0 12px;border:1px solid #C9D2CF;border-radius:8px;background:#fff;font:inherit;font-weight:400}
+.btn,.btn2{display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:0 18px;border-radius:8px;font:inherit;font-weight:600;font-size:14px;cursor:pointer;text-decoration:none}
+.btn{border:1px solid var(--accent);background:var(--accent);color:#fff}.btn:hover{color:#fff;background:#0A4C48}
+.btn2{border:1px solid #C9D2CF;background:#fff;color:var(--encre)}
+.lien-bouton{background:none;border:0;color:var(--accent);cursor:pointer;font:inherit;text-decoration:underline;padding:0}
+.ligne{display:flex;flex-wrap:wrap;gap:12px;align-items:center}
+.ligne > .pousse{flex:1 1 260px}
+.tableau{overflow-x:auto}table{width:100%;border-collapse:collapse}
+th{text-align:left;font-size:12px;font-weight:600;color:var(--gris);padding:10px 12px;border-bottom:1px solid var(--bord);white-space:nowrap}
+td{padding:11px 12px;border-bottom:1px solid #EEF1F0;font-size:14px;vertical-align:top}
+tr.pris td{color:#6B7774;background:var(--fond)}
+.badge{border-radius:999px;padding:3px 10px;font-size:12px;font-weight:600;white-space:nowrap}
+.ok{background:var(--ok-fond);color:var(--ok)}.ko{background:var(--ko-fond);color:var(--ko)}.att{background:var(--att-fond);color:var(--att)}.neutre{background:#EEF1F0;color:#3F4A47}
+.alerte{border-radius:10px;padding:12px 16px;font-size:14px}
+.etapes{list-style:none;margin:0;padding:0;display:flex;flex-wrap:wrap;gap:8px}
+.etapes li{padding:8px 14px;border-radius:999px;font-size:13px;font-weight:600;border:1px solid var(--bord);background:#fff;color:var(--gris)}
+.etapes li.fait{background:var(--accent-doux);color:#0A4C48}.etapes li.cours{background:var(--accent);border-color:var(--accent);color:#fff}
+.choix{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:12px}
+.choix label{border:2px solid var(--bord);border-radius:10px;padding:14px;display:flex;gap:10px;cursor:pointer}
+.choix label:has(input:checked){border-color:var(--accent);background:var(--accent-doux)}
+.periodes a{padding:6px 12px;border-radius:999px;border:1px solid var(--bord);text-decoration:none;color:var(--encre);font-size:13px}
+.periodes a.actif{background:var(--encre);color:#fff;border-color:var(--encre)}

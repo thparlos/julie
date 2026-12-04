@@ -1,0 +1,9 @@
+{% extends "base.html" %}
+{% block titre %}{{ titre }}{% endblock %}
+{% block corps %}
+<div class="etroit"><div class="carte">
+  <h1 style="font-size:22px">{{ titre }}</h1>
+  <p class="discret">{{ texte }}</p>
+  {% if lien %}<div><a class="btn" href="{{ lien }}">{{ libelle or 'Continuer' }}</a></div>{% endif %}
+</div></div>
+{% endblock %}

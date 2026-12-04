@@ -1,0 +1,59 @@
+{% extends "base.html" %}
+{% block titre %}{{ p.nom }}{% endblock %}
+{% block espace %}{{ p.nom }}{% endblock %}
+{% block corps %}
+<main><div class="contenu">
+  <h1>Mes hôtels · {{ p.nom }}</h1>
+  {% if envoye %}<div class="alerte ok">Demande envoyée. Rien n'est connecté tant que la direction n'a pas accepté.</div>{% endif %}
+  {% if erreur %}<div class="alerte ko">{{ erreur }}</div>{% endif %}
+  {% if invitations %}
+  <div class="carte" style="border-color:var(--accent)">
+    <h2>Invitations à accepter</h2>
+    <p class="discret">Chaque hôtel qui vous invite s'ajoute à ce compte. L'intégration d'un hôtel ne s'ouvre qu'après son invitation.</p>
+    {% for i in invitations %}
+    <div class="ligne" style="border-top:1px solid #EEF1F0;padding-top:12px">
+      <div class="pousse"><strong>{{ i.hotel }}</strong><br><span class="discret">Invité par {{ i.invite_par or 'la direction' }} · rôle {{ i.roles|roles_fr }} · expire le {{ i.expire_le.strftime('%d/%m') }}</span></div>
+      {% if moi.email_verifie_le %}
+      <form method="post" action="/invitations/{{ i.id }}/accepter"><input type="hidden" name="prestataire_id" value="{{ p.id }}"><button class="btn">Accepter et connecter</button></form>
+      {% else %}<span class="discret">Ouvrez le lien reçu par e-mail.</span>{% endif %}
+    </div>
+    {% endfor %}
+  </div>
+  {% endif %}
+  <div class="carte" style="padding:8px 0"><div class="tableau"><table>
+    <thead><tr><th>Hôtel</th><th>Connexion</th><th>PBX</th><th>Rôles de l'entreprise</th><th></th></tr></thead>
+    <tbody>
+    {% for h in hotels %}
+    <tr><td><strong>{{ h.nom }}</strong></td>
+      <td>{% if h.statut == 'en_attente' %}<span class="badge neutre">En attente de l'accord de l'hôtel</span>
+          {% elif h.statut == 'refuse' %}<span class="badge ko">Refusé par l'hôtel</span>
+          {% elif h.connecte_le %}<span class="badge ok">Connecté</span>{% else %}<span class="badge att">À connecter</span>{% endif %}</td>
+      <td>{{ ('Mutualisé' if h.mutualise else 'PBX propre') if h.connecte_le else '—' }}</td>
+      <td>{{ h.roles|roles_fr if h.statut == 'actif' else 'Aucun pour l’instant' }}</td>
+      <td>{% if h.statut == 'actif' %}
+            {% if 'consultation' in h.roles %}<a class="btn2" style="min-height:36px" href="/h/{{ h.id }}">Consulter</a>{% endif %}
+            <a class="btn2" style="min-height:36px" href="/h/{{ h.id }}/integration">Intégration</a>
+          {% else %}<span class="discret">Intégration bloquée</span>{% endif %}</td></tr>
+    {% else %}<tr><td colspan="5" class="discret">Aucun hôtel pour l'instant.</td></tr>{% endfor %}
+    </tbody></table></div></div>
+  <div class="carte">
+    <h2>PBX mutualisés de l'entreprise</h2>
+    <p class="discret">Pour un PBX qui sert plusieurs clients, les clés sont saisies une seule fois. Chaque hôtel reçoit ses numéros et ses postes, et Julie n'importe que ceux-là.</p>
+    <div class="tableau"><table><thead><tr><th>Connexion</th><th>Adresse</th><th>Hôtels</th><th>Postes / numéros attribués</th><th>Dernière collecte</th></tr></thead><tbody>
+      {% for cx in connexions %}<tr><td><strong>{{ cx.nom }}</strong></td><td>{{ cx.hote }}</td><td>{{ cx.hotels }}</td><td>{{ cx.postes }} / {{ cx.numeros }}</td>
+        <td>{% if cx.erreur %}<span class="badge ko">Erreur</span>{% else %}<span class="badge ok">OK</span>{% endif %}</td></tr>
+      {% else %}<tr><td colspan="5" class="discret">Aucun PBX mutualisé. Il se crée pendant l'intégration d'un hôtel.</td></tr>{% endfor %}
+    </tbody></table></div>
+  </div>
+  <form method="post" action="/p/{{ p.id }}/proposer" class="carte">
+    <h2>Proposer Julie à un hôtel que vous gérez</h2>
+    <div class="ligne">
+      <label class="champ pousse">Nom de l'hôtel<input type="text" name="nom_hotel" required></label>
+      <label class="champ pousse">E-mail de la direction<input type="email" name="email" required></label>
+    </div>
+    <label><input type="checkbox" name="consultation" value="1" checked> Demander aussi l'accès aux appels (rôle Consultation)</label>
+    <p class="discret">La direction reçoit un e-mail et doit accepter. Tant qu'elle n'a pas accepté, l'intégration reste bloquée et aucun appel n'est importé.</p>
+    <div><button class="btn2">Envoyer la demande</button></div>
+  </form>
+</div></main>
+{% endblock %}

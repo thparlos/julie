@@ -1,0 +1,31 @@
+{% extends "base.html" %}
+{% block titre %}Créer un compte{% endblock %}
+{% block corps %}
+<div class="etroit" style="max-width:620px"><div class="carte">
+  <h1 style="font-size:24px">Créer un compte</h1>
+  {% if erreur %}<div class="alerte ko">{{ erreur }}</div>{% endif %}
+  <form method="post" action="/inscription" class="carte" style="padding:0;border:0">
+    <input type="hidden" name="suite" value="{{ suite }}">
+    <div class="ligne">
+      <label class="champ pousse">Nom complet<input type="text" name="nom" value="{{ nom or '' }}" required></label>
+      <label class="champ pousse">Adresse e-mail<input type="email" name="email" value="{{ email or '' }}" required></label>
+    </div>
+    <label class="champ">Mot de passe (10 caractères minimum)<input type="password" name="mot_de_passe" required minlength="10" autocomplete="new-password"></label>
+    {% if invite %}
+      <input type="hidden" name="type_espace" value="invite">
+      <p class="discret">Vous rejoindrez l'espace qui vous a invité juste après.</p>
+    {% else %}
+      <fieldset style="border:0;padding:0;margin:0;display:flex;flex-direction:column;gap:10px">
+        <legend style="font-weight:600;margin-bottom:8px">Vous êtes…</legend>
+        <div class="choix">
+          <label><input type="radio" name="type_espace" value="hotel" checked> <span><strong>Un hôtel</strong><br><span class="discret">Je consulte mes appels et j'invite mon prestataire pour la connexion.</span></span></label>
+          <label><input type="radio" name="type_espace" value="prestataire"> <span><strong>Un prestataire téléphonique</strong><br><span class="discret">Je gère plusieurs hôtels avec un seul compte.</span></span></label>
+        </div>
+      </fieldset>
+      <label class="champ">Nom de l'hôtel ou de l'entreprise<input type="text" name="nom_espace" value="{{ nom_espace or '' }}" required></label>
+    {% endif %}
+    <button class="btn">Créer mon compte</button>
+  </form>
+  <p class="discret">Déjà un compte ? <a href="/connexion?suite={{ suite|urlencode }}">Se connecter</a></p>
+</div></div>
+{% endblock %}

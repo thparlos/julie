@@ -1,0 +1,39 @@
+{% extends "hotel_base.html" %}
+{% block titre %}Membres et rôles{% endblock %}
+{% block contenu %}
+<h1>Membres et rôles · {{ h.nom }}</h1>
+{% if envoye %}<div class="alerte ok">Invitation envoyée.</div>{% endif %}
+<div class="grille">
+  <div class="tuile"><strong>Administration</strong><div class="lib">Inviter des personnes et choisir leurs rôles.</div></div>
+  <div class="tuile"><strong>Consultation</strong><div class="lib">Voir les appels, les statistiques et les comptes rendus.</div></div>
+  <div class="tuile"><strong>Intégration</strong><div class="lib">Connecter le PBX et associer les postes aux services.</div></div>
+</div>
+<div class="carte" style="padding:8px 0"><div class="tableau"><table>
+  <thead><tr><th>Personne</th>{% for r in ROLES %}<th>{{ NOMS_ROLES[r] }}</th>{% endfor %}<th></th></tr></thead>
+  <tbody>
+  {% for p in personnes %}
+  <tr>
+    <td><strong>{{ p.nom or p.email }}</strong><br><span class="discret">{{ p.email }}</span></td>
+    {% for r in ROLES %}<td><input type="checkbox" form="m-{{ p.id }}" name="{{ r }}" value="1" aria-label="{{ NOMS_ROLES[r] }}" {{ 'checked' if r in p.roles }}></td>{% endfor %}
+    <td><form id="m-{{ p.id }}" method="post" action="/h/{{ h.id }}/membres/{{ p.id }}"><button class="btn2" style="min-height:36px">Enregistrer</button></form></td></tr>
+  {% endfor %}
+  {% for e in entreprises %}
+  <tr>
+    <td><strong>{{ e.nom }}</strong><br><span class="discret">Entreprise prestataire · {{ {'actif':'active','en_attente':'en attente de votre accord','refuse':'refusée','retire':'accès retiré'}[e.statut] }}</span></td>
+    <td class="discret">—</td>
+    {% for r in ['consultation', 'integration'] %}<td><input type="checkbox" form="e-{{ e.id }}" name="{{ r }}" value="1" aria-label="{{ NOMS_ROLES[r] }}" {{ 'checked' if r in e.roles and e.statut == 'actif' }}></td>{% endfor %}
+    <td><form id="e-{{ e.id }}" method="post" action="/h/{{ h.id }}/acces/{{ e.id }}"><button class="btn2" style="min-height:36px">Enregistrer</button></form></td></tr>
+  {% endfor %}
+  {% for a in attente %}
+  <tr class="pris"><td>{{ a.email }}<br><span class="discret">Invitation en attente</span></td>
+    {% for r in ROLES %}<td>{{ '✓' if r in a.roles }}</td>{% endfor %}<td></td></tr>
+  {% endfor %}
+  </tbody></table></div></div>
+<p class="discret">Décocher tous les rôles d'une entreprise lui retire l'accès, sans couper la connexion du PBX.</p>
+<form method="post" action="/h/{{ h.id }}/inviter-personne" class="carte">
+  <h2>Inviter une personne</h2>
+  <label class="champ">E-mail<input type="email" name="email" required></label>
+  <div class="ligne">{% for r in ROLES %}<label><input type="checkbox" name="{{ r }}" value="1" {{ 'checked' if r == 'consultation' }}> {{ NOMS_ROLES[r] }}</label>{% endfor %}</div>
+  <div><button class="btn">Envoyer l'invitation</button></div>
+</form>
+{% endblock %}

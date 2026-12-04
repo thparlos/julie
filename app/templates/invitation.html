@@ -1,0 +1,33 @@
+{% extends "base.html" %}
+{% block titre %}Invitation{% endblock %}
+{% block corps %}
+<div class="etroit" style="max-width:560px"><div class="carte">
+  {% if i.sens == 'prestataire_propose' %}
+    <h1 style="font-size:22px">{{ i.prestataire }} vous propose Julie pour {{ i.hotel }}</h1>
+    <p>Julie analyse les appels de votre hôtel. Vous aurez l'espace de l'hôtel avec tous les rôles, et {{ i.prestataire }} recevra l'accès que vous approuvez. Rien n'est connecté ni importé avant votre accord.</p>
+  {% elif i.cible == 'prestataire' %}
+    <h1 style="font-size:22px">{{ i.hotel }} vous invite à connecter son standard</h1>
+    <p>Rôle <strong>Intégration</strong> : vous configurez la connexion et les postes, sans accès aux appels ni aux comptes rendus.</p>
+  {% else %}
+    <h1 style="font-size:22px">Rejoindre {{ i.hotel }} sur Julie</h1>
+    <p>Rôles : {{ i.roles|roles_fr }}.</p>
+  {% endif %}
+  <p class="discret">Invitation adressée à {{ i.email }} par {{ i.invite_par_nom or 'un membre de l’hôtel' }}.</p>
+  {% if not moi %}
+    <div class="ligne"><a class="btn" href="/connexion?suite={{ suite|urlencode }}">Se connecter</a>
+      <a class="btn2" href="/inscription?invite=1&suite={{ suite|urlencode }}">Créer mon compte</a></div>
+  {% else %}
+    <form method="post" action="/invitation/{{ jeton }}/accepter" class="carte" style="padding:0;border:0">
+      {% if i.cible == 'prestataire' %}
+        {% if entreprises %}
+        <label class="champ">Ajouter cet hôtel à l'entreprise<select name="prestataire_id">{% for e in entreprises %}<option value="{{ e.id }}">{{ e.nom }}</option>{% endfor %}</select></label>
+        <p class="discret">Ou créez une nouvelle entreprise :</p>
+        {% endif %}
+        <label class="champ">Nom de votre entreprise{% if entreprises %} (facultatif){% endif %}<input type="text" name="nouvelle_entreprise" {{ 'required' if not entreprises }}></label>
+      {% endif %}
+      <div class="ligne"><button class="btn">Accepter</button></div>
+    </form>
+    <form method="post" action="/invitation/{{ jeton }}/refuser"><button class="lien-bouton">Refuser</button></form>
+  {% endif %}
+</div></div>
+{% endblock %}

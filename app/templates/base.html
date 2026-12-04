@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{% block titre %}Julie{% endblock %} · Julie</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+{% if moi %}
+<header class="barre">
+  <a class="logo" href="/">Julie</a>
+  <span class="espace">{% block espace %}{% endblock %}</span>
+  <a href="/" class="btn2" style="min-height:38px">Mes espaces</a>
+  <a href="/compte">{{ moi.nom or moi.email }}</a>
+  <form method="post" action="/deconnexion"><button class="lien-bouton">Se déconnecter</button></form>
+</header>
+{% endif %}
+{% block corps %}{% endblock %}
+</body>
+</html>
