@@ -22,7 +22,9 @@ def _groupe(e) -> str | None:
 
 def _lire(c, hotel_id, where: str, args: tuple, limite: int | None = None):
     appels = c.execute(f"""select a.id, a.debut, a.type, a.statut_final, a.duree_s, a.traitement_s,
-                                  a.origine_empreinte, (select resume from syntheses y where y.appel_id = a.id) resume
+                                  a.origine_empreinte, (select resume from syntheses y where y.appel_id = a.id) resume,
+                                  (select langue from syntheses y where y.appel_id = a.id) langue,
+                                  (select statut from traitements_audio t where t.appel_id = a.id) analyse
                            from appels a where a.hotel_id = %s and {where}
                            order by a.debut desc nulls last {'limit %s' if limite else ''}""",
                        (hotel_id, *args, *((limite,) if limite else ()))).fetchall()

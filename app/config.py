@@ -26,3 +26,22 @@ COLLECTE_INTERVALLE = int(os.getenv("JULIE_COLLECTE_INTERVALLE", "300"))
 COLLECTE_ACTIVE = os.getenv("JULIE_COLLECTE", "1") == "1"
 COOKIE_SECURISE = URL.startswith("https://")
 STATS_INTERVALLE = int(os.getenv("JULIE_STATS_INTERVALLE", "600"))   # pré-calcul du tableau de bord
+
+# Analyse des conversations (transcription + synthèse). Deux API compatibles OpenAI :
+# par défaut Scaleway Generative APIs (Paris) ; un serveur auto-hébergé (faster-whisper, llama.cpp…)
+# se branche en changeant seulement les adresses et les modèles.
+IA_CLE = os.getenv("JULIE_IA_CLE", "")                       # clé secrète Scaleway (IAM > API keys)
+IA_TRANSCRIPTION_URL = os.getenv("JULIE_IA_TRANSCRIPTION_URL", "https://api.scaleway.ai/v1").rstrip("/")
+IA_TRANSCRIPTION_MODELE = os.getenv("JULIE_IA_TRANSCRIPTION_MODELE", "whisper-large-v3")
+IA_SYNTHESE_URL = os.getenv("JULIE_IA_SYNTHESE_URL", "https://api.scaleway.ai/v1").rstrip("/")
+IA_SYNTHESE_MODELE = os.getenv("JULIE_IA_SYNTHESE_MODELE", "mistral-small-3.2-24b-instruct-2506")
+IA_SYNTHESE_CLE = os.getenv("JULIE_IA_SYNTHESE_CLE", "") or IA_CLE
+# Une adresse Scaleway sans clé = analyse coupée ; une adresse auto-hébergée peut se passer de clé.
+IA_ACTIVE = os.getenv("JULIE_IA", "1") == "1" and bool(IA_CLE or "api.scaleway.ai" not in IA_TRANSCRIPTION_URL)
+IA_MAX_MINUTES_JOUR = int(os.getenv("JULIE_IA_MAX_MINUTES_JOUR", "600"))   # plafond de sécurité, tous hôtels
+IA_PAR_TOUR = int(os.getenv("JULIE_IA_PAR_TOUR", "40"))                  # appels traités par passage
+IA_CONVERSATION_MIN_S = int(os.getenv("JULIE_IA_CONVERSATION_MIN_S", "5"))
+# Prix servant à estimer la facture affichée dans les réglages (HT, Scaleway, décembre 2026)
+IA_PRIX_MINUTE = float(os.getenv("JULIE_IA_PRIX_MINUTE", "0.003"))
+IA_PRIX_MTOK_ENTREE = float(os.getenv("JULIE_IA_PRIX_MTOK_ENTREE", "0.15"))
+IA_PRIX_MTOK_SORTIE = float(os.getenv("JULIE_IA_PRIX_MTOK_SORTIE", "0.35"))

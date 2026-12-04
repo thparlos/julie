@@ -7,7 +7,8 @@ Pour chaque connexion, toutes les JULIE_COLLECTE_INTERVALLE secondes :
      - PBX mutualisé : seulement si le numéro entrant (SDA) ou un poste de l'appel a été
        attribué à un hôtel. Sinon l'appel est ignoré et rien n'est enregistré ;
   3. enregistre l'appel et ses étapes, sans numéro appelant en clair (empreinte HMAC).
-L'audio n'est pas récupéré à cette étape (traitement + suppression : tranche suivante).
+Après chaque tour, audio.passage() analyse les conversations des hôtels qui l'ont activé
+(enregistrement en mémoire → transcription → synthèse anonymisée ; l'audio n'est jamais écrit sur disque).
 """
 import logging
 import re
@@ -263,6 +264,14 @@ def boucle(arret: threading.Event):
             tour()
         except Exception:                                # noqa: BLE001
             log.exception("Tour de collecte en échec")
+        try:
+            import audio
+            r = audio.passage()
+            if any(r.values()):
+                log.info("Analyse des conversations : %s traitée(s), %s sans enregistrement, %s en échec",
+                         r["traites"], r["absents"], r["erreurs"])
+        except Exception:                                # noqa: BLE001
+            log.exception("Analyse des conversations en échec")
         if time.time() - dernier_calcul >= config.STATS_INTERVALLE - 5:
             precalculer()
             dernier_calcul = time.time()

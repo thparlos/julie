@@ -1,0 +1,274 @@
+"""Analyse d'un appel par IA : transcription (Whisper) puis synthèse anonymisée, sujets et langues.
+
+Deux API compatibles OpenAI, Scaleway Generative APIs par défaut (hébergée à Paris) :
+  POST {JULIE_IA_TRANSCRIPTION_URL}/audio/transcriptions   (audio → texte, langue détectée)
+  POST {JULIE_IA_SYNTHESE_URL}/chat/completions            (texte → synthèse JSON)
+Un serveur auto-hébergé exposant les mêmes routes (faster-whisper-server, llama.cpp, vLLM…) se
+branche en changeant l'adresse et le modèle dans /etc/julie/julie.env.
+
+Règles de confidentialité : l'audio et la transcription brute ne quittent jamais la mémoire ;
+la synthèse renvoyée par le modèle est nettoyée une seconde fois (numéros, e-mails, codes).
+L'IA ne calcule aucun chiffre du tableau de bord : elle résume et classe, c'est tout.
+"""
+import json
+import re
+
+import httpx
+
+import config
+
+ISSUES = ["Renseigné", "Réservation prise", "Demande transmise", "Rappel nécessaire", "Non résolu", "Autre"]
+
+LANGUES = {
+    "fr": "Français", "en": "Anglais", "es": "Espagnol", "de": "Allemand", "it": "Italien", "pt": "Portugais",
+    "nl": "Néerlandais", "ar": "Arabe", "zh": "Chinois", "ja": "Japonais", "ko": "Coréen", "ru": "Russe",
+    "uk": "Ukrainien", "pl": "Polonais", "tr": "Turc", "he": "Hébreu", "el": "Grec", "sv": "Suédois",
+    "da": "Danois", "no": "Norvégien", "fi": "Finnois", "cs": "Tchèque", "ro": "Roumain", "hu": "Hongrois",
+    "hi": "Hindi", "th": "Thaï", "vi": "Vietnamien", "id": "Indonésien", "ca": "Catalan", "eu": "Basque",
+}
+# Whisper (API OpenAI ou Scaleway) renvoie parfois le nom anglais de la langue au lieu du code
+_NOMS_ANGLAIS = {
+    "french": "fr", "english": "en", "spanish": "es", "german": "de", "italian": "it", "portuguese": "pt",
+    "dutch": "nl", "arabic": "ar", "chinese": "zh", "japanese": "ja", "korean": "ko", "russian": "ru",
+    "ukrainian": "uk", "polish": "pl", "turkish": "tr", "hebrew": "he", "greek": "el", "swedish": "sv",
+    "danish": "da", "norwegian": "no", "finnish": "fi", "czech": "cs", "romanian": "ro", "hungarian": "hu",
+    "hindi": "hi", "thai": "th", "vietnamese": "vi", "indonesian": "id", "catalan": "ca", "basque": "eu",
+}
+
+
+class ErreurIA(Exception):
+    """Échec d'un appel à l'IA. `definitif` = inutile de réessayer (audio vide, refus du contenu…)."""
+
+    def __init__(self, message: str, definitif: bool = False):
+        super().__init__(message)
+        self.definitif = definitif
+
+
+def nom_langue(code: str | None) -> str:
+    return LANGUES.get(code or "", (code or "Inconnue").upper() if code and len(code) <= 3 else "Inconnue")
+
+
+def code_langue(v) -> str | None:
+    s = str(v or "").strip().lower()
+    if not s:
+        return None
+    if s in _NOMS_ANGLAIS:
+        return _NOMS_ANGLAIS[s]
+    s = s.split("-")[0].split("_")[0]
+    return s if re.fullmatch(r"[a-z]{2}", s) else None
+
+
+# ----------------------------------------------------------------- anonymisation
+_EMAIL = re.compile(r"[\w.+-]+@[\w-]+(\.[\w-]+)+")
+_CHIFFRES = re.compile(r"(?<![\w])(?:\+?\d[\d .\-/]{2,}\d)(?![\w])")
+_CODE = re.compile(r"\b(?=[A-Z0-9-]*\d)(?=[A-Z0-9-]*[A-Z])[A-Z0-9-]{6,}\b")
+_URL = re.compile(r"https?://\S+")
+
+
+def anonymiser(texte: str) -> str:
+    """Filet de sécurité après le modèle : e-mails, adresses web, numéros (téléphone, carte, chambre,
+    réservation) et codes alphanumériques sont masqués. Les années et les petits nombres restent."""
+    t = _EMAIL.sub("[masqué]", texte or "")
+    t = _URL.sub("[masqué]", t)
+
+    def chiffres(m):
+        brut = m.group(0)
+        n = re.sub(r"\D", "", brut)
+        if len(n) < 4 or (len(n) == 4 and re.fullmatch(r"(19|20)\d\d", n) and brut.strip() == n):
+            return brut
+        if re.fullmatch(r"\d{1,2}[/.]\d{1,2}([/.]\d{2,4})?", brut.strip()):   # date
+            return brut
+        return "[masqué]"
+    t = _CHIFFRES.sub(chiffres, t)
+    t = _CODE.sub("[masqué]", t)
+    return re.sub(r"(\[masqué\][\s,]*){2,}", "[masqué] ", t).strip()
+
+
+# ----------------------------------------------------------------- transcription
+def _entetes(cle: str) -> dict:
+    return {"Authorization": f"Bearer {cle}"} if cle else {}
+
+
+def transcrire(audio: bytes, mime: str, http: httpx.Client | None = None) -> dict:
+    """Audio en mémoire → {"texte", "langue" (code ISO ou None), "duree" (s ou None)}."""
+    nom = "appel.wav" if mime == "audio/wav" else "appel.mp3"
+    client = http or httpx.Client(timeout=300)
+    try:
+        for format_ in ("verbose_json", "json"):
+            try:
+                r = client.post(f"{config.IA_TRANSCRIPTION_URL}/audio/transcriptions",
+                                headers=_entetes(config.IA_CLE),
+                                data={"model": config.IA_TRANSCRIPTION_MODELE, "response_format": format_,
+                                      "temperature": "0"},
+                                files={"file": (nom, audio, mime)})
+            except httpx.HTTPError as e:
+                raise ErreurIA(f"Service de transcription injoignable ({type(e).__name__}).") from None
+            if r.status_code == 400 and format_ == "verbose_json":
+                continue                             # serveur qui ne connaît que le format simple
+            break
+    finally:
+        if http is None:
+            client.close()
+    if r.status_code in (401, 403):
+        raise ErreurIA("Clé IA refusée par le service de transcription.")
+    if r.status_code == 413:
+        raise ErreurIA("Enregistrement trop long pour le service de transcription.", definitif=True)
+    if r.status_code >= 400:
+        raise ErreurIA(f"Transcription refusée (HTTP {r.status_code}).", definitif=r.status_code in (400, 415, 422))
+    try:
+        corps = r.json()
+    except ValueError:
+        raise ErreurIA("Réponse illisible du service de transcription.") from None
+    try:
+        duree = int(round(float(corps.get("duration"))))
+    except (TypeError, ValueError):
+        duree = None
+    return {"texte": (corps.get("text") or "").strip(), "langue": code_langue(corps.get("language")), "duree": duree}
+
+
+# ----------------------------------------------------------------- synthèse
+SCHEMA = {
+    "type": "object",
+    "additionalProperties": False,
+    "required": ["resume", "issue", "langue", "langues", "sujets"],
+    "properties": {
+        "resume": {"type": "string", "description": "2 ou 3 phrases, anonymisées"},
+        "issue": {"type": "string", "enum": ISSUES},
+        "langue": {"type": "string", "description": "langue principale du client, code ISO 639-1"},
+        "langues": {"type": "array", "items": {"type": "string"}, "description": "toutes les langues parlées, codes ISO"},
+        "sujets": {"type": "array", "items": {
+            "type": "object", "additionalProperties": False,
+            "required": ["code", "libelle", "service", "reformulation", "repondu"],
+            "properties": {
+                "code": {"type": "string", "description": "code du catalogue, ou 'nouveau'"},
+                "libelle": {"type": "string", "description": "libellé court et général du sujet"},
+                "service": {"type": ["string", "null"], "description": "service qui a traité la question"},
+                "reformulation": {"type": "string", "description": "la question reformulée, anonymisée"},
+                "repondu": {"type": "boolean", "description": "le client a-t-il obtenu une réponse"},
+            }}},
+    },
+}
+
+SYSTEME = """Tu analyses la transcription automatique d'un appel téléphonique reçu ou passé par un hôtel.
+La transcription peut contenir des erreurs de reconnaissance : interprète avec bon sens.
+
+Tu produis un objet JSON :
+- resume : 2 ou 3 phrases en français qui disent ce que voulait le client et ce qui a été fait.
+- issue : l'issue de l'appel, une valeur de la liste imposée.
+- langue : la langue principale parlée par le client (code ISO 639-1 : fr, en, es, de, it…).
+- langues : toutes les langues parlées pendant l'appel, par le client ou le personnel (codes ISO).
+- sujets : chaque question ou demande distincte du client (au plus 5). Pour chacune : le code du
+  catalogue s'il correspond, sinon "nouveau" avec un libellé court et général, réutilisable pour
+  d'autres appels (« Horaires du restaurant », pas « Le client veut savoir si le restaurant ouvre lundi ») ;
+  le service qui a traité la question d'après le parcours (null si inconnu) ; une reformulation
+  courte et anonymisée de la question ; repondu = true si le client a obtenu une réponse.
+
+Anonymisation obligatoire, dans resume et reformulation : n'écris jamais de nom de personne, de
+numéro de téléphone, d'e-mail, d'adresse postale, de numéro de chambre, de réservation, de carte
+bancaire ou de document. Écris « le client », « la cliente », « un membre du personnel », « une
+réservation ». Les dates, horaires, prix et nombres de nuits ou de personnes sont autorisés.
+
+N'invente rien. Si la transcription est vide ou inintelligible, resume = « Conversation inaudible
+ou trop courte. », issue = « Autre », sujets = []. Ne relève pas les formules de politesse."""
+
+
+def _extraire_json(texte: str) -> dict:
+    texte = (texte or "").strip()
+    texte = re.sub(r"^```(?:json)?\s*|\s*```$", "", texte)
+    try:
+        return json.loads(texte)
+    except ValueError:
+        m = re.search(r"\{.*\}", texte, re.S)
+        if m:
+            try:
+                return json.loads(m.group(0))
+            except ValueError:
+                pass
+    raise ErreurIA("La synthèse renvoyée n'est pas un JSON valide.")
+
+
+def valider(brut: dict, transcription_langue: str | None = None) -> dict:
+    """Nettoie la réponse du modèle : types, valeurs autorisées, longueurs, anonymisation."""
+    if not isinstance(brut, dict):
+        raise ErreurIA("Synthèse vide.")
+    resume = anonymiser(str(brut.get("resume") or "").strip())[:700]
+    if not resume:
+        raise ErreurIA("Synthèse vide.")
+    issue = brut.get("issue") if brut.get("issue") in ISSUES else "Autre"
+    langue = code_langue(brut.get("langue")) or transcription_langue
+    langues = []
+    for l in [langue, *(brut.get("langues") or [])]:
+        c = code_langue(l)
+        if c and c not in langues:
+            langues.append(c)
+    sujets, vus = [], set()
+    for s in (brut.get("sujets") or [])[:5]:
+        if not isinstance(s, dict):
+            continue
+        libelle = re.sub(r"\s+", " ", anonymiser(str(s.get("libelle") or "")).strip())[:80]
+        code = str(s.get("code") or "nouveau").strip()[:60]
+        if not libelle and code == "nouveau":
+            continue
+        cle = (code, libelle.lower())
+        if cle in vus:
+            continue
+        vus.add(cle)
+        service = s.get("service")
+        sujets.append({"code": code, "libelle": libelle, "service": str(service)[:80] if service else None,
+                       "reformulation": anonymiser(str(s.get("reformulation") or "")).strip()[:300],
+                       "repondu": s.get("repondu") if isinstance(s.get("repondu"), bool) else None})
+    return {"resume": resume, "issue": issue, "langue": langue, "langues": langues, "sujets": sujets}
+
+
+def synthetiser(transcription: str, parcours: list[dict], catalogue: list[dict],
+                langue_detectee: str | None = None, http: httpx.Client | None = None) -> dict:
+    """Transcription + parcours de l'appel + catalogue de sujets → synthèse validée et anonymisée,
+    avec les jetons consommés (clés `jetons_entree`, `jetons_sortie`)."""
+    contenu = json.dumps({
+        "catalogue": [{"code": c["code"], "libelle": c["libelle"]} for c in catalogue[:120]],
+        "parcours": parcours,
+        "langue_detectee": langue_detectee,
+        "transcription": transcription[:30000],
+    }, ensure_ascii=False)
+    corps = {"model": config.IA_SYNTHESE_MODELE, "temperature": 0.1, "max_tokens": 1500,
+             "messages": [{"role": "system", "content": SYSTEME}, {"role": "user", "content": contenu}]}
+    client = http or httpx.Client(timeout=180)
+    try:
+        r = None
+        for format_ in ({"type": "json_schema", "json_schema": {"name": "synthese_appel", "strict": True, "schema": SCHEMA}},
+                        {"type": "json_object"}, None):
+            if format_:
+                corps["response_format"] = format_
+            else:
+                corps.pop("response_format", None)
+            try:
+                r = client.post(f"{config.IA_SYNTHESE_URL}/chat/completions", headers=_entetes(config.IA_SYNTHESE_CLE),
+                                json=corps)
+            except httpx.HTTPError as e:
+                raise ErreurIA(f"Service de synthèse injoignable ({type(e).__name__}).") from None
+            if r.status_code not in (400, 422):      # format de réponse non pris en charge : on simplifie
+                break
+    finally:
+        if http is None:
+            client.close()
+    if r.status_code in (401, 403):
+        raise ErreurIA("Clé IA refusée par le service de synthèse.")
+    if r.status_code >= 400:
+        raise ErreurIA(f"Synthèse refusée (HTTP {r.status_code}).")
+    try:
+        rep = r.json()
+        texte = rep["choices"][0]["message"]["content"]
+    except (ValueError, KeyError, IndexError, TypeError):
+        raise ErreurIA("Réponse illisible du service de synthèse.") from None
+    res = valider(_extraire_json(texte), langue_detectee)
+    usage = rep.get("usage") or {}
+    res["jetons_entree"] = int(usage.get("prompt_tokens") or 0)
+    res["jetons_sortie"] = int(usage.get("completion_tokens") or 0)
+    return res
+
+
+def cout(secondes_audio: int, jetons_entree: int, jetons_sortie: int) -> float:
+    """Coût estimé en euros HT, d'après les prix de config (Scaleway par défaut)."""
+    return round(secondes_audio / 60 * config.IA_PRIX_MINUTE
+                 + jetons_entree / 1e6 * config.IA_PRIX_MTOK_ENTREE
+                 + jetons_sortie / 1e6 * config.IA_PRIX_MTOK_SORTIE, 5)

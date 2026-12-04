@@ -1,7 +1,7 @@
 """Client Yeastar P-Series Cloud (API v1.0, CDR v2.0), repris du connecteur v0.5."""
 import re
 import threading
-from urllib.parse import urljoin
+from urllib.parse import urljoin, urlsplit
 from time import monotonic
 
 import httpx
@@ -117,6 +117,34 @@ class Client:
             if d:
                 vus.add(d)
         return sorted(vus)
+
+    # ------------------------------------------------------------ enregistrements
+    def enregistrements(self, page: int, page_size: int = 100) -> list[dict]:
+        """Une page de la liste des enregistrements, du plus récent au plus ancien."""
+        corps = self.requete("recording/list", page=page, page_size=page_size, sort_by="time", order_by="desc")
+        return corps.get("data") or []
+
+    def telecharger(self, record_id) -> tuple[bytes, str]:
+        """Télécharge un enregistrement en mémoire : (octets, type MIME). Rien n'est écrit sur disque."""
+        corps = self.requete("recording/download", id=record_id)
+        ressource = corps.get("download_resource_url")
+        if not isinstance(ressource, str) or not ressource:
+            raise ErreurYeastar("Fichier d'enregistrement indisponible sur le PBX.")
+        base = str(self.http.base_url)
+        url = urljoin(base, ressource)
+        if urlsplit(url).netloc != urlsplit(base).netloc or urlsplit(url).scheme != "https":
+            raise ErreurYeastar("Adresse de téléchargement inattendue.")
+        try:
+            r = self.http.get(url, params={"access_token": self.jeton_valide()}, timeout=120)
+            r.raise_for_status()
+        except httpx.HTTPError:
+            raise ErreurYeastar("Téléchargement de l'enregistrement interrompu.") from None
+        data = r.content
+        if data.startswith(b"RIFF") and data[8:12] == b"WAVE":
+            return data, "audio/wav"
+        if data.startswith(b"ID3") or (len(data) > 1 and data[0] == 0xFF and data[1] & 0xE0 == 0xE0):
+            return data, "audio/mpeg"
+        raise ErreurYeastar("Format audio inattendu (ni WAV ni MP3).")
 
 
 def did(row: dict) -> str | None:

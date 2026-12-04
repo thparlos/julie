@@ -50,6 +50,7 @@
     var a = { type: "value", splitLine: { lineStyle: { color: C.grille } }, axisLabel: { color: C.texte2 } };
     if (d.pourcent) { a.max = 100; a.axisLabel.formatter = "{value} %"; }
     if (d.duree) a.axisLabel.formatter = function (v) { return duree(v); };
+    else if (!d.pourcent) a.minInterval = 1;   // des appels se comptent en entiers
     return a;
   }
   function format(d) {
@@ -86,7 +87,7 @@
     tuiles: function (c, d) {
       var g = el("div", { classe: "tuiles" });
       d.tuiles.forEach(function (t) {
-        var val = t.valeur === null || t.valeur === undefined ? "—" : (t.format === "duree" ? duree(t.valeur) : nombre(t.valeur) + (t.unite || ""));
+        var val = t.texte ? t.texte : t.valeur === null || t.valeur === undefined ? "—" : (t.format === "duree" ? duree(t.valeur) : nombre(t.valeur) + (t.unite || ""));
         var tu = el("div", { classe: "tuile" }, [el("div", { classe: "lib", texte: t.nom }), el("div", { classe: "valeur", texte: val })]);
         if (t.objectif && t.valeur !== null && t.valeur !== undefined) {
           var atteint = t.valeur >= t.objectif;
@@ -278,7 +279,7 @@
     if (!zone.children.length) {
       zone.appendChild(el("div", { classe: "carte vide large" }, [el("p", { classe: "discret",
         texte: (ONGLET === "conversationnel" || ONGLET === "multilingue")
-          ? "Cet onglet s'affichera dès que le traitement de l'audio (transcription, sujets, synthèse anonymisée) sera activé."
+          ? "Cet onglet se remplit avec l'analyse des conversations (transcription, sujets, synthèse anonymisée). Voir les cartes en attente ci-dessous."
           : "Pas encore assez de données pour cet onglet avec ces filtres." })]));
     }
     absentes.hidden = nbAbs === 0;
