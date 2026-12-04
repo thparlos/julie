@@ -14,24 +14,37 @@
 <div class="ligne periodes">
   {% for k, v in periodes.items() %}<a href="?periode={{ k }}" class="{{ 'actif' if chiffres.periode == k }}">{{ v[0] }}</a>{% endfor %}
 </div>
+{% if chiffres.test %}<div class="alerte att">Aucun appel entrant pour l'instant : les chiffres incluent les appels internes (PBX de test).</div>{% endif %}
 <div class="grille">
-  <div class="tuile"><div class="lib">Appels entrants</div><div class="valeur">{{ chiffres.entrants }}</div></div>
+  <div class="tuile"><div class="lib">{{ 'Appels (entrants et internes)' if chiffres.test else 'Appels entrants' }}</div><div class="valeur">{{ chiffres.entrants }}</div></div>
   <div class="tuile"><div class="lib">Taux de décroché</div><div class="valeur">{{ chiffres.taux ~ ' %' if chiffres.taux is not none else '—' }}</div></div>
   <div class="tuile"><div class="lib">Appels non décrochés</div><div class="valeur">{{ chiffres.manques }}</div></div>
   <div class="tuile"><div class="lib">Conversation moyenne</div><div class="valeur">{{ duree(chiffres.conv_moy) }}</div></div>
 </div>
+{% if chiffres.par_service %}
+<div class="carte" style="padding:8px 0">
+  <div style="padding:12px 16px"><h2>Par service · {{ chiffres.libelle|lower }}</h2></div>
+  <div class="tableau"><table>
+    <thead><tr><th>Service</th><th>Appels reçus</th><th>Décrochés</th><th>Transferts reçus</th><th>Transferts décrochés</th><th>Messagerie</th><th>Sonnerie moyenne</th></tr></thead>
+    <tbody>{% for s in chiffres.par_service %}
+      <tr><td><strong>{{ s.nom }}</strong></td><td>{{ s.appels }}</td><td>{{ s.decroches }}</td><td>{{ s.transferts }}</td>
+        <td>{{ s.transferts_decroches }}{% if s.transferts %} / {{ s.transferts }} ({{ (100 * s.transferts_decroches / s.transferts)|round|int }} %){% endif %}</td>
+        <td>{{ s.messagerie }}</td><td>{{ duree(s.sonnerie) }}</td></tr>
+    {% endfor %}</tbody></table></div>
+</div>
+{% endif %}
 <div class="carte" style="padding:8px 0">
   <div style="padding:12px 16px" class="ligne"><h2 class="pousse">Derniers appels</h2>
     <span class="discret">{% if derniere %}Mis à jour {{ derniere.fin.strftime('%d/%m à %H:%M') if derniere.fin }}{% endif %}</span></div>
   <div class="tableau"><table>
-    <thead><tr><th>Date</th><th>Type</th><th>Appelant</th><th>Service</th><th>Durée</th><th>Statut</th><th>Synthèse</th></tr></thead>
+    <thead><tr><th>Date</th><th>Type</th><th>Appelant</th><th>Parcours</th><th>Durée</th><th>Statut</th><th>Synthèse</th></tr></thead>
     <tbody>
     {% for a in appels %}
     <tr><td>{{ a.debut.strftime('%d/%m %H:%M') if a.debut else '—' }}</td>
       <td>{{ {'Inbound':'Entrant','Outbound':'Sortant','Internal':'Interne'}.get(a.type, a.type or '—') }}</td>
       <td>{% if a.appelant %}Client #{{ a.appelant }}{% if a.rappels %} <span class="badge att">rappel</span>{% endif %}{% else %}—{% endif %}</td>
-      <td>{{ a.service or '—' }}</td><td>{{ duree(a.traitement_s or a.duree_s) }}</td>
-      <td><span class="badge {{ {'Répondu':'ok','Manqué':'ko'}.get(a.statut, 'att') }}">{{ a.statut }}</span></td>
+      <td>{{ a.parcours }}{% if a.transfere %} <span class="badge neutre">transfert</span>{% endif %}</td><td>{{ duree(a.traitement_s or a.duree_s) }}</td>
+      <td><span class="badge {{ {'Répondu':'ok','Sans réponse':'ko','Abandonné':'ko'}.get(a.statut, 'att') }}">{{ a.statut }}</span></td>
       <td class="discret">{{ a.resume or 'à venir' }}</td></tr>
     {% else %}
     <tr><td colspan="7" class="discret">Aucun appel importé pour l'instant. La collecte passe toutes les 5 minutes.</td></tr>

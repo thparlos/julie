@@ -104,4 +104,23 @@ with TestClient(main.app) as app:
     ok(t.get(lm, follow_redirects=False).status_code == 303 and t.get(lm, follow_redirects=False).status_code == 400, "lien magique à usage unique")
     for p in ["/", f"/h/{hid}", f"/h/{hid}/standard", f"/h/{hid}/membres", f"/h/{hid}/integration", "/compte", f"/h/{hid}?periode=jour"]:
         ok(dir_.get(p).status_code == 200, f"page {p}")
+    # 9. Transferts (reprise de la recette du labo) : Réception décroche puis transfère au Spa
+    with db.proprio() as c:
+        hp = c.execute("insert into hotels (nom) values ('Labo') returning id").fetchone()["id"]
+        c.execute("insert into membres_hotel values (%s, %s, '{administration,consultation,integration}')", (hp, marc))
+        cxp = c.execute("insert into pbx_connexions (hotel_id, hote, client_id) values (%s,'lab.yeastarcloud.com','x') returning *", (hp,)).fetchone()
+        sr = c.execute("insert into services (hotel_id, nom) values (%s,'Réception') returning id", (hp,)).fetchone()["id"]
+        ss = c.execute("insert into services (hotel_id, nom) values (%s,'Spa') returning id", (hp,)).fetchone()["id"]
+        c.execute("insert into postes (connexion_id, hotel_id, numero, service_id) values (%s,%s,'1001',%s),(%s,%s,'1002',%s)", (cxp["id"], hp, sr, cxp["id"], hp, ss))
+        leg = lambda n, to, st, talk, vm=False: {"leg": n, "call_from": "1000", "call_to": ("Voicemail<1002>" if vm else f"X<{to}>"), "status": st, "talk_duration": talk, "ring_duration": 4}
+        cas = [("20261203220900.1", [leg(1,"1001","ANSWERED",8), leg(2,"1002","ANSWERED",9)], "ANSWERED"),
+               ("20261203221300.1", [leg(1,"1001","ANSWERED",6), leg(2,"1002","VOICEMAIL",0,True)], "VOICEMAIL"),
+               ("20261203220100.1", [leg(1,"1002","VOICEMAIL",0,True)], "VOICEMAIL"),
+               ("20261203223524.1", [leg(1,"1001","ANSWERED",5), leg(2,"1002","NO ANSWER",0)], "ABANDONED")]
+        for uid, legs, fin in cas:
+            collecte.enregistrer_appel(c, cxp, hp, {"uid": uid, "call_type": "Internal", "call_from_number": "1000", "last_status": fin}, {"timeline": legs})
+    ap = {a["parcours"] + " " + a["statut"] for a in main.indicateurs.appels(marc, hp)}
+    ok(ap == {"Réception → Spa Répondu", "Réception → Spa Messagerie", "Spa Messagerie", "Réception → Spa Abandonné"}, f"parcours et statut final {ap}")
+    ch = main.indicateurs.chiffres(marc, hp, "30j"); spa = [s for s in ch["par_service"] if s["nom"] == "Spa"][0]
+    ok(ch["test"] and spa["transferts"] == 3 and spa["transferts_decroches"] == 1 and spa["messagerie"] == 2, f"Spa : transferts et messagerie {spa}")
 print("Tous les tests sont passés.")
