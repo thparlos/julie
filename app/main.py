@@ -12,7 +12,7 @@ from pathlib import Path
 from urllib.parse import quote
 
 from fastapi import FastAPI, Form, HTTPException, Request
-from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
@@ -22,6 +22,7 @@ import db
 import emails
 import indicateurs
 import securite
+import stats
 import yeastar
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(levelname)s %(message)s")
@@ -388,8 +389,12 @@ def connexion_de_l_hotel(c, hid):
         (hid, hid, hid)).fetchone()
 
 
+ONGLETS = {"telephonie": "Téléphonie", "transferts": "Transferts et décroché",
+           "conversationnel": "Conversationnel", "multilingue": "Multilingue"}
+
+
 @app.get("/h/{hid}", response_class=HTMLResponse)
-def tableau(request: Request, hid: str, periode: str = "7j"):
+def tableau(request: Request, hid: str, onglet: str = "telephonie"):
     moi = connecte(request)
     ctx = contexte_hotel(moi, hid)
     if "consultation" not in ctx["roles"]:
@@ -401,9 +406,73 @@ def tableau(request: Request, hid: str, periode: str = "7j"):
         invitation = c.execute("select email, expire_le from invitations where hotel_id = %s and cible = 'prestataire' "
                                "and sens = 'hotel_invite' and accepte_le is null and expire_le > now() "
                                "order by expire_le desc limit 1", (hid,)).fetchone()
+    onglet = onglet if onglet in ONGLETS else "telephonie"
     return page(request, "hotel.html", moi=moi, **ctx, cx=cx, derniere=derniere, invitation=invitation,
-                chiffres=indicateurs.chiffres(moi["id"], hid, periode),
-                appels=indicateurs.appels(moi["id"], hid), periodes=indicateurs.PERIODES, menu="tableau")
+                appels=indicateurs.appels(moi["id"], hid) if onglet == "telephonie" else [],
+                onglets=ONGLETS, onglet=onglet, periodes=stats.PERIODES, menu="tableau")
+
+
+@app.get("/h/{hid}/stats.json")
+def stats_json(request: Request, hid: str, periode: str = "7j", comparer: str = "precedente", type: str = "",
+               service: str = "", poste: str = "", numero: str = "", du: str = "", au: str = ""):
+    moi = connecte(request)
+    if not db.role(moi["id"], hid, "consultation"):
+        raise HTTPException(403, "Vous n'avez pas accès à ce tableau de bord.")
+    for d in (du, au):
+        if d and not re.fullmatch(r"\d{4}-\d{2}-\d{2}", d):
+            raise HTTPException(400, "Date invalide.")
+    periode = periode if periode in stats.PERIODES else "7j"
+    defaut = comparer == "precedente" and not (type or service or poste or numero or du or au)
+    with db.web(moi["id"]) as c:
+        if defaut:
+            r = c.execute("select valeur from stats_cache where hotel_id = %s and cle = %s "
+                          "and calcule_le > now() - make_interval(secs => %s)",
+                          (hid, periode, config.STATS_INTERVALLE + 300)).fetchone()
+            if r:
+                return JSONResponse(r["valeur"], headers={"Cache-Control": "no-store"})
+        res = stats.calculer(c, hid, periode, comparer, type, service, poste, numero, du, au)
+    return JSONResponse(res, headers={"Cache-Control": "no-store"})
+
+
+@app.get("/h/{hid}/reglages", response_class=HTMLResponse)
+def reglages(request: Request, hid: str, enregistre: int = 0, erreur: str = ""):
+    moi = connecte(request)
+    ctx = contexte_hotel(moi, hid)
+    exiger(moi, hid, "administration")
+    with db.proprio() as c:
+        r = c.execute("select objectif_decroche, jour_debut, jour_fin from hotels where id = %s", (hid,)).fetchone()
+        services = c.execute("select id, nom, objectif_decroche from services where hotel_id = %s order by nom",
+                             (hid,)).fetchall()
+    return page(request, "reglages.html", moi=moi, **ctx, r=r, services=services, enregistre=enregistre,
+                erreur=erreur, menu="reglages")
+
+
+@app.post("/h/{hid}/reglages")
+async def enregistrer_reglages(request: Request, hid: str):
+    moi = connecte(request)
+    exiger(moi, hid, "administration")
+    f = await request.form()
+
+    def nombre(nom, lo, hi, vide=None):
+        v = str(f.get(nom, "")).strip().rstrip("%").strip()
+        if not v:
+            return vide
+        if not v.isdigit() or not lo <= int(v) <= hi:
+            raise Redirection(f"/h/{hid}/reglages?erreur=" + quote("Valeur hors limites : vérifiez les champs."))
+        return int(v)
+
+    objectif = nombre("objectif_decroche", 1, 100, 90)
+    debut, fin = nombre("jour_debut", 0, 23, 7), nombre("jour_fin", 1, 24, 22)
+    if debut >= fin:
+        raise Redirection(f"/h/{hid}/reglages?erreur=" + quote("L'heure de début de journée doit précéder l'heure de fin."))
+    with db.proprio() as c:
+        c.execute("update hotels set objectif_decroche = %s, jour_debut = %s, jour_fin = %s where id = %s",
+                  (objectif, debut, fin, hid))
+        for s in c.execute("select id from services where hotel_id = %s", (hid,)).fetchall():
+            c.execute("update services set objectif_decroche = %s where id = %s",
+                      (nombre(f"service_{s['id']}", 1, 100), s["id"]))
+        c.execute("delete from stats_cache where hotel_id = %s", (hid,))
+    raise Redirection(f"/h/{hid}/reglages?enregistre=1")
 
 
 @app.get("/h/{hid}/standard", response_class=HTMLResponse)

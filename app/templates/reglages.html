@@ -1,0 +1,27 @@
+{% extends "hotel_base.html" %}
+{% block titre %}Réglages du tableau de bord{% endblock %}
+{% block contenu %}
+<h1>Réglages du tableau de bord</h1>
+{% if enregistre %}<div class="alerte ok">Réglages enregistrés. Le tableau de bord en tient compte dès maintenant.</div>{% endif %}
+{% if erreur %}<div class="alerte ko">{{ erreur }}</div>{% endif %}
+<form method="post" class="carte">
+  <h2>Objectif de taux de décroché</h2>
+  <p class="discret">Affiché sur les cartes de l'onglet Transferts. Un service sans objectif propre reprend l'objectif global.</p>
+  <label class="champ">Objectif global (%)<input type="text" inputmode="numeric" name="objectif_decroche" value="{{ r.objectif_decroche }}" style="max-width:120px"></label>
+  {% if services %}
+  <div class="tableau"><table>
+    <thead><tr><th>Service</th><th>Objectif du service (%)</th></tr></thead>
+    <tbody>{% for s in services %}
+      <tr><td><strong>{{ s.nom }}</strong></td>
+        <td><input type="text" inputmode="numeric" name="service_{{ s.id }}" value="{{ s.objectif_decroche or '' }}" placeholder="{{ r.objectif_decroche }} (global)" aria-label="Objectif {{ s.nom }}" style="max-width:160px"></td></tr>
+    {% endfor %}</tbody></table></div>
+  {% else %}<p class="discret">Les objectifs par service apparaîtront ici une fois les postes associés à des services dans l'intégration.</p>{% endif %}
+  <h2>Heures de journée</h2>
+  <p class="discret">Sur les graphiques par heure, les heures de journée sont en bleu clair et les heures de nuit en bleu foncé.</p>
+  <div class="ligne">
+    <label class="champ">Début de journée (heure)<input type="text" inputmode="numeric" name="jour_debut" value="{{ r.jour_debut }}" style="max-width:120px"></label>
+    <label class="champ">Fin de journée (heure)<input type="text" inputmode="numeric" name="jour_fin" value="{{ r.jour_fin }}" style="max-width:120px"></label>
+  </div>
+  <div><button class="btn">Enregistrer</button></div>
+</form>
+{% endblock %}

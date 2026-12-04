@@ -25,3 +25,4 @@ EXPEDITEUR = os.getenv("JULIE_EXPEDITEUR", "Julie <noreply@example.invalid>")
 COLLECTE_INTERVALLE = int(os.getenv("JULIE_COLLECTE_INTERVALLE", "300"))
 COLLECTE_ACTIVE = os.getenv("JULIE_COLLECTE", "1") == "1"
 COOKIE_SECURISE = URL.startswith("https://")
+STATS_INTERVALLE = int(os.getenv("JULIE_STATS_INTERVALLE", "600"))   # pré-calcul du tableau de bord
