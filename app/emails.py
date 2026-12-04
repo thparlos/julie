@@ -1,4 +1,4 @@
-"""Envoi des e-mails de la plateforme (SMTP OVH : ssl0.ovh.net, port 465).
+"""Envoi des e-mails de la plateforme par SMTP (Scaleway Transactional Email, Brevo ou boîte OVH).
 
 Chaque e-mail part en texte et en HTML. L'envoi se fait dans un fil séparé : la page répond tout de suite
 et une panne SMTP est écrite dans le journal sans faire planter la page. Sans SMTP configuré, l'e-mail
@@ -81,12 +81,13 @@ def composer(destinataire: str, sujet: str, texte: str, bouton: str | None = Non
 
 def _expedier(msg: EmailMessage) -> None:
     contexte = ssl.create_default_context()
-    if config.SMTP_PORT == 465:      # SSL direct (OVH)
-        s = smtplib.SMTP_SSL(config.SMTP_HOTE, 465, timeout=20, context=contexte)
-    else:                            # 587 : STARTTLS
+    ssl_direct = config.SMTP_PORT in (465, 2465)
+    if ssl_direct:                   # SSL dès la connexion
+        s = smtplib.SMTP_SSL(config.SMTP_HOTE, config.SMTP_PORT, timeout=20, context=contexte)
+    else:                            # 587, 2587 : STARTTLS
         s = smtplib.SMTP(config.SMTP_HOTE, config.SMTP_PORT, timeout=20)
     with s:
-        if config.SMTP_PORT != 465:
+        if not ssl_direct:
             s.starttls(context=contexte)
         if config.SMTP_UTILISATEUR:
             s.login(config.SMTP_UTILISATEUR, config.SMTP_MOT_DE_PASSE)
