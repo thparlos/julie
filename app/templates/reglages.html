@@ -22,6 +22,18 @@
     <label class="champ">Début de journée (heure)<input type="text" inputmode="numeric" name="jour_debut" value="{{ r.jour_debut }}" style="max-width:120px"></label>
     <label class="champ">Fin de journée (heure)<input type="text" inputmode="numeric" name="jour_fin" value="{{ r.jour_fin }}" style="max-width:120px"></label>
   </div>
+  <h2>Analyse des conversations</h2>
+  <p class="discret">Julie récupère l'enregistrement de chaque appel décroché, le transcrit puis en écrit une synthèse
+    anonymisée (sans nom, numéro ni e-mail). L'audio n'est jamais conservé : il est traité en mémoire puis oublié, et la
+    transcription brute n'est pas gardée. Les onglets Conversationnel et Multilingue et la colonne Synthèse en dépendent.</p>
+  <p class="discret">Il faut que l'enregistrement des appels soit activé dans Yeastar (Fonctions d'appel → Enregistrement)
+    pour les postes ou les numéros concernés. Coût estimé : {{ '%.1f' % (prix_minute * 100) }} centime par minute de conversation environ.</p>
+  {% if not ia_active %}<div class="alerte ko">L'analyse n'est pas encore configurée sur le serveur (clé IA manquante) : vous pouvez l'activer, elle démarrera dès que la clé sera en place.</div>{% endif %}
+  <label class="case"><input type="checkbox" name="transcription" value="1"{% if r.transcription %} checked{% endif %}> Analyser les conversations de cet hôtel</label>
+  {% if r.transcription or conso.traites or conso.attente %}
+  <p class="discret">Ce mois-ci : {{ conso.traites }} appel(s) analysé(s), {{ conso.minutes }} min d'audio, coût estimé {{ '%.2f' % conso.cout }} € HT{% if conso.attente %} · {{ conso.attente }} en attente{% endif %}{% if conso.absents %} · {{ conso.absents }} sans enregistrement sur le PBX{% endif %}{% if conso.erreurs %} · {{ conso.erreurs }} en échec{% endif %}.</p>
+  {% if conso.derniere_erreur %}<p class="discret">Dernière erreur : {{ conso.derniere_erreur }}</p>{% endif %}
+  {% endif %}
   <div><button class="btn">Enregistrer</button></div>
 </form>
 {% endblock %}

@@ -16,6 +16,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
+import audio
 import collecte
 import config
 import db
@@ -440,11 +441,13 @@ def reglages(request: Request, hid: str, enregistre: int = 0, erreur: str = ""):
     ctx = contexte_hotel(moi, hid)
     exiger(moi, hid, "administration")
     with db.proprio() as c:
-        r = c.execute("select objectif_decroche, jour_debut, jour_fin from hotels where id = %s", (hid,)).fetchone()
+        r = c.execute("select objectif_decroche, jour_debut, jour_fin, transcription, transcription_depuis "
+                      "from hotels where id = %s", (hid,)).fetchone()
         services = c.execute("select id, nom, objectif_decroche from services where hotel_id = %s order by nom",
                              (hid,)).fetchall()
     return page(request, "reglages.html", moi=moi, **ctx, r=r, services=services, enregistre=enregistre,
-                erreur=erreur, menu="reglages")
+                erreur=erreur, menu="reglages", ia_active=config.IA_ACTIVE, conso=audio.consommation(hid),
+                prix_minute=config.IA_PRIX_MINUTE)
 
 
 @app.post("/h/{hid}/reglages")
@@ -466,8 +469,10 @@ async def enregistrer_reglages(request: Request, hid: str):
     if debut >= fin:
         raise Redirection(f"/h/{hid}/reglages?erreur=" + quote("L'heure de début de journée doit précéder l'heure de fin."))
     with db.proprio() as c:
-        c.execute("update hotels set objectif_decroche = %s, jour_debut = %s, jour_fin = %s where id = %s",
-                  (objectif, debut, fin, hid))
+        c.execute("update hotels set objectif_decroche = %s, jour_debut = %s, jour_fin = %s, "
+                  "transcription_depuis = case when %s and not transcription then now() else transcription_depuis end, "
+                  "transcription = %s where id = %s",
+                  (objectif, debut, fin, f.get("transcription") == "1", f.get("transcription") == "1", hid))
         for s in c.execute("select id from services where hotel_id = %s", (hid,)).fetchall():
             c.execute("update services set objectif_decroche = %s where id = %s",
                       (nombre(f"service_{s['id']}", 1, 100), s["id"]))

@@ -1,0 +1,259 @@
+"""Analyse des conversations : enregistrement Yeastar → transcription → synthèse anonymisée.
+
+Lancé par la boucle de collecte après chaque tour (toutes les 5 minutes), pour les hôtels qui ont
+activé l'analyse dans leurs réglages :
+  1. chaque appel décroché par une personne (conversation d'au moins JULIE_IA_CONVERSATION_MIN_S s)
+     reçoit une ligne « attendu » dans traitements_audio ;
+  2. on cherche ses enregistrements dans la liste Yeastar (recording/list, reliés par uid) ;
+  3. chaque fichier est téléchargé EN MÉMOIRE, transcrit, puis oublié : il n'est jamais écrit sur disque ;
+  4. la transcription est résumée et classée (sujets, langues) ; seule la synthèse anonymisée est
+     enregistrée, la transcription brute est oubliée elle aussi ;
+  5. audio_supprime_le garde la preuve que l'audio n'est plus détenu.
+Un appel sans enregistrement 6 heures après son import passe en « absent » (enregistrement non activé
+sur ce poste dans Yeastar). Un plafond journalier de minutes protège contre une facture imprévue.
+"""
+import logging
+import re
+import unicodedata
+from datetime import date
+
+import httpx
+
+import config
+import db
+import ia
+import yeastar
+
+log = logging.getLogger("julie.audio")
+ESSAIS = 3
+PAGES_ENREG = 10
+DELAI_ABSENT_H = 6
+_plafond_signale = None
+_transport = None                                  # tests : transport httpx simulé
+
+
+def _code(libelle: str) -> str:
+    s = unicodedata.normalize("NFKD", libelle).encode("ascii", "ignore").decode().lower()
+    return re.sub(r"[^a-z0-9]+", "_", s).strip("_")[:40] or "sujet"
+
+
+# ----------------------------------------------------------------- 1. appels à analyser
+def preparer():
+    with db.proprio() as c:
+        c.execute(
+            """insert into traitements_audio (hotel_id, appel_id, duree_s, statut, maj_le)
+               select a.hotel_id, a.id, a.duree_s, 'attendu', now()
+               from appels a join hotels h on h.id = a.hotel_id
+               where h.transcription and a.connexion_id is not null
+                 and a.importe_le >= coalesce(h.transcription_depuis, now()) - interval '1 day'
+                 and exists (select 1 from etapes e where e.appel_id = a.id and e.decroche_humain
+                             and coalesce(e.conversation_s, 0) >= %s)
+               on conflict (appel_id) do nothing""", (config.IA_CONVERSATION_MIN_S,))
+
+
+def minutes_du_jour() -> float:
+    with db.proprio() as c:
+        return c.execute("select coalesce(sum(secondes_audio), 0) s from traitements_audio "
+                         "where statut = 'traite' and maj_le >= date_trunc('day', now())").fetchone()["s"] / 60
+
+
+# ----------------------------------------------------------------- 2. enregistrements Yeastar
+def chercher(client: yeastar.Client, uids: set[str]) -> tuple[dict[str, list[dict]], str | None, bool]:
+    """Enregistrements des appels voulus : ({uid: [enregistrements]}, plus ancien uid vu, liste complète)."""
+    trouves: dict[str, list[dict]] = {}
+    plus_ancien, complete = None, False
+    minimum = min(uids)
+    for page in range(1, PAGES_ENREG + 1):
+        rows = client.enregistrements(page)
+        for r in rows:
+            u = str(r.get("uid") or "")
+            if u and (plus_ancien is None or u < plus_ancien):
+                plus_ancien = u
+            if u in uids:
+                trouves.setdefault(u, []).append(r)
+        if len(rows) < 100:
+            complete = True
+            break
+        if plus_ancien and plus_ancien < minimum:
+            break
+    return trouves, plus_ancien, complete
+
+
+# ----------------------------------------------------------------- 3-5. traitement d'un appel
+def _contexte(c, appel_id, hotel_id):
+    parcours = [{"etape": e["numero"], "service": e["service"] or (f"Poste {e['vers_numero']}" if e["vers_numero"] else None),
+                 "decroche": e["decroche_humain"], "messagerie": e["messagerie"], "conversation_s": e["conversation_s"]}
+                for e in c.execute("select e.numero, e.vers_numero, e.decroche_humain, e.messagerie, e.conversation_s, "
+                                   "s.nom service from etapes e left join services s on s.id = e.service_id "
+                                   "where e.appel_id = %s order by e.numero", (appel_id,))]
+    catalogue = c.execute("select id, code, libelle from sujets_catalogue where hotel_id = %s "
+                          "order by (statut = 'valide') desc, id limit 120", (hotel_id,)).fetchall()
+    return parcours, catalogue
+
+
+def enregistrer(c, t: dict, s: dict):
+    """Écrit la synthèse et les sujets d'un appel (remplace une analyse précédente)."""
+    c.execute("""insert into syntheses (appel_id, hotel_id, langue, langues, resume, issue, moteur)
+                 values (%s, %s, %s, %s, %s, %s, %s)
+                 on conflict (appel_id) do update set langue = excluded.langue, langues = excluded.langues,
+                   resume = excluded.resume, issue = excluded.issue, moteur = excluded.moteur, cree_le = now()""",
+              (t["appel_id"], t["hotel_id"], s["langue"], s["langues"], s["resume"], s["issue"],
+               f"{config.IA_TRANSCRIPTION_MODELE} + {config.IA_SYNTHESE_MODELE}"[:120]))
+    c.execute("delete from sujets where appel_id = %s", (t["appel_id"],))
+    catalogue = {r["code"]: r["id"] for r in c.execute(
+        "select id, code from sujets_catalogue where hotel_id = %s", (t["hotel_id"],))}
+    services = {r["nom"].lower(): r["id"] for r in c.execute(
+        "select id, nom from services where hotel_id = %s", (t["hotel_id"],))}
+    for sj in s["sujets"]:
+        sujet_id = catalogue.get(sj["code"])
+        if sujet_id is None:
+            if not sj["libelle"]:
+                continue
+            code = _code(sj["libelle"])
+            sujet_id = catalogue.get(code)
+            if sujet_id is None:                       # nouveau sujet proposé par l'IA
+                sujet_id = c.execute(
+                    "insert into sujets_catalogue (hotel_id, code, libelle, statut) values (%s, %s, %s, 'propose') "
+                    "on conflict (hotel_id, code) do update set libelle = sujets_catalogue.libelle returning id",
+                    (t["hotel_id"], code, sj["libelle"])).fetchone()["id"]
+                catalogue[code] = sujet_id
+        c.execute("""insert into sujets (appel_id, sujet_id, service_id, extrait, repondu) values (%s, %s, %s, %s, %s)
+                     on conflict (appel_id, sujet_id) do update set extrait = excluded.extrait, repondu = excluded.repondu""",
+                  (t["appel_id"], sujet_id, services.get((sj["service"] or "").lower()), sj["reformulation"], sj["repondu"]))
+
+
+def analyser(client: yeastar.Client, t: dict, enregistrements: list[dict], http: httpx.Client) -> dict:
+    """Télécharge, transcrit et résume un appel. L'audio et le texte brut restent en mémoire locale."""
+    textes, langues, secondes = [], [], 0
+    for rec in sorted(enregistrements, key=lambda r: (str(r.get("time") or ""), r.get("id") or 0)):
+        audio, mime = client.telecharger(rec["id"])
+        try:
+            tr = ia.transcrire(audio, mime, http)
+        finally:
+            del audio                                  # l'audio n'est gardé nulle part
+        secondes += tr["duree"] or int(rec.get("duration") or 0)
+        if tr["texte"]:
+            textes.append(tr["texte"])
+        if tr["langue"]:
+            langues.append(tr["langue"])
+    texte = "\n\n".join(f"[Partie {i}]\n{x}" if len(textes) > 1 else x for i, x in enumerate(textes, 1))
+    langue = max(set(langues), key=langues.count) if langues else None
+    if len(texte.strip()) < 15:
+        s = {"resume": "Conversation inaudible ou trop courte.", "issue": "Autre", "langue": langue,
+             "langues": [langue] if langue else [], "sujets": [], "jetons_entree": 0, "jetons_sortie": 0}
+    else:
+        with db.proprio() as c:
+            parcours, catalogue = _contexte(c, t["appel_id"], t["hotel_id"])
+        s = ia.synthetiser(texte, parcours, catalogue, langue, http)
+    del texte, textes
+    s["secondes"], s["fichiers"] = secondes, len(enregistrements)
+    return s
+
+
+def _maj(t, statut, essais=None, erreur=None, s=None):
+    s = s or {}
+    with db.proprio() as c:
+        c.execute(
+            """update traitements_audio set statut = %s, essais = coalesce(%s, essais), erreur = %s, maj_le = now(),
+                 secondes_audio = coalesce(%s, secondes_audio), fichiers = coalesce(%s, fichiers),
+                 jetons_entree = coalesce(%s, jetons_entree), jetons_sortie = coalesce(%s, jetons_sortie),
+                 cout_euros = coalesce(%s, cout_euros),
+                 audio_supprime_le = case when %s then now() else audio_supprime_le end
+               where id = %s""",
+            (statut, essais, erreur, s.get("secondes"), s.get("fichiers"), s.get("jetons_entree"), s.get("jetons_sortie"),
+             ia.cout(s["secondes"], s["jetons_entree"], s["jetons_sortie"]) if s else None,
+             bool(s.get("fichiers")), t["id"]))
+
+
+# ----------------------------------------------------------------- passage
+def passage() -> dict:
+    """Un passage complet. Renvoie un compteur pour le journal."""
+    global _plafond_signale
+    res = {"traites": 0, "absents": 0, "erreurs": 0}
+    if not config.IA_ACTIVE:
+        return res
+    preparer()
+    with db.proprio() as c:
+        attente = c.execute(
+            """select t.id, t.appel_id, t.hotel_id, t.essais, t.cree_le < now() - make_interval(hours => %s) vieux,
+                      a.uid, a.connexion_id
+               from traitements_audio t join appels a on a.id = t.appel_id join hotels h on h.id = t.hotel_id
+               where h.transcription and (t.statut = 'attendu'
+                     or (t.statut = 'erreur' and t.essais < %s and t.maj_le < now() - interval '15 minutes'))
+               order by a.uid desc limit %s""", (DELAI_ABSENT_H, ESSAIS, config.IA_PAR_TOUR * 3)).fetchall()
+    if not attente:
+        return res
+    par_cx: dict[int, list[dict]] = {}
+    for t in attente:
+        par_cx.setdefault(t["connexion_id"], []).append(t)
+    restant = config.IA_PAR_TOUR
+    with httpx.Client(timeout=300, transport=_transport) as http:
+        for cx_id, liste in par_cx.items():
+            if restant <= 0:
+                break
+            with db.proprio() as c:
+                cx = c.execute("select * from pbx_connexions where id = %s and secret_chiffre is not null",
+                               (cx_id,)).fetchone()
+            if not cx:
+                continue
+            import collecte                          # import tardif : collecte importe ce module
+            try:
+                client = collecte.client(cx)
+                trouves, plus_ancien, complete = chercher(client, {t["uid"] for t in liste})
+            except yeastar.ErreurYeastar as e:
+                log.warning("Enregistrements Yeastar illisibles (connexion %s) : %s", cx_id, e)
+                continue
+            for t in liste:
+                if restant <= 0:
+                    break
+                recs = trouves.get(t["uid"])
+                if not recs:
+                    couvert = complete or (plus_ancien is not None and plus_ancien <= t["uid"])
+                    if couvert and t["vieux"]:
+                        _maj(t, "absent", erreur="Aucun enregistrement sur le PBX pour cet appel.")
+                        res["absents"] += 1
+                    continue
+                if minutes_du_jour() >= config.IA_MAX_MINUTES_JOUR:
+                    if _plafond_signale != date.today().isoformat():
+                        log.warning("Plafond de %s minutes d'audio atteint aujourd'hui : analyse suspendue "
+                                    "jusqu'à minuit (JULIE_IA_MAX_MINUTES_JOUR).", config.IA_MAX_MINUTES_JOUR)
+                        _plafond_signale = date.today().isoformat()
+                    return res
+                restant -= 1
+                _maj(t, "en_cours")
+                try:
+                    s = analyser(client, t, recs, http)
+                    with db.proprio() as c:
+                        enregistrer(c, t, s)
+                    _maj(t, "traite", erreur=None, s=s)
+                    res["traites"] += 1
+                except (ia.ErreurIA, yeastar.ErreurYeastar) as e:
+                    essais = t["essais"] + 1
+                    definitif = getattr(e, "definitif", False)
+                    _maj(t, "erreur", essais=ESSAIS if definitif else essais, erreur=str(e)[:300])
+                    res["erreurs"] += 1
+                    log.warning("Analyse de l'appel %s en échec : %s", t["uid"], e)
+                    if "Clé IA refusée" in str(e):     # inutile d'insister sur les autres appels
+                        return res
+                except Exception as e:                 # noqa: BLE001 — journalisé, l'appel sera retenté
+                    _maj(t, "erreur", essais=t["essais"] + 1, erreur=type(e).__name__)
+                    res["erreurs"] += 1
+                    log.exception("Analyse de l'appel %s en échec", t["uid"])
+    return res
+
+
+def consommation(hotel_id) -> dict:
+    """Consommation du mois en cours pour un hôtel (page Réglages)."""
+    with db.proprio() as c:
+        r = c.execute("""select count(*) filter (where statut = 'traite') traites,
+                                count(*) filter (where statut in ('attendu', 'en_cours')) attente,
+                                count(*) filter (where statut = 'absent') absents,
+                                count(*) filter (where statut = 'erreur' and essais >= %s) erreurs,
+                                coalesce(sum(secondes_audio) filter (where statut = 'traite'), 0) secondes,
+                                coalesce(sum(cout_euros), 0) cout
+                         from traitements_audio where hotel_id = %s and cree_le >= date_trunc('month', now())""",
+                      (ESSAIS, hotel_id)).fetchone()
+        derniere = c.execute("select erreur from traitements_audio where hotel_id = %s and statut = 'erreur' "
+                             "order by maj_le desc limit 1", (hotel_id,)).fetchone()
+    return {**r, "minutes": round(r["secondes"] / 60), "cout": float(r["cout"]),
+            "derniere_erreur": derniere["erreur"] if derniere else None}

@@ -2,8 +2,8 @@
 
 Chaque carte = {id, onglet, titre, aide, type, ok, manque, donnees}. Une carte dont la condition
 n'est pas remplie a ok=False et un message `manque` qui dit ce qu'il faut pour l'afficher.
-Les onglets Conversationnel et Multilingue sont déclarés ici aussi : leurs cartes restent
-indisponibles tant que les synthèses d'appels n'existent pas.
+Les onglets Conversationnel et Multilingue se nourrissent des synthèses d'appels (audio.py) :
+sujets, issue et langues, comptés ici en SQL/Python, jamais par l'IA.
 
 Définitions (modèle de données v1) :
 - décroché : au moins une étape décrochée par une personne (conversation > 0, hors messagerie) ;
@@ -62,7 +62,8 @@ def charger(c, hotel_id, debut, fin, types, service=None, poste=None, did=None):
 
 
 def reglages(c, hotel_id):
-    h = c.execute("select fuseau, objectif_decroche, jour_debut, jour_fin from hotels where id = %s", (hotel_id,)).fetchone()
+    h = c.execute("select fuseau, objectif_decroche, jour_debut, jour_fin, transcription from hotels where id = %s",
+                  (hotel_id,)).fetchone()
     objectifs = {r["nom"]: r["objectif_decroche"] for r in c.execute(
         "select nom, objectif_decroche from services where hotel_id = %s", (hotel_id,))}
     entrants = c.execute("select exists (select 1 from appels where hotel_id = %s and type = 'Inbound') e",
@@ -175,7 +176,9 @@ def calculer(c, hotel_id, periode="7j", comparer="precedente", type_="", service
                 "objectif": r["objectif_decroche"], "appels": len(A),
                 "services": sorted({groupe(e) for a in tous for e in a["legs"] if e["service"]}),
                 "numeros": sorted({a["did"] for a in tous if a["did"]})}
-    cartes = telephonie(A, B, tous, debut, fin, r) + transferts_onglet(A, B, debut, fin, r) + conversationnel() + multilingue()
+    syn = syntheses(c, [a["id"] for a in A + B])
+    cartes = (telephonie(A, B, tous, debut, fin, r) + transferts_onglet(A, B, debut, fin, r)
+              + conversationnel(A, B, syn, debut, fin, r) + multilingue(A, syn, debut, fin, r))
     return {"contexte": contexte, "cartes": cartes, "calcule_le": datetime.now(ZoneInfo(r["fuseau"])).strftime("%d/%m à %H:%M")}
 
 
@@ -439,24 +442,260 @@ def transferts_onglet(A, B, debut, fin, r):
     return res
 
 
-# ----------------------------------------------------------------- onglets 3 et 4 (à venir)
-MANQUE_SYNTH = "Disponible dès que le traitement de l'audio (transcription, sujets, synthèse anonymisée) sera activé."
+# ----------------------------------------------------------------- onglets 3 et 4 (synthèses d'appels)
+TRANCHES = [("Nuit (0-7h)", 0, 7), ("Matin (7-11h)", 7, 11), ("Midi (11-14h)", 11, 14),
+            ("Après-midi (14-18h)", 14, 18), ("Soirée (18-22h)", 18, 22), ("Fin de soirée (22-24h)", 22, 24)]
+NOMS_LANGUES = {
+    "fr": "Français", "en": "Anglais", "es": "Espagnol", "de": "Allemand", "it": "Italien", "pt": "Portugais",
+    "nl": "Néerlandais", "ar": "Arabe", "zh": "Chinois", "ja": "Japonais", "ko": "Coréen", "ru": "Russe",
+    "uk": "Ukrainien", "pl": "Polonais", "tr": "Turc", "he": "Hébreu", "el": "Grec", "sv": "Suédois",
+    "da": "Danois", "no": "Norvégien", "fi": "Finnois", "cs": "Tchèque", "ro": "Roumain", "hu": "Hongrois",
+    "hi": "Hindi", "th": "Thaï", "vi": "Vietnamien", "id": "Indonésien", "ca": "Catalan", "eu": "Basque",
+}
 
 
-def conversationnel():
-    o = "conversationnel"
-    return [absente(i, o, t, ty, MANQUE_SYNTH) for i, t, ty in (
-        ("cv-tuiles", "En bref", "tuiles"), ("cv-sujets", "Sujets les plus fréquents", "barres"),
-        ("cv-services", "Sujets par service", "chaleur"), ("cv-longs", "Sujets qui prennent le plus de temps", "barres"),
-        ("cv-hausse", "Sujets en hausse", "liste"), ("cv-heures", "Sujets selon l'heure", "barres"),
-        ("cv-issues", "Issue des appels", "empile"), ("cv-sans-reponse", "Questions sans réponse", "liste"),
-        ("cv-nouveaux", "Nouveaux sujets à valider", "liste"), ("cv-exemples", "Exemples de synthèses", "liste"))]
+def langue(code):
+    return NOMS_LANGUES.get(code or "", (code or "?").upper()) if code else "Non détectée"
 
 
-def multilingue():
-    o = "multilingue"
-    return [absente(i, o, t, ty, MANQUE_SYNTH) for i, t, ty in (
-        ("ml-tuiles", "En bref", "tuiles"), ("ml-langues", "Répartition des langues", "barres"),
-        ("ml-temps", "Langues dans le temps", "ligne"), ("ml-heures", "Langues selon l'heure", "barres"),
-        ("ml-services", "Langues par service et par numéro", "chaleur"), ("ml-qualite", "Qualité de service par langue", "barres"),
-        ("ml-sujets", "Sujets par langue", "barres"), ("ml-bascule", "Appels passés d'une langue à l'autre", "liste"))]
+def tranche(d):
+    return next(n for n, lo, hi in TRANCHES if lo <= d.hour < hi)
+
+
+def syntheses(c, ids):
+    """{appel_id: {langue, langues, resume, issue, sujets: [{sujet, statut, service, extrait, repondu, cree_le}]}}"""
+    res = {}
+    if not ids:
+        return res
+    for y in c.execute("select appel_id, langue, langues, resume, issue from syntheses where appel_id = any(%s)", (ids,)):
+        res[y["appel_id"]] = {**y, "sujets": []}
+    if res:
+        for s in c.execute("""select s.appel_id, k.libelle sujet, k.statut, k.cree_le, v.nom service, s.extrait, s.repondu
+                              from sujets s join sujets_catalogue k on k.id = s.sujet_id
+                              left join services v on v.id = s.service_id
+                              where s.appel_id = any(%s) order by s.id""", (list(res),)):
+            if s["appel_id"] in res:
+                res[s["appel_id"]]["sujets"].append(s)
+    return res
+
+
+def _manque_synth(r, n_ok):
+    if not r.get("transcription"):
+        return "Activez l'analyse des conversations dans Réglages (enregistrement des appels activé dans Yeastar)."
+    return "Aucun appel analysé sur cette période pour l'instant : l'analyse passe toutes les 5 minutes." if not n_ok \
+        else "Pas encore assez d'appels analysés sur cette période."
+
+
+def _conv(a):
+    return sum(e["conversation_s"] or 0 for e in a["legs"] if e["decroche_humain"])
+
+
+def conversationnel(A, B, syn, debut, fin, r):
+    o, res = "conversationnel", []
+    SA = [(a, syn[a["id"]]) for a in A if a["id"] in syn]
+    SB = [(a, syn[a["id"]]) for a in B if a["id"] in syn]
+    titres = (("cv-tuiles", "En bref", "tuiles"), ("cv-sujets", "Sujets les plus fréquents", "barres"),
+              ("cv-services", "Sujets par service", "empile_groupes"), ("cv-longs", "Sujets qui prennent le plus de temps", "barres"),
+              ("cv-hausse", "Sujets en hausse", "liste"), ("cv-heures", "Sujets selon l'heure", "barres"),
+              ("cv-issues", "Issue des appels", "empile"), ("cv-sans-reponse", "Questions sans réponse", "liste"),
+              ("cv-nouveaux", "Nouveaux sujets", "liste"), ("cv-exemples", "Exemples de synthèses", "liste"))
+    if not SA:
+        return [absente(i, o, t, ty, _manque_synth(r, 0)) for i, t, ty in titres]
+
+    decroches = [a for a in A if decroche(a)]
+    sujets_appel = lambda L: Counter(x for _, y in L for x in {s["sujet"] for s in y["sujets"]})
+    cA, cB = sujets_appel(SA), sujets_appel(SB)
+    sans_rep = [(a, s) for a, y in SA for s in y["sujets"] if s["repondu"] is False]
+    sans_repB = sum(1 for _, y in SB for s in y["sujets"] if s["repondu"] is False)
+    rappel = lambda L: sum(1 for _, y in L if y["issue"] in ("Rappel nécessaire", "Non résolu"))
+    res.append(carte("cv-tuiles", o, "En bref", "tuiles", tuiles=[
+        tuile("Appels analysés", len(SA), len(SB) if B else None),
+        tuile("Part des appels décrochés analysés", pct(len(SA), len(decroches)), None, unite=" %"),
+        tuile("Sujets différents", len(cA), len(cB) if B else None),
+        tuile("Questions sans réponse", len(sans_rep), sans_repB if B else None, inverse=True),
+        tuile("À rappeler ou non résolus", rappel(SA), rappel(SB) if B else None, inverse=True)]))
+
+    top = [k for k, _ in cA.most_common(12)]
+    if top:
+        series = [{"nom": "Appels", "valeurs": [cA[k] for k in top]}]
+        if B:
+            series.append({"nom": "Période précédente", "valeurs": [cB.get(k, 0) for k in top]})
+        res.append(carte("cv-sujets", o, "Sujets les plus fréquents", "barres", horizontal=True,
+                         aide="Nombre d'appels où chaque sujet a été abordé.", categories=top, series=series))
+    else:
+        res.append(absente("cv-sujets", o, "Sujets les plus fréquents", "barres", "Aucun sujet relevé sur cette période."))
+
+    par_srv = defaultdict(Counter)
+    for _, y in SA:
+        for s in y["sujets"]:
+            if s["service"]:
+                par_srv[s["service"]][s["sujet"]] += 1
+    if par_srv and top:
+        srv = sorted(par_srv, key=lambda k: -sum(par_srv[k].values()))[:10]
+        top6 = [k for k in top if any(par_srv[v][k] for v in srv)][:6]
+        res.append(carte("cv-services", o, "Sujets par service", "empile_groupes",
+                         aide="Questions traitées par chaque service, pour les sujets les plus fréquents.",
+                         categories=srv, series=[{"nom": k, "valeurs": [par_srv[v][k] for v in srv]} for k in top6]))
+    else:
+        res.append(absente("cv-services", o, "Sujets par service", "empile_groupes",
+                           "Associez les postes à des services dans l'intégration."))
+
+    durees = defaultdict(list)
+    for a, y in SA:
+        for k in {s["sujet"] for s in y["sujets"]}:
+            durees[k].append(_conv(a))
+    longs = sorted(((k, statistics.mean(v)) for k, v in durees.items() if len(v) >= 3), key=lambda x: -x[1])[:10]
+    if longs:
+        res.append(carte("cv-longs", o, "Sujets qui prennent le plus de temps", "barres", horizontal=True, duree=True,
+                         aide="Durée moyenne de conversation des appels où le sujet est abordé (au moins 3 appels).",
+                         categories=[k for k, _ in longs], series=[{"nom": "Durée moyenne", "valeurs": [round(v) for _, v in longs]}]))
+    else:
+        res.append(absente("cv-longs", o, "Sujets qui prennent le plus de temps", "barres",
+                           "Il faut au moins 3 appels analysés sur un même sujet."))
+
+    if B and SB:
+        hausses = sorted(((k, n, cB.get(k, 0)) for k, n in cA.items() if n >= 3 and n > cB.get(k, 0)),
+                         key=lambda x: -(x[1] - x[2]))[:10]
+        if hausses:
+            res.append(carte("cv-hausse", o, "Sujets en hausse", "liste", aide="Sujets plus fréquents que sur la période précédente.",
+                             colonnes=["Sujet", "Période", "Précédente", "Évolution"],
+                             lignes=[[k, str(n), str(p), f"+{n - p}" + (f" (+{pct(n - p, p)} %)" if p else "")] for k, n, p in hausses],
+                             total=len(hausses)))
+        else:
+            res.append(absente("cv-hausse", o, "Sujets en hausse", "liste", "Aucun sujet en nette hausse sur la période."))
+    else:
+        res.append(absente("cv-hausse", o, "Sujets en hausse", "liste", "Il faut des appels analysés sur la période précédente."))
+
+    if len(SA) >= 10 and top:
+        top5 = top[:5]
+        g = Counter((tranche(a["debut"]), s["sujet"]) for a, y in SA for s in y["sujets"])
+        res.append(carte("cv-heures", o, "Sujets selon l'heure", "barres", aide="Les 5 sujets les plus fréquents, par moment de la journée.",
+                         categories=[n for n, *_ in TRANCHES], series=[{"nom": k, "valeurs": [g[(n, k)] for n, *_ in TRANCHES]} for k in top5]))
+    else:
+        res.append(absente("cv-heures", o, "Sujets selon l'heure", "barres", f"Il faut au moins 10 appels analysés ({len(SA)} pour l'instant)."))
+
+    ci = Counter(y["issue"] or "Autre" for _, y in SA)
+    res.append(carte("cv-issues", o, "Issue des appels", "empile", aide="Ce que le client a obtenu, d'après la conversation.",
+                     parts=[{"nom": k, "valeur": v} for k, v in ci.most_common()]))
+
+    if sans_rep:
+        lignes = [[a["debut"].strftime("%d/%m %H:%M"), s["sujet"], s["service"] or "—", s["extrait"] or "—"]
+                  for a, s in sorted(sans_rep, key=lambda x: x[0]["debut"], reverse=True)[:30]]
+        res.append(carte("cv-sans-reponse", o, "Questions sans réponse", "liste", aide="Questions pour lesquelles le client n'a pas eu de réponse.",
+                         colonnes=["Date", "Sujet", "Service", "Question"], lignes=lignes, total=len(sans_rep)))
+    else:
+        res.append(absente("cv-sans-reponse", o, "Questions sans réponse", "liste", "Toutes les questions ont reçu une réponse."))
+
+    nouveaux = {}
+    for a, y in SA:
+        for s in y["sujets"]:
+            if s["statut"] == "propose" and s["cree_le"] and s["cree_le"].replace(tzinfo=None) >= debut - timedelta(days=1):
+                n = nouveaux.setdefault(s["sujet"], [0, a["debut"], s["extrait"]])
+                n[0] += 1
+    if nouveaux:
+        lignes = [[k, str(v[0]), v[1].strftime("%d/%m"), v[2] or "—"] for k, v in sorted(nouveaux.items(), key=lambda x: -x[1][0])[:30]]
+        res.append(carte("cv-nouveaux", o, "Nouveaux sujets", "liste", aide="Sujets apparus pour la première fois sur la période.",
+                         colonnes=["Sujet", "Appels", "Vu le", "Exemple"], lignes=lignes, total=len(nouveaux)))
+    else:
+        res.append(absente("cv-nouveaux", o, "Nouveaux sujets", "liste", "Aucun nouveau sujet sur la période."))
+
+    ex = sorted(SA, key=lambda x: x[0]["debut"], reverse=True)
+    res.append(carte("cv-exemples", o, "Exemples de synthèses", "liste", aide="Synthèses anonymisées des derniers appels analysés.",
+                     colonnes=["Date", "Langue", "Synthèse", "Issue"],
+                     lignes=[[a["debut"].strftime("%d/%m %H:%M"), langue(y["langue"]), y["resume"], y["issue"] or "—"] for a, y in ex[:20]],
+                     total=len(ex)))
+    return res
+
+
+def multilingue(A, syn, debut, fin, r):
+    o, res = "multilingue", []
+    SA = [(a, syn[a["id"]]) for a in A if a["id"] in syn and syn[a["id"]]["langue"]]
+    titres = (("ml-tuiles", "En bref", "tuiles"), ("ml-langues", "Répartition des langues", "barres"),
+              ("ml-temps", "Langues dans le temps", "barres"), ("ml-heures", "Langues selon l'heure", "barres"),
+              ("ml-services", "Langues par service", "empile_groupes"), ("ml-qualite", "Durée de conversation par langue", "barres"),
+              ("ml-sujets", "Sujets par langue", "empile_groupes"), ("ml-bascule", "Appels passés d'une langue à l'autre", "liste"))
+    if not SA:
+        return [absente(i, o, t, ty, _manque_synth(r, 0)) for i, t, ty in titres]
+
+    cl = Counter(langue(y["langue"]) for _, y in SA)
+    etr = [x for x in SA if x[1]["langue"] != "fr"]
+    autres = [(k, v) for k, v in cl.most_common() if k != "Français"]
+    bascules = [(a, y) for a, y in SA if len(y["langues"] or []) > 1]
+    res.append(carte("ml-tuiles", o, "En bref", "tuiles", tuiles=[
+        tuile("Appels analysés", len(SA), None),
+        tuile("Langues entendues", len(cl), None),
+        tuile("Appels dans une autre langue que le français", pct(len(etr), len(SA)), None, unite=" %"),
+        tuile("Appels passés d'une langue à l'autre", len(bascules), None)]))
+    if autres:
+        res[-1]["donnees"]["tuiles"].insert(3, {"nom": "Langue étrangère la plus fréquente", "valeur": None, "unite": "",
+                                                "format": None, "ecart": None, "inverse": False, "objectif": None,
+                                                "texte": f"{autres[0][0]} ({autres[0][1]})"})
+
+    ordre = [k for k, _ in cl.most_common()]
+    res.append(carte("ml-langues", o, "Répartition des langues", "barres", horizontal=True,
+                     aide="Langue principale du client.", categories=ordre[:12],
+                     series=[{"nom": "Appels", "valeurs": [cl[k] for k in ordre[:12]]}]))
+    top = ordre[:5]
+
+    jours = {a["debut"].date() for a, _ in SA}
+    if len(jours) >= 2 and len(ordre) >= 2:
+        pas = "jour" if (fin - debut).days <= 31 else "semaine"
+        axe = axe_temps(debut, fin, pas)
+        g = Counter((cle_temps(a["debut"], pas), langue(y["langue"])) for a, y in SA)
+        res.append(carte("ml-temps", o, "Langues dans le temps", "barres", aide=f"Appels analysés par {pas} et par langue.",
+                         categories=axe, series=[{"nom": k, "valeurs": [g[(t, k)] for t in axe]} for k in top]))
+    else:
+        res.append(absente("ml-temps", o, "Langues dans le temps", "barres", "Il faut au moins 2 langues sur au moins 2 jours."))
+
+    if len(SA) >= 10 and len(ordre) >= 2:
+        g = Counter((tranche(a["debut"]), langue(y["langue"])) for a, y in SA)
+        res.append(carte("ml-heures", o, "Langues selon l'heure", "barres", aide="Appels analysés par moment de la journée.",
+                         categories=[n for n, *_ in TRANCHES], series=[{"nom": k, "valeurs": [g[(n, k)] for n, *_ in TRANCHES]} for k in top]))
+    else:
+        res.append(absente("ml-heures", o, "Langues selon l'heure", "barres", "Il faut au moins 10 appels analysés et 2 langues."))
+
+    par_srv = defaultdict(Counter)
+    for a, y in SA:
+        for gname in {groupe(e) for e in a["legs"] if groupe(e) and e["decroche_humain"]}:
+            par_srv[gname][langue(y["langue"])] += 1
+    if par_srv and len(ordre) >= 2:
+        srv = sorted(par_srv, key=lambda k: -sum(par_srv[k].values()))[:10]
+        res.append(carte("ml-services", o, "Langues par service", "empile_groupes", aide="Appels décrochés par chaque service, selon la langue du client.",
+                         categories=srv, series=[{"nom": k, "valeurs": [par_srv[v][k] for v in srv]} for k in top]))
+    else:
+        res.append(absente("ml-services", o, "Langues par service", "empile_groupes",
+                           "Il faut au moins 2 langues et des postes associés à des services."))
+
+    dl = defaultdict(list)
+    for a, y in SA:
+        dl[langue(y["langue"])].append(_conv(a))
+    qual = [k for k in ordre if len(dl[k]) >= 3]
+    if len(qual) >= 2:
+        res.append(carte("ml-qualite", o, "Durée de conversation par langue", "barres", horizontal=True, duree=True,
+                         aide="Durée moyenne de conversation (langues avec au moins 3 appels).",
+                         categories=qual, series=[{"nom": "Durée moyenne", "valeurs": [round(statistics.mean(dl[k])) for k in qual]}]))
+    else:
+        res.append(absente("ml-qualite", o, "Durée de conversation par langue", "barres", "Il faut au moins 3 appels dans 2 langues."))
+
+    sl = defaultdict(Counter)
+    for a, y in SA:
+        for s in y["sujets"]:
+            sl[langue(y["langue"])][s["sujet"]] += 1
+    tops = [k for k, _ in sum(sl.values(), Counter()).most_common(5)]
+    if len([k for k in ordre if sl[k]]) >= 2 and tops:
+        lg = [k for k in ordre if sl[k]][:8]
+        res.append(carte("ml-sujets", o, "Sujets par langue", "empile_groupes", aide="Les 5 sujets les plus fréquents, selon la langue du client.",
+                         categories=lg, series=[{"nom": k, "valeurs": [sl[l][k] for l in lg]} for k in tops]))
+    else:
+        res.append(absente("ml-sujets", o, "Sujets par langue", "empile_groupes", "Il faut des sujets relevés dans au moins 2 langues."))
+
+    if bascules:
+        lignes = [[a["debut"].strftime("%d/%m %H:%M"), ", ".join(langue(x) for x in y["langues"]),
+                   " → ".join(dict.fromkeys(g for e in a["legs"] if (g := groupe(e)))) or "—", y["resume"]]
+                  for a, y in sorted(bascules, key=lambda x: x[0]["debut"], reverse=True)[:30]]
+        res.append(carte("ml-bascule", o, "Appels passés d'une langue à l'autre", "liste",
+                         aide="Appels où plusieurs langues ont été parlées (changement de langue, interlocuteur relayé…).",
+                         colonnes=["Date", "Langues", "Parcours", "Synthèse"], lignes=lignes, total=len(bascules)))
+    else:
+        res.append(absente("ml-bascule", o, "Appels passés d'une langue à l'autre", "liste", "Aucun appel en plusieurs langues sur la période."))
+    return res

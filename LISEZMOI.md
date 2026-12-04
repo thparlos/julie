@@ -10,7 +10,7 @@ Déploiement sur le serveur Scaleway (en root) :
 Fonctionnalités : comptes (mot de passe ou lien magique), espaces hôtel et prestataire, rôles par hôtel
 (Administration, Consultation, Intégration), invitations dans les deux sens, intégration Yeastar en 4 étapes
 (PBX propre ou mutualisé, choix des numéros et postes), collecte toutes les 5 minutes, liste des appels
-et 4 chiffres clés. Les numéros appelants ne sont jamais stockés en clair. L'audio n'est pas encore traité.
+et 4 chiffres clés. Les numéros appelants ne sont jamais stockés en clair.
 
 ## E-mails et nom de domaine (callplot.io)
 
@@ -23,3 +23,24 @@ Sans SMTP configuré, les e-mails sont seulement écrits dans le journal (`journ
    (saisis sans affichage). L'ancien domaine Scaleway est gardé et redirige vers le nouveau.
 2. `bash serveur/deployer.sh` : met à jour HTTPS (Caddy demande le certificat tout seul) et redémarre Julie.
 3. `bash /opt/julie/tester-email.sh vous@exemple.fr` : envoie un e-mail d'essai et affiche l'erreur s'il y en a une.
+
+## Analyse des conversations (transcriptions)
+
+Pour chaque appel décroché, Julie récupère l'enregistrement sur le PBX Yeastar, le transcrit (Whisper) puis en écrit
+une synthèse anonymisée avec ses sujets et ses langues (Mistral Small). Les deux modèles tournent chez Scaleway
+Generative APIs, à Paris. L'audio n'est jamais écrit sur disque (traité en mémoire puis oublié) et la transcription
+brute n'est pas gardée. Coût estimé : environ 0,3 centime par minute de conversation, plafonné par jour.
+
+1. Console Scaleway > IAM > Clés API : créer une clé (droit `GenerativeApisFullAccess`) et copier la Secret Key.
+2. `bash serveur/deployer.sh` (nouvelle version), puis `bash serveur/configurer-ia.sh` : saisit la clé sans
+   l'afficher, la vérifie, fixe le plafond de minutes par jour et redémarre Julie.
+3. Dans Yeastar : activer l'enregistrement des appels (Fonctions d'appel > Enregistrement) pour les postes concernés.
+4. Sur callplot.io : Réglages du tableau de bord > Analyse des conversations > cocher la case. La consommation du mois
+   s'affiche sous la case.
+
+Passer à un serveur auto-hébergé plus tard : mettre dans `/etc/julie/julie.env` les adresses
+`JULIE_IA_TRANSCRIPTION_URL` / `JULIE_IA_SYNTHESE_URL` et les modèles `JULIE_IA_TRANSCRIPTION_MODELE` /
+`JULIE_IA_SYNTHESE_MODELE` d'un serveur compatible OpenAI (faster-whisper-server, llama.cpp, vLLM).
+
+Tests (PostgreSQL local sur le port 5499) : `python tests/test_parcours.py` puis, sur une base neuve,
+`python tests/test_transcriptions.py`.
