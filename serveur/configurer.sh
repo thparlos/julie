@@ -29,7 +29,7 @@ JULIE_SMTP_HOTE=
 JULIE_SMTP_PORT=587
 JULIE_SMTP_UTILISATEUR=
 JULIE_SMTP_MOT_DE_PASSE=
-JULIE_EXPEDITEUR=Julie <noreply@$DOMAINE>
+JULIE_EXPEDITEUR="Julie <noreply@$DOMAINE>"
 FIN
 chown root:julie "$F"; chmod 640 "$F"
 echo "Configuration écrite dans $F (lisible seulement par root et julie)."

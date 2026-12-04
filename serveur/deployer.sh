@@ -3,7 +3,10 @@
 #   bash serveur/deployer.sh
 set -euo pipefail
 ICI="$(cd "$(dirname "$0")/.." && pwd)"
-source /etc/julie/julie.env
+# Lecture des seules variables utiles, sans exécuter le fichier
+val() { grep -m1 "^$1=" /etc/julie/julie.env | cut -d= -f2- | sed 's/^"//; s/"$//'; }
+JULIE_DB_PROPRIO="$(val JULIE_DB_PROPRIO)"
+JULIE_DOMAINE="$(val JULIE_DOMAINE)"
 echo "== Copie du code"
 rsync -a --delete --exclude '__pycache__' "$ICI/app/" /opt/julie/app/ 2>/dev/null || { rm -rf /opt/julie/app; cp -r "$ICI/app" /opt/julie/app; }
 mkdir -p /opt/julie/db && cp "$ICI"/db/*.sql /opt/julie/db/
