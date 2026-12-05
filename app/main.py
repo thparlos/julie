@@ -69,6 +69,16 @@ async def lifespan(app: FastAPI):
 app = FastAPI(title="CallPlot", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
 app.mount("/static", StaticFiles(directory=ICI / "static"), name="static")
 tpl = Jinja2Templates(directory=ICI / "templates")
+def _version_statique() -> str:
+    """Empreinte des fichiers CSS/JS : leur adresse change à chaque version, le navigateur ne garde pas l'ancienne."""
+    import hashlib
+    h = hashlib.sha1()
+    for f in ("style.css", "tableau.js"):
+        h.update((ICI / "static" / f).read_bytes())
+    return h.hexdigest()[:10]
+
+
+tpl.env.globals["V"] = _version_statique()
 tpl.env.globals.update(NOMS_ROLES=NOMS_ROLES, duree=indicateurs.duree, TYPES_ACTIVITE=TYPES_ACTIVITE,
                        FORMULES=abonnement.FORMULES, euros=abonnement.euros, date_fr=abonnement.date_fr)
 tpl.env.filters["roles_fr"] = lambda rs: ", ".join(NOMS_ROLES.get(r, r) for r in (rs or []))
@@ -123,7 +133,11 @@ def page(request, gabarit, **ctx):
     if ctx["moi"] and "mes_espaces" not in ctx:
         actif = (ctx.get("h") or ctx.get("p") or {}).get("id")
         ctx["mes_espaces"] = mes_espaces(ctx["moi"], actif)
-    return tpl.TemplateResponse(request, gabarit, ctx)
+    r = tpl.TemplateResponse(request, gabarit, ctx)
+    if ctx.get("h") and ctx.get("roles"):       # dernière organisation ouverte : on y revient à la connexion
+        r.set_cookie("callplot_org", str(ctx["h"]["id"]), max_age=400 * 86400, httponly=True,
+                     secure=config.COOKIE_SECURISE, samesite="lax")
+    return r
 
 
 def message(request, titre, texte, lien=None, libelle=None, code=200):
@@ -402,10 +416,29 @@ def changer_mdp(request: Request, mot_de_passe: str = Form(...)):
 
 # ----------------------------------------------------------------- espaces
 @app.get("/", response_class=HTMLResponse)
-def espaces(request: Request):
+def accueil(request: Request):
+    """Après connexion, on arrive directement sur le tableau de bord de son organisation."""
     moi = utilisateur(request)
     if not moi:
         return page(request, "accueil.html")
+    with db.web(moi["id"]) as c:
+        hotels = [str(r["id"]) for r in c.execute("select id from hotels order by cree_le")]
+        prestataires = [str(r["id"]) for r in c.execute("select id from prestataires order by cree_le")]
+    with db.proprio() as c:
+        attente = c.execute("select 1 from invitations where lower(email) = %s and accepte_le is null "
+                            "and refuse_le is null and expire_le > now() limit 1", (moi["email"].lower(),)).fetchone()
+    if not attente:
+        derniere = request.cookies.get("callplot_org")
+        if hotels:
+            raise Redirection(f"/h/{derniere if derniere in hotels else hotels[0]}")
+        if len(prestataires) == 1:
+            raise Redirection(f"/p/{prestataires[0]}")
+    return espaces(request)
+
+
+@app.get("/espaces", response_class=HTMLResponse)
+def espaces(request: Request):
+    moi = connecte(request)
     with db.web(moi["id"]) as c:
         hotels = c.execute("select id, nom, a_role(id,'administration') adm, a_role(id,'consultation') con, "
                            "a_role(id,'integration') integ from hotels order by nom").fetchall()
