@@ -5,7 +5,7 @@
 {% if seul_integ %}<div class="alerte att">Rôle <strong>Intégration</strong> sur cette organisation : vous configurez la connexion et nommez les postes. Les appels et les statistiques restent réservés à l'organisation.</div>{% endif %}
 {% set q = ('&cx=' ~ cx.id) if cx else '' %}
 <ol class="etapes">
-  {% for n, lib in [(1,'Standard'),(2,'Autorisation'),(3,'Vérification'),(4,'Téléphones et services')] %}
+  {% for n, lib in [(1,'Standard'),(2,'Autorisation'),(3,'Vérification'),(4,'Téléphones et services'),(5,'Terminé')] %}
   <li class="{{ 'cours' if n == etape else ('fait' if n < etape else '') }}">{{ n }}. {{ lib }}</li>
   {% endfor %}
 </ol>
@@ -89,6 +89,32 @@
     <label class="champ">Ajouter un service (facultatif)<input type="text" name="nouveau_service" placeholder="ex. Comptabilité, Petite enfance, Bar…"></label>
     <div class="ligne"><a class="btn2" href="?etape=3{{ q }}">Retour</a><button class="btn">Enregistrer les associations</button></div>
   </form>
+{% elif etape == 5 %}
+  {% set sans = associations|selectattr('service', 'none')|list %}
+  <div class="carte-tete"><h2>Standard connecté · {{ h.nom }}</h2><span class="badge ok">Connecté</span></div>
+  <p>Les associations sont enregistrées. Les appels sont récupérés toutes les 5 minutes : les premiers apparaissent dans le tableau de bord d'ici quelques minutes.</p>
+  {% if sans %}<div class="alerte att"><span class="pousse"><strong>{{ sans|length }} téléphone(s) sans service.</strong> Leurs appels sont comptés, mais n'apparaissent dans aucun service tant qu'ils ne sont pas associés.</span><a class="btn2 petit" href="?etape=4{{ q }}">Les associer</a></div>{% endif %}
+  <div class="tableau"><table class="stack"><thead><tr><th>Poste</th><th>Nom du téléphone</th><th>Service</th></tr></thead><tbody>
+    {% for a in associations %}<tr><td>{{ a.numero }}</td><td>{{ a.nom_yeastar or '—' }}</td><td>{% if a.service %}<strong>{{ a.service }}</strong>{% else %}<span class="badge att">À choisir</span>{% endif %}</td></tr>
+    {% else %}<tr><td colspan="3" class="discret">Aucun téléphone retenu.</td></tr>{% endfor %}
+  </tbody></table></div>
+  {% if mutualise %}<p class="discret">{{ nb_numeros }} numéro(s) entrant(s) retenu(s) pour cette organisation.</p>{% endif %}
+  <h3>Et maintenant ?</h3>
+  <div class="guide">
+    <div class="etape fait"><span class="num">✓</span><strong>Standard connecté</strong><span class="discret">CallPlot lit les appels du standard, jamais les numéros des appelants en clair.</span></div>
+    <div class="etape"><span class="num">2</span><strong>Passer un appel test</strong><span class="discret">Appelez votre numéro et faites-vous transférer : l'appel apparaît dans le journal sous 5 minutes.{% if derniere and derniere.fin %} Dernière récupération : {{ derniere.fin.strftime('%d/%m à %H:%M') }}.{% endif %}</span></div>
+    {% if 'consultation' in roles %}
+    <div class="etape"><span class="num">3</span><strong>Suivre l'activité</strong><span class="discret">Vue d'ensemble, téléphonie et transferts, service par service.</span></div>
+    {% else %}
+    <div class="etape"><span class="num">3</span><strong>Le client est prévenu</strong><span class="discret">Les administrateurs de {{ h.nom }} ont reçu un e-mail. Vous n'avez pas accès à leurs appels.</span></div>
+    {% endif %}
+  </div>
+  <div class="ligne">
+    {% if 'consultation' in roles %}<a class="btn" href="/h/{{ h.id }}">Voir le tableau de bord</a><a class="btn2" href="/h/{{ h.id }}/journal">Ouvrir le journal d'appels</a>
+    {% elif mes_prestas %}<a class="btn" href="/p/{{ mes_prestas[0].id }}">Retour à mes clients</a>{% endif %}
+    <a class="btn3" href="?etape=4{{ q }}">Modifier les associations</a>
+    {% if 'administration' in roles %}<a class="btn3" href="/h/{{ h.id }}/reglages">Renommer les services</a>{% endif %}
+  </div>
 {% endif %}
 </div>
 {% endblock %}

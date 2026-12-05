@@ -71,7 +71,7 @@ with TestClient(main.app) as app:
     r = pre.get(f"/h/{hid}/integration?etape=4&cx={cx}"); ok("Choisissez les numéros" in r.text, "étape 4 mutualisée")
     r = pre.post(f"/h/{hid}/integration/postes", data={"cx": cx, "poste_201": "on", "poste_230": "on",
                  "service_201": "Réception", "service_230": "Spa", "numero_0493000010": "on"})
-    ok("Standard connecté" in r.text and any("est connecté" in m[1] for m in mails), "intégration terminée, directrice prévenue")
+    ok("Standard connecté" in r.text and "Retour à mes clients" in r.text and "Réception" in r.text and any("est connecté" in m[1] for m in mails), "intégration terminée : récapitulatif des associations, directrice prévenue")
     # 5. Collecte : seuls les appels de l'hôtel sont importés
     with db.proprio() as c: cxrow = c.execute("select * from pbx_connexions where id=%s", (cx,)).fetchone()
     res = collecte.collecter(cxrow); ok(res["nouveaux"] == 2 and res["ignores"] == 1, f"collecte filtrée {res}")
@@ -85,6 +85,13 @@ with TestClient(main.app) as app:
     with db.proprio() as c: marc = c.execute("select id from utilisateurs where email='marc@presta.test'").fetchone()["id"]
     ok(main.indicateurs.appels(marc, hid) == [], "prestataire Intégration seul : 0 appel visible (RLS)")
     ok(dir_.get(f"/p/{pid}").status_code == 403, "directrice n'accède pas à l'espace prestataire")
+    r = dir_.get(f"/h/{hid}/integration?etape=4")
+    ok("Associez chaque téléphone" in r.text and "poste_201" in r.text and "poste_301" not in r.text, "client : associe ses propres téléphones du PBX mutualisé, sans voir ceux des autres")
+    r = dir_.post(f"/h/{hid}/integration/postes", data={"cx": cx, "poste_201": "1", "poste_230": "1", "poste_301": "1", "service_201": "Réception", "service_230": "Restaurant", "service_301": "Spa"})
+    with db.proprio() as c:
+        att = {x["numero"]: x["nom"] for x in c.execute("select p.numero, s.nom from postes p left join services s on s.id = p.service_id where p.hotel_id = %s", (hid,))}
+    ok(att == {"201": "Réception", "230": "Restaurant"} and "Voir le tableau de bord" in r.text, f"client : associations modifiées, poste d'un autre client refusé {att}")
+    dir_.post(f"/h/{hid}/integration/postes", data={"cx": cx, "poste_201": "1", "poste_230": "1", "service_201": "Réception", "service_230": "Spa"})
     # 7. Cas 1 : le prestataire propose Julie à un autre hôtel → bloqué jusqu'à l'accord
     r = pre.post(f"/p/{pid}/proposer", data={"nom_hotel": "Hôtel des Dunes", "email": "dir@dunes.test", "consultation": "1"}, follow_redirects=False)
     with db.proprio() as c: hd = c.execute("select id from hotels where nom='Hôtel des Dunes'").fetchone()["id"]

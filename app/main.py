@@ -910,6 +910,11 @@ def connexion_utilisable(moi, hid, cx_id):
             "select 1 from acces_prestataire a join membres_prestataire m on m.prestataire_id = a.prestataire_id "
             "where a.hotel_id = %s and a.prestataire_id = %s and a.statut = 'actif' and m.user_id = %s",
             (hid, cx["prestataire_id"], moi["id"])).fetchone()
+        if not ok and cx["prestataire_id"] and db.role(moi["id"], hid, "integration") and c.execute(
+                "select 1 from postes where connexion_id = %s and hotel_id = %s", (cx_id, hid)).fetchone():
+            # PBX mutualisé du prestataire qui sert déjà cette organisation : le client peut associer
+            # ses propres téléphones à ses services, sans voir ceux des autres clients.
+            return {**cx, "restreint": True}
     return cx if ok else None
 
 
@@ -944,6 +949,17 @@ def integration(request: Request, hid: str, etape: int = 1, cx: int | None = Non
     if etape == 4:
         donnees.update(liste_postes(hid, connexion_))
         donnees["exemple_service"] = EXEMPLE_SERVICE.get(ctx["h"]["type_activite"], "Accueil")
+    if etape == 5:          # récapitulatif après l'enregistrement des associations
+        with db.proprio() as c:
+            donnees["associations"] = c.execute(
+                "select p.numero, p.nom_yeastar, s.nom service from postes p left join services s on s.id = p.service_id "
+                "where p.hotel_id = %s and p.connexion_id = %s and p.valable_au is null order by s.nom nulls last, p.numero",
+                (hid, connexion_["id"])).fetchall()
+            donnees["nb_numeros"] = c.execute("select count(*) n from numeros where hotel_id = %s and connexion_id = %s",
+                                              (hid, connexion_["id"])).fetchone()["n"]
+            donnees["derniere"] = c.execute("select fin, erreur from collectes where connexion_id = %s "
+                                            "order by id desc limit 1", (connexion_["id"],)).fetchone()
+        donnees["mes_prestas"] = prestas
     return page(request, "integration.html", moi=moi, **ctx, etape=etape, cx=connexion_, prestas=prestas,
                 mutualisees=mutualisees, erreur=erreur, menu="integration", seul_integ="consultation" not in ctx["roles"],
                 **donnees)
@@ -957,7 +973,7 @@ def autorisation(request: Request, hid: str, mode: str = Form("propre"), hote: s
     exiger(moi, hid, "integration")
     if mode == "existante":
         cx = connexion_utilisable(moi, hid, int(connexion_id or 0))
-        if not cx:
+        if not cx or cx.get("restreint"):
             raise HTTPException(403, "Cette connexion PBX n'est pas utilisable pour cette organisation.")
         raise Redirection(f"/h/{hid}/integration?etape=3&cx={cx['id']}")
     try:
@@ -1005,6 +1021,9 @@ def liste_postes(hid, cx):
             "where p.connexion_id = %s and p.valable_au is null", (cx["id"],))}
         nums = {r["numero"]: r["hotel_id"] for r in c.execute(
             "select numero, hotel_id from numeros where connexion_id = %s", (cx["id"],))}
+    if cx.get("restreint"):     # le client ne voit que ses propres téléphones
+        pbx_postes = [p for p in pbx_postes if str((attribues.get(p["numero"]) or {}).get("hotel_id")) == str(hid)]
+        pbx_numeros, nums, mutualise = [], {}, False
     postes = []
     for p in pbx_postes:
         a = attribues.get(p["numero"])
@@ -1026,10 +1045,15 @@ async def enregistrer_postes(request: Request, hid: str):
     cx = connexion_utilisable(moi, hid, int(form.get("cx") or 0))
     if not cx:
         raise HTTPException(403, "Connexion PBX inconnue.")
-    mutualise = cx["hotel_id"] is None
+    mutualise = cx["hotel_id"] is None and not cx.get("restreint")
     postes = [k[6:] for k in form if k.startswith("poste_")]
     numeros = [k[7:] for k in form if k.startswith("numero_")]
     numeros += [n.strip() for n in str(form.get("numeros_manuels") or "").replace(";", ",").split(",") if n.strip()]
+    if cx.get("restreint"):     # seulement les téléphones déjà attribués à cette organisation
+        with db.proprio() as c:
+            siens = {r["numero"] for r in c.execute("select numero from postes where connexion_id = %s and hotel_id = %s",
+                                                     (cx["id"], hid))}
+        postes, numeros = [n for n in postes if n in siens], []
     with db.proprio() as c:
         services_hotel(c, hid)
         sid = {r["nom"]: r["id"] for r in c.execute("select id, nom from services where hotel_id = %s", (hid,))}
@@ -1070,10 +1094,7 @@ async def enregistrer_postes(request: Request, hid: str):
                                f"téléphone.\n{config.URL}/h/{hid}/integration?etape=4\n\n"
                                f"Vos appels apparaissent ensuite dans CallPlot au fil de l'eau.",
                                bouton="Associer mes téléphones")
-    return message(request, f"Standard connecté · {h['nom']}",
-                   f"{len(postes)} poste(s) et {len(numeros)} numéro(s) attribués. Les appels arrivent dans "
-                   f"quelques minutes. Les administrateurs de l'organisation ont été prévenus.", f"/h/{hid}" if
-                   "consultation" in db.roles(moi["id"], hid) else "/", "Continuer")
+    raise Redirection(f"/h/{hid}/integration?etape=5&cx={cx['id']}")
 
 
 # ----------------------------------------------------------------- membres
