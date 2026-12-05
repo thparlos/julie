@@ -9,18 +9,18 @@
     <div class="carte-tete"><h2>Standard Yeastar</h2>
       {% if probleme %}<span class="badge ko">Synchronisation en échec</span>{% elif sante.derniere %}<span class="badge ok">Tout fonctionne</span>{% else %}<span class="badge info">Connecté · première récupération en attente</span>{% endif %}</div>
     <p class="discret">{{ cx.hote }}{% if cx.prestataire %} · standard partagé géré par {{ cx.prestataire }}{% endif %} · connecté le {{ cx.connecte_le.strftime('%d/%m/%Y') }}</p>
-    {% if probleme %}<div class="alerte ko"><span class="pousse"><strong>La dernière récupération a échoué.</strong> {{ sante.erreur }} Les appels manqués seront récupérés dès le rétablissement.</span></div>{% endif %}
+    {% if probleme %}<div class="alerte ko"><span class="pousse"><strong>La dernière récupération a échoué.</strong> {{ sante.erreur|err_lisible }} Les appels manqués seront récupérés dès le rétablissement.{% if sante.erreur|err_detail %}<details class="detail-tech"><summary>Détail technique</summary>{{ sante.erreur|err_detail }}</details>{% endif %}</span></div>{% endif %}
     <div class="tuiles">
       <div class="tuile"><span class="lib">Dernière récupération réussie</span><span class="val" style="font-size:20px">{{ sante.ok_le.strftime('%d/%m %H:%M') if sante.ok_le else '—' }}</span><span class="evo">toutes les 5 minutes</span></div>
       <div class="tuile"><span class="lib">Appels récupérés</span><span class="val" style="font-size:20px">{{ sante.appels }}</span><span class="evo">{{ sante.appels_24h }} ces dernières 24 h</span></div>
       <div class="tuile"><span class="lib">Dernier appel</span><span class="val" style="font-size:20px">{{ sante.dernier_appel.strftime('%d/%m %H:%M') if sante.dernier_appel else '—' }}</span><span class="evo">{{ 'reçu par le standard' if sante.dernier_appel else 'aucun pour l’instant' }}</span></div>
       <div class="tuile"><span class="lib">Téléphones suivis</span><span class="val" style="font-size:20px">{{ sante.postes - sante.sans_service }} / {{ sante.postes }}</span><span class="evo">{{ sante.services - (1 if sante.sans_service else 0) }} nom(s) affiché(s){% if sante.sans_service %} · {{ sante.sans_service }} sans nom{% endif %}</span></div>
-      <div class="tuile"><span class="lib">Enregistrements analysés</span><span class="val" style="font-size:20px">{% if h.transcription %}{{ conso.traites }}{% else %}—{% endif %}</span><span class="evo">{% if not h.transcription %}analyse désactivée{% elif conso.absents %}{{ conso.absents }} sans enregistrement ce mois-ci{% else %}ce mois-ci{% endif %}</span></div>
+      <div class="tuile"><span class="lib">Enregistrements analysés</span><span class="val" style="font-size:20px">{% if h.transcription %}{{ conso.traites }}{% else %}—{% endif %}</span><span class="evo">{% if not h.transcription %}analyse désactivée · <a href="/h/{{ h.id }}/reglages#analyse">l'activer</a>{% elif conso.absents %}{{ conso.absents }} sans enregistrement ce mois-ci{% else %}ce mois-ci{% endif %}</span></div>
     </div>
     {% if controles %}
     <div class="tableau"><table><tbody>
       {% for c in controles %}<tr><td>{{ c.nom }}</td><td><span class="badge {{ 'ok' if c.ok else ('att' if c.facultatif else 'ko') }}">{{ 'OK' if c.ok else ('À activer' if c.facultatif else 'Échec') }}</span></td>
-        <td class="discret">{{ c.detail }}{% if c.aide %}<br>{{ c.aide }}{% endif %}</td></tr>{% endfor %}
+        <td class="discret">{{ c.detail }}{% if c.aide %}<br>{{ c.aide }}{% endif %}{% if c.technique %}<details class="detail-tech"><summary>Détail technique</summary>{{ c.technique }}</details>{% endif %}</td></tr>{% endfor %}
     </tbody></table></div>
     {% endif %}
     <div class="ligne">

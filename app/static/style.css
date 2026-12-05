@@ -256,3 +256,5 @@ form.en-ligne{display:inline}
 .liste-notifs a{display:flex;gap:12px;padding:14px 20px;border-top:1px solid var(--ligne);text-decoration:none;color:var(--encre)}
 .liste-notifs a:hover{background:var(--fond)}
 .liste-notifs a:not(.non-lue) strong{font-weight:500}
+.detail-tech{margin-top:6px;font-size:12.5px;color:var(--gris,#5b6b68)}
+.detail-tech summary{cursor:pointer}

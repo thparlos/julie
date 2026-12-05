@@ -11,12 +11,13 @@ mails = []
 import emails
 emails.envoyer = lambda to, sujet, texte, bouton=None: mails.append((to, sujet, texte))
 import yeastar, collecte
+VraiClient = yeastar.Client
 
 class FauxClient:
-    def __init__(self, hote, cid, secret, timeout=15):
+    def __init__(self, hote, cid, secret, timeout=15, **kw):
         self.hote, self.client_id = yeastar.normaliser_hote(hote), cid
         if secret != "bon": raise yeastar.ErreurYeastar("Connexion refusée par Yeastar (code 20004).", 20004)
-    def fermer(self): pass
+    def fermer(self, revoquer=False): pass
     def jeton_valide(self): return "t"
     def verifier(self): return [{"nom": "Connexion à l'API", "ok": True, "detail": "ok", "aide": None}]
     def postes(self): return [{"numero": n, "nom": nom} for n, nom in [("201","Accueil"),("230","Spa"),("301","Dunes accueil")]]
@@ -347,4 +348,37 @@ with TestClient(main.app) as app:
     ok(a2["archive_le"] is not None and a2["secret_chiffre"] is None, "ancien standard propre archivé, clés effacées")
     ok("ancien(s) standard(s) archivé(s)" in dir_.get(f"/h/{hid}/standard").text, "standards archivés signalés")
     r = pre.get("/"); ok(r.url.path == f"/h/{hp}" and "Espace prestataire" not in r.text, "prestataire qui est aussi client : agit comme un client")
+# Jeton Yeastar : un seul, réutilisé (même après redémarrage), libéré à la fin ; erreurs lisibles
+import httpx
+appels_y = {"get_token": 0, "del_token": 0, "liste": 0}
+reponses = {"token": 0, "liste_10004": False}
+def yeastar_simule(req):
+    if req.url.path.endswith("/get_token"):
+        appels_y["get_token"] += 1
+        return httpx.Response(200, json={"errcode": reponses["token"], "access_token": f"jeton{appels_y['get_token']}", "access_token_expire_time": 1800})
+    if req.url.path.endswith("/del_token"):
+        appels_y["del_token"] += 1; return httpx.Response(200, json={"errcode": 0})
+    appels_y["liste"] += 1
+    if reponses["liste_10004"]:
+        reponses["liste_10004"] = False; return httpx.Response(200, json={"errcode": 10004})
+    return httpx.Response(200, json={"errcode": 0, "total_number": 1, "data": []})
+def vrai(**kw):
+    c = VraiClient("x.yeastarcloud.com", "id", "secret", **kw)
+    c.http = httpx.Client(base_url="https://x.yeastarcloud.com/openapi/v1.0/", transport=httpx.MockTransport(yeastar_simule))
+    return c
+garde = {}
+c1 = vrai(sauver=lambda j, e: garde.update(j=j, e=e))
+c1.requete("extension/list"); c1.requete("/openapi/v2.0/cdr/list"); c1.verifier()
+ok(appels_y["get_token"] == 1 and garde["j"] == "jeton1", "un seul jeton Yeastar pour plusieurs lectures et la vérification")
+c2 = vrai(jeton=garde["j"], expire=garde["e"]); c2.requete("extension/list")
+ok(appels_y["get_token"] == 1, "après un redémarrage, le jeton gardé est réutilisé (aucun nouveau jeton)")
+reponses["liste_10004"] = True; c2.requete("extension/list")
+ok(appels_y["get_token"] == 2, "jeton expiré côté Yeastar : un nouveau jeton, une seule fois")
+c2.fermer(revoquer=True); ok(appels_y["del_token"] == 1 and c2.jeton is None, "jeton libéré auprès de Yeastar")
+reponses["token"] = 60002
+try:
+    vrai().jeton_valide(); ok(False, "60002 aurait dû échouer")
+except yeastar.ErreurYeastar as e:
+    ok("code" not in str(e) and "30 minutes" in str(e) and "60002" in e.technique, "limite de 8 jetons : message lisible, code dans le détail")
+ok("Rien à faire" in main._erreur_en_deux("Connexion refusée par Yeastar (code 60002). Consultez la liste des codes d'erreur Yeastar.")[0], "ancienne erreur enregistrée : traduite en message lisible")
 print("Tous les tests sont passés.")

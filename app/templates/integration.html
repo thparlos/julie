@@ -52,7 +52,7 @@
   <div class="tableau"><table><tbody>
   {% for c in controles %}
     <tr><td>{{ c.nom }}</td><td><span class="badge {{ 'ok' if c.ok else ('att' if c.facultatif else 'ko') }}">{{ 'OK' if c.ok else ('À activer' if c.facultatif else 'Échec') }}</span></td>
-      <td class="discret">{{ c.detail }}{% if c.aide %}<br>{{ c.aide }}{% endif %}</td></tr>
+      <td class="discret">{{ c.detail }}{% if c.aide %}<br>{{ c.aide }}{% endif %}{% if c.technique %}<details class="detail-tech"><summary>Détail technique</summary>{{ c.technique }}</details>{% endif %}</td></tr>
   {% endfor %}
   </tbody></table></div>
   <div class="ligne"><a class="btn2" href="?etape=2{{ q }}">Retour</a><a class="btn2" href="?etape=3{{ q }}">Revérifier</a>

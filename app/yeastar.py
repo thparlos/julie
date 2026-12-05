@@ -2,29 +2,48 @@
 import re
 import threading
 from urllib.parse import urljoin, urlsplit
-from time import monotonic
+from time import time
 
 import httpx
 
 HOTE_RE = r"(?:[a-zA-Z0-9-]+\.)+yeastarcloud\.com"
 
-AIDE_CODES = {
-    -1: "Échec générique Yeastar : vérifiez que l'adresse IP du serveur CallPlot est autorisée "
-        "(Integrations → API), qu'il n'y a pas déjà 8 connexions ouvertes et que l'ID et le secret sont à jour.",
-    10005: "Accès refusé : l'application API n'a pas le droit de lire cette ressource.",
-    70004: "L'adresse IP du serveur CallPlot est bloquée par le PBX.",
-    70087: "L'adresse IP du serveur CallPlot n'est pas autorisée dans Integrations → API.",
+# Pour chaque code : ce qui se passe, puis quoi faire, en mots simples. Le code brut reste dans le détail technique.
+MESSAGES = {
+    -1: ("Le standard a refusé la connexion.",
+         "Souvent temporaire : trop de connexions ouvertes en peu de temps. Cela se rétablit seul en moins de 30 minutes. "
+         "Si cela dure, vérifiez dans Yeastar (Intégrations → API) que l'adresse IP du serveur CallPlot est autorisée "
+         "et que l'identifiant et le secret n'ont pas changé."),
+    60002: ("Le standard refuse temporairement de nouvelles connexions.",
+            "Yeastar n'autorise que 8 connexions ouvertes à la fois ; la limite a été atteinte (tests ou redémarrages "
+            "répétés). Rien à faire : cela se rétablit seul en moins de 30 minutes, sans perte d'appels."),
+    10004: ("La session ouverte avec le standard a expiré.", "CallPlot en ouvre une nouvelle automatiquement."),
+    10005: ("L'application API Yeastar n'a pas le droit de lire ces informations.",
+            "Dans Yeastar (Intégrations → API), cochez les autorisations nécessaires (journal des appels, postes)."),
+    70004: ("Le standard bloque l'adresse IP du serveur CallPlot.",
+            "Dans Yeastar (Sécurité → Liste des IP bloquées), débloquez l'adresse du serveur CallPlot."),
+    70087: ("L'adresse IP du serveur CallPlot n'est pas autorisée par le standard.",
+            "Dans Yeastar (Intégrations → API), ajoutez l'adresse IP du serveur CallPlot à la liste autorisée."),
 }
+AIDE_CODES = {k: v[1] for k, v in MESSAGES.items()}
 
 
 class ErreurYeastar(Exception):
-    def __init__(self, message: str, code=None):
+    """str(e) : phrase lisible pour le client (ce qui se passe + quoi faire). e.technique : le détail brut."""
+    def __init__(self, message: str, code=None, technique: str | None = None):
         super().__init__(message)
         self.code = code
+        self.technique = technique
+
+
+def erreur(code, contexte: str) -> ErreurYeastar:
+    quoi, faire = MESSAGES.get(code, ("Le standard a refusé la demande.",
+                                      "Réessayez dans quelques minutes ; si cela dure, prévenez votre prestataire."))
+    return ErreurYeastar(f"{quoi} {faire}", code, f"{contexte} : errcode {code}")
 
 
 def aide(code) -> str:
-    return AIDE_CODES.get(code, "Consultez la liste des codes d'erreur Yeastar.")
+    return ""      # l'aide fait désormais partie du message lisible
 
 
 def normaliser_hote(saisie: str) -> str:
@@ -37,39 +56,74 @@ def normaliser_hote(saisie: str) -> str:
 class Client:
     """Un client par connexion PBX ; le jeton est gardé en mémoire et renouvelé avant expiration."""
 
-    def __init__(self, hote: str, client_id: str, secret: str, timeout: float = 15):
+    def __init__(self, hote: str, client_id: str, secret: str, timeout: float = 15,
+                 jeton: str | None = None, expire: float = 0.0, sauver=None):
+        """jeton/expire (heure Unix) : jeton déjà obtenu et gardé en base, réutilisé tant qu'il est valable.
+        sauver(jeton, expire) : appelé à chaque nouveau jeton, pour le garder entre deux redémarrages.
+        Yeastar n'accepte que 8 jetons valables à la fois par application : on n'en demande jamais un de trop."""
         self.hote = normaliser_hote(hote)
         self.client_id, self.secret = client_id.strip(), secret
         self.http = httpx.Client(base_url=f"https://{self.hote}/openapi/v1.0/",
                                  headers={"User-Agent": "OpenAPI"}, timeout=timeout)
-        self.jeton, self.expire = None, 0.0
+        self.jeton, self.expire, self.sauver = jeton, float(expire or 0), sauver
         self.verrou = threading.Lock()
 
-    def fermer(self):
+    def fermer(self, revoquer: bool = False):
+        if revoquer:
+            self.revoquer()
         self.http.close()
+
+    def revoquer(self):
+        """Libère le jeton auprès de Yeastar (il ne compte plus dans la limite de 8)."""
+        with self.verrou:
+            if self.jeton:
+                try:
+                    self.http.get("del_token", params={"access_token": self.jeton})
+                except httpx.HTTPError:
+                    pass
+                self.jeton, self.expire = None, 0.0
+                self._sauver()
+
+    def _sauver(self):
+        if self.sauver:
+            try:
+                self.sauver(self.jeton, self.expire)
+            except Exception:       # noqa: BLE001 — garder le jeton en base est un plus, pas une condition
+                pass
 
     def _authentifier(self):
         try:
             r = self.http.post("get_token", json={"username": self.client_id, "password": self.secret})
             r.raise_for_status()
             corps = r.json()
-        except (httpx.HTTPError, ValueError):
-            raise ErreurYeastar("PBX injoignable ou réponse illisible.") from None
+        except (httpx.HTTPError, ValueError) as e:
+            raise ErreurYeastar("Le standard ne répond pas. Vérifiez son adresse et qu'il est bien en ligne ; "
+                                "CallPlot réessaie toutes les 5 minutes.", None, f"get_token : {type(e).__name__}") from None
         code = corps.get("errcode") if isinstance(corps, dict) else None
         if code != 0:
-            raise ErreurYeastar(f"Connexion refusée par Yeastar (code {code}). {aide(code)}", code)
+            raise erreur(code, "get_token")
         self.jeton = corps.get("access_token")
-        self.expire = monotonic() + int(corps.get("access_token_expire_time") or 1800)
+        self.expire = time() + int(corps.get("access_token_expire_time") or 1800)
+        self._sauver()
 
     def jeton_valide(self) -> str:
         with self.verrou:
-            if not self.jeton or self.expire <= monotonic() + 15:
+            if not self.jeton or self.expire <= time() + 60:
                 self._authentifier()
             return self.jeton
 
     def lire(self, chemin: str, **params) -> tuple[int | None, dict]:
         """Lecture brute : (errcode, corps), sans lever d'erreur sur un errcode non nul."""
         params["access_token"] = self.jeton_valide()
+        code, corps = self._get(chemin, params)
+        if code == 10004:            # jeton expiré ou révoqué côté Yeastar : un nouveau, une seule fois
+            with self.verrou:
+                self.jeton = None
+            params["access_token"] = self.jeton_valide()
+            code, corps = self._get(chemin, params)
+        return code, corps
+
+    def _get(self, chemin, params):
         # urljoin : un chemin absolu (/openapi/v2.0/...) remplace /openapi/v1.0/ au lieu de s'y ajouter
         url = urljoin(str(self.http.base_url), chemin)
         try:
@@ -82,7 +136,7 @@ class Client:
     def requete(self, chemin: str, **params) -> dict:
         code, corps = self.lire(chemin, **params)
         if code != 0:
-            raise ErreurYeastar(f"Lecture {chemin} refusée (code {code}). {aide(code)}", code)
+            raise erreur(code, f"lecture {chemin}")
         return corps
 
     # ------------------------------------------------------------ intégration
@@ -98,9 +152,10 @@ class Client:
             facultatif = chemin == "recording/list"   # utile seulement pour l'analyse des conversations
             controles.append({"nom": nom, "ok": ok, "facultatif": facultatif,
                               "detail": f"{corps.get('total_number', 0)} élément(s)" if ok
-                              else (f"code {code}" if code is not None else "PBX injoignable"),
-                              "aide": None if ok else ("Facultatif : nécessaire seulement pour l'analyse des "
-                                                       "conversations. " if facultatif else "") + (aide(code) or "")})
+                              else str(erreur(code, chemin)) if code is not None else "Le standard ne répond pas.",
+                              "technique": None if ok else f"{chemin} : errcode {code}",
+                              "aide": ("Facultatif : nécessaire seulement pour l'analyse des conversations."
+                                       if facultatif and not ok else None)})
         return controles
 
     def postes(self) -> list[dict]:

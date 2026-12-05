@@ -74,6 +74,23 @@ tpl.env.globals["V"] = _version_statique()
 tpl.env.globals.update(NOMS_ROLES=NOMS_ROLES, duree=indicateurs.duree, TYPES_ACTIVITE=TYPES_ACTIVITE,
                        FORMULES=abonnement.FORMULES, euros=abonnement.euros, date_fr=abonnement.date_fr)
 tpl.env.filters["technique"] = tel.nom_technique
+
+
+def _erreur_en_deux(texte):
+    """Erreur de collecte enregistrée → (phrase lisible, détail technique). Reprend aussi l'ancien format « (code N) »."""
+    texte = texte or ""
+    if " [détail : " in texte:
+        lisible, detail = texte.split(" [détail : ", 1)
+        return lisible, detail.rstrip("]")
+    m = re.search(r"\(code (-?\d+|None)\)", texte)
+    if m:
+        code = None if m.group(1) == "None" else int(m.group(1))
+        return str(yeastar.erreur(code, "")), texte
+    return texte, None
+
+
+tpl.env.filters["err_lisible"] = lambda t: _erreur_en_deux(t)[0]
+tpl.env.filters["err_detail"] = lambda t: _erreur_en_deux(t)[1]
 tpl.env.filters["roles_fr"] = lambda rs: ", ".join(NOMS_ROLES.get(r, r) for r in (rs or []))
 
 
@@ -648,7 +665,7 @@ def archiver_ancien_standard(c, hid, garder_cx):
         # Le PBX propre à l'organisation est archivé ; un PBX mutualisé continue pour les autres clients.
         c.execute("update pbx_connexions set archive_le = now(), secret_chiffre = null "
                   "where id = %s and hotel_id = %s", (cx_id, hid))
-        collecte.oublier(cx_id)
+        collecte.oublier(cx_id, c)
     if anciens:
         # Le nouveau standard ne reprend pas ce qui précède le dernier appel déjà importé : pas de doublon si
         # c'est le même appareil sous une autre adresse, pas d'historique d'un autre standard mélangé.
@@ -999,7 +1016,7 @@ def standard(request: Request, hid: str, envoye: int = 0, test: int = 0):
         try:
             controles = collecte.client(cx).verifier()
         except yeastar.ErreurYeastar as e:
-            controles = [{"nom": "Connexion à l'API", "ok": False, "detail": str(e), "aide": yeastar.aide(e.code)}]
+            controles = [{"nom": "Connexion à l'API", "ok": False, "detail": str(e), "technique": e.technique}]
     return page(request, "standard.html", moi=moi, **ctx, cx=cx, envoye=envoye, sante=sante, controles=controles,
                 conso=audio.consommation(hid) if sante else None, menu="standard")
 
@@ -1074,7 +1091,7 @@ def integration(request: Request, hid: str, etape: int = 1, cx: int | None = Non
         try:
             donnees["controles"] = collecte.client(connexion_).verifier()
         except yeastar.ErreurYeastar as e:
-            donnees["controles"] = [{"nom": "Connexion à l'API", "ok": False, "detail": str(e), "aide": yeastar.aide(e.code)}]
+            donnees["controles"] = [{"nom": "Connexion à l'API", "ok": False, "detail": str(e), "technique": e.technique}]
     if etape == 4:
         donnees.update(liste_postes(hid, connexion_))
     if etape == 5:          # récapitulatif après l'enregistrement des associations
@@ -1112,7 +1129,7 @@ def autorisation(request: Request, hid: str, mode: str = Form("propre"), hote: s
         try:
             essai.jeton_valide()
         finally:
-            essai.fermer()
+            essai.fermer(revoquer=True)      # libéré tout de suite : il ne compte pas dans la limite de 8
     except yeastar.ErreurYeastar as e:
         raise Redirection(f"/h/{hid}/integration?etape=2&erreur={quote(str(e))}")
     with db.proprio() as c:
