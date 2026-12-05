@@ -713,7 +713,7 @@ with TestClient(main.app) as app:
     with db.proprio() as c:
         c.execute("update hotels set transcription = true, transcription_depuis = now() where id = %s", (hid,))
         cxh = main.connexion_de_l_hotel(c, hid)
-    r = dir_.get(f"/h/{hid}/standard"); ok("Historique des appels" in r.text and "Périmètre d'enregistrement" in r.text, "Intégrations : historique et guide d'enregistrement Yeastar")
+    r = dir_.get(f"/h/{hid}/standard"); ok("Historique des appels" in r.text and "Périmètre d'enregistrement" in r.text and "Analyser des appels passés" in r.text, "Intégrations : historique et guide d'enregistrement Yeastar")
     r = dir_.post(f"/h/{hid}/historique", data={"jours": "180"}); ok("historique lancé (6 derniers mois)" in r.text and "Import en cours" in r.text, "import de l'historique lancé, progression affichée")
     ok(dir_.get(f"/h/{hid}/historique.json").json()["en_cours"] is True, "progression en JSON")
     historique.avancer(5)

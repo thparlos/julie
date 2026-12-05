@@ -25,6 +25,11 @@
       <label class="champ pousse">Remonter jusqu'à<select name="jours">{% for j, lib in HIST_CHOIX.items() %}<option value="{{ j }}"{% if j == 365 %} selected{% endif %}>{{ lib }}</option>{% endfor %}</select></label>
       <button class="btn2">Récupérer l'historique</button>
     </form>
-    <p class="discret petit-txt">Gratuit : les anciens appels alimentent les statistiques. Leurs enregistrements ne sont pas transcrits, sauf si vous le demandez dans Réglages. CallPlot ne peut récupérer que ce que le standard a gardé (Yeastar conserve par défaut jusqu'à 200 000 appels).</p>
+    <p class="discret petit-txt">Gratuit : les anciens appels alimentent les statistiques. CallPlot ne peut récupérer que ce que le standard a gardé (Yeastar conserve par défaut jusqu'à 200 000 appels).</p>
   {% endif %}
+  <div class="alerte info" style="margin-top:10px"><span class="pousse"><strong>Analyser aussi les conversations de ces appels ?</strong>
+    {% if not h.transcription %}Les anciens enregistrements ne sont jamais transcrits automatiquement. Activez d'abord l'analyse des conversations ; vous pourrez ensuite lancer l'analyse des 7, 30 ou 90 derniers jours, avec une estimation des heures avant de confirmer.
+    {% else %}Les anciens enregistrements ne sont pas transcrits automatiquement. Choisissez 7, 30 ou 90 jours : CallPlot affiche le nombre d'appels et les heures d'analyse avant de confirmer.{% endif %}</span>
+    {% if 'administration' in roles %}<a class="btn2 petit" href="/h/{{ h.id }}/reglages#{{ 'passe' if h.transcription else 'analyse' }}">{{ 'Analyser des appels passés' if h.transcription else "Activer l'analyse" }}</a>
+    {% else %}<span class="discret">À décider par {{ h.nom }}.</span>{% endif %}</div>
 </div>
