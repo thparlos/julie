@@ -89,13 +89,13 @@
     <div class="ligne"><a class="btn2" href="?etape=3{{ q }}">Retour</a><button class="btn">Enregistrer les associations</button></div>
   </form>
 {% elif etape == 5 %}
-  {% set sans = associations|selectattr('service', 'none')|list %}
+  {% set techniques = associations|selectattr('technique')|list %}
   <div class="carte-tete"><h2>Standard connecté · {{ h.nom }}</h2><span class="badge ok">Connecté</span></div>
   {% if change %}<div class="alerte info"><span class="pousse"><strong>L'ancien standard est archivé.</strong> Il n'est plus lu ; son historique d'appels reste dans le tableau de bord. Seuls les nouveaux appels viennent désormais de ce standard.</span></div>{% endif %}
   <p>Les téléphones sont enregistrés. Les appels sont récupérés toutes les 5 minutes : les premiers apparaissent dans le tableau de bord d'ici quelques minutes.</p>
-  {% if sans %}<div class="alerte att"><span class="pousse"><strong>{{ sans|length }} téléphone(s) sans nom affiché.</strong></span><a class="btn2 petit" href="/h/{{ h.id }}/telephones">Les nommer</a></div>{% endif %}
+  {% if techniques %}<div class="alerte att"><span class="pousse"><strong>{{ techniques|length }} téléphone(s) ont encore un nom technique</strong> (comme « 1001 » ou « SIP »). {% if 'consultation' in roles %}Donnez-leur un nom parlant pour vous y retrouver dans vos statistiques.{% else %}Renommez-les (par exemple « Réception ») pour que le client sache à quoi ils correspondent : il verra exactement ces noms.{% endif %}</span><a class="btn2 petit" href="/h/{{ h.id }}/telephones">Les renommer</a></div>{% endif %}
   <div class="tableau"><table class="stack"><thead><tr><th>Poste</th><th>Nom dans le standard</th><th>Nom affiché</th></tr></thead><tbody>
-    {% for a in associations %}<tr><td>{{ a.numero }}</td><td>{{ a.nom_yeastar or '—' }}</td><td>{% if a.service %}<strong>{{ a.service }}</strong>{% else %}<span class="badge att">À choisir</span>{% endif %}</td></tr>
+    {% for a in associations %}<tr><td>{{ a.numero }}</td><td>{{ a.nom_yeastar or '—' }}</td><td>{% if a.service %}<strong>{{ a.service }}</strong>{% if a.technique %} <span class="badge att">À renommer</span>{% endif %}{% else %}<span class="badge att">À choisir</span>{% endif %}</td></tr>
     {% else %}<tr><td colspan="3" class="discret">Aucun téléphone retenu.</td></tr>{% endfor %}
   </tbody></table></div>
   {% if mutualise %}<p class="discret">{{ nb_numeros }} numéro(s) entrant(s) retenu(s) pour cette organisation.</p>{% endif %}
@@ -106,7 +106,7 @@
     {% if 'consultation' in roles %}
     <div class="etape"><span class="num">3</span><strong>Suivre l'activité</strong><span class="discret">Vue d'ensemble, téléphonie et transferts, téléphone par téléphone.</span></div>
     {% else %}
-    <div class="etape"><span class="num">3</span><strong>Le client est prévenu</strong><span class="discret">Les administrateurs de {{ h.nom }} ont reçu un e-mail. Vous n'avez pas accès à leurs appels.</span></div>
+    <div class="etape"><span class="num">3</span><strong>Le client est prévenu</strong><span class="discret">Les administrateurs de {{ h.nom }} ont reçu un e-mail avec la liste des téléphones et leurs noms. Ils voient les mêmes noms que vous et peuvent les modifier. Vous n'avez pas accès à leurs appels.</span></div>
     {% endif %}
   </div>
   <div class="ligne">

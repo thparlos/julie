@@ -13,6 +13,16 @@ def nom_par_defaut(numero, nom_yeastar) -> str:
     return nom[:60] or f"Poste {numero}"
 
 
+def nom_technique(nom, numero=None) -> bool:
+    """Vrai si le nom ne parle pas à un humain : « Poste 1001 », « 1001 », « 1001/SIP », « PJSIP-1001 », « ext 12 »…"""
+    n = (nom or "").strip().lower()
+    if not n or (numero and n in (str(numero).lower(), f"poste {str(numero).lower()}")):
+        return True
+    if re.fullmatch(r"(poste|ext(ension)?|tel|tél)?[\s._-]*\d+", n):
+        return True
+    return bool(re.search(r"\b(pj)?sip\b|\biax\d?\b|\btrunk\b", n.replace("/", " ").replace("_", " ")))
+
+
 def service_pour(c, hotel_id, nom) -> int:
     """Le service qui porte ce nom dans l'organisation, créé s'il n'existe pas."""
     c.execute("insert into services (hotel_id, nom) values (%s, %s) on conflict (hotel_id, nom) do nothing",

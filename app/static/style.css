@@ -243,3 +243,16 @@ tr.pris td{color:#6B7774;background:var(--fond)}
 details.menu-det{position:relative}details.menu-det>summary{list-style:none;cursor:pointer}details.menu-det>summary::-webkit-details-marker{display:none}
 details.menu-det[open]>.deroulant{display:flex}
 form.en-ligne{display:inline}
+/* Cloche de notifications */
+.pastille{position:absolute;top:4px;right:3px;min-width:18px;height:18px;padding:0 5px;border-radius:9px;background:#d1453b;color:#fff;font-size:11px;font-weight:700;display:grid;place-items:center;line-height:1}
+.deroulant.notifs{width:min(380px,calc(100vw - 24px));max-height:70vh;overflow:auto}
+.notifs-tete{display:flex;align-items:center;justify-content:space-between;padding:6px 12px 8px}
+.lien-btn{border:0;background:none;color:var(--accent);cursor:pointer;font-size:13px;padding:0}
+.lien-btn:hover{text-decoration:underline}
+.deroulant.notifs a .point,.liste-notifs .point{flex:0 0 8px;width:8px;height:8px;border-radius:50%;margin-top:6px;background:transparent}
+.deroulant.notifs a.non-lue .point,.liste-notifs .non-lue .point{background:var(--accent)}
+.deroulant.notifs a:not(.non-lue) strong{font-weight:500}
+.petit-txt{font-size:12px}
+.liste-notifs a{display:flex;gap:12px;padding:14px 20px;border-top:1px solid var(--ligne);text-decoration:none;color:var(--encre)}
+.liste-notifs a:hover{background:var(--fond)}
+.liste-notifs a:not(.non-lue) strong{font-weight:500}

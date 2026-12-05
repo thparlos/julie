@@ -72,6 +72,32 @@ with TestClient(main.app) as app:
     r = pre.post(f"/h/{hid}/integration/postes", data={"cx": cx, "poste_201": "on", "poste_230": "on",
                  "service_201": "Réception", "service_230": "Spa", "numero_0493000010": "on"})
     ok("Standard connecté" in r.text and "Retour à mes clients" in r.text and "Réception" in r.text and any("est connecté" in m[1] for m in mails), "intégration terminée : récapitulatif des associations, directrice prévenue")
+    m = next(m for m in reversed(mails) if "est connecté" in m[1])
+    ok("Poste 201 → Réception" in m[2] and "Poste 230 → Spa" in m[2] and f"/h/{hid}/telephones" in m[2] and "à renommer" not in m[2], "e-mail au client : liste poste → nom et lien pour corriger")
+    ok("Réception" in dir_.get(f"/h/{hid}/telephones").text, "le client voit les noms saisis par le prestataire")
+    r = pre.post(f"/h/{hid}/integration/postes", data={"cx": cx, "poste_201": "on", "poste_230": "on",
+                 "service_201": "Réception", "service_230": "230/SIP", "numero_0493000010": "on"})
+    ok("1 téléphone(s) ont encore un nom technique" in r.text and "le client sache" in r.text, "prestataire alerté d'un nom technique")
+    m = next(m for m in reversed(mails) if "est connecté" in m[1])
+    ok("Poste 230 → 230/SIP  (à renommer)" in m[2], "e-mail : nom technique signalé au client")
+    pre.post(f"/h/{hid}/integration/postes", data={"cx": cx, "poste_201": "on", "poste_230": "on",
+             "service_201": "Réception", "service_230": "Spa", "numero_0493000010": "on"})
+    with db.proprio() as c:
+        claire = c.execute("select id from utilisateurs where email='claire@hotel.test'").fetchone()["id"]
+        ns = c.execute("select * from notifications where utilisateur_id = %s order by id", (claire,)).fetchall()
+    ok(any("connecté votre standard" in n["titre"] for n in ns) and any("nom technique" in (n["texte"] or "") for n in ns), "notification : standard connecté par le prestataire, noms techniques signalés")
+    r = dir_.get(f"/h/{hid}/telephones"); ok('class="pastille"' in r.text and "Tout marquer comme lu" in r.text, "cloche avec pastille de notifications non lues")
+    r = dir_.get(f"/notifications/{ns[0]['id']}", follow_redirects=False)
+    ok(r.status_code == 303 and r.headers["location"] == f"/h/{hid}/telephones", "ouvrir une notification mène à la page concernée")
+    with db.proprio() as c: ok(c.execute("select lu_le from notifications where id = %s", (ns[0]["id"],)).fetchone()["lu_le"] is not None, "notification ouverte : marquée comme lue")
+    with db.proprio() as c: pt = c.execute("select id from postes where hotel_id = %s and numero = '230' and valable_au is null", (hid,)).fetchone()["id"]
+    pre.post(f"/h/{hid}/telephones", data={f"nom_{pt}": "Spa et bien-être"})
+    pre.post(f"/h/{hid}/telephones", data={f"nom_{pt}": "Spa"})
+    r = dir_.get("/notifications"); ok("a renommé 1 téléphone(s)" in r.text, "notification : le prestataire a renommé un téléphone")
+    ok(dir_.get(f"/notifications/999999", follow_redirects=False).headers["location"] == "/notifications", "notification d'un autre : sans effet")
+    dir_.post("/notifications/tout-lu")
+    with db.proprio() as c: ok(c.execute("select count(*) n from notifications where utilisateur_id = %s and lu_le is null", (claire,)).fetchone()["n"] == 0, "tout marquer comme lu")
+    ok('class="pastille"' not in dir_.get(f"/h/{hid}/telephones").text, "plus de pastille une fois tout lu")
     # 5. Collecte : seuls les appels de l'hôtel sont importés
     with db.proprio() as c: cxrow = c.execute("select * from pbx_connexions where id=%s", (cx,)).fetchone()
     res = collecte.collecter(cxrow); ok(res["nouveaux"] == 2 and res["ignores"] == 1, f"collecte filtrée {res}")
@@ -79,6 +105,19 @@ with TestClient(main.app) as app:
         a = c.execute("select count(*) n, bool_and(origine_empreinte is not null) e from appels").fetchone()
         brut = c.execute("select count(*) n from appels where origine_empreinte like '%%0611%%'").fetchone()["n"]
     ok(a["n"] == 2 and a["e"] and brut == 0, "numéro appelant jamais stocké en clair")
+    vrai_client = collecte.client
+    def en_panne(cx): raise RuntimeError("PBX injoignable")
+    collecte.client = en_panne
+    try:
+        collecte.collecter(cxrow); collecte.collecter(cxrow)
+    finally:
+        collecte.client = vrai_client
+    with db.proprio() as c:
+        pn = c.execute("select count(*) n from notifications where hotel_id = %s and titre = 'La connexion au standard ne répond plus' and utilisateur_id = %s", (hid, claire)).fetchone()["n"]
+    ok(pn == 1, "notification : standard en erreur, une seule fois tant que ça dure")
+    collecte.collecter(cxrow)
+    with db.proprio() as c:
+        ok(c.execute("select count(*) n from notifications where hotel_id = %s and titre like '%%fonctionne de nouveau'", (hid,)).fetchone()["n"] >= 1, "notification : standard rétabli")
     # 6. La directrice voit ses appels, le prestataire non
     r = dir_.get(f"/h/{hid}"); ok("Client #" in r.text and "rappel" in r.text and "Réception" in r.text, "directrice : appels, rappel détecté, service")
     ok(main.indicateurs.chiffres(db.role and None, hid)["entrants"] == 0, "sans utilisateur : 0 appel visible (RLS)")
@@ -181,6 +220,10 @@ with TestClient(main.app) as app:
     ok(main.hotel(hc)["nom"] == "Cabinet Martin & Associés" and main.hotel(hc)["adresse"] == "1 rue de la Paix", "fiche organisation enregistrée")
     anonyme.post(f"/h/{hc}/abonnement/test", data={"action": "essai_j3"})
     ok("se termine dans 3 jour" in anonyme.get(f"/h/{hc}").text, "alerte de fin d'essai à J-3")
+    anonyme.get(f"/h/{hc}")
+    with db.proprio() as c:
+        nn = c.execute("select count(*) n from notifications n join utilisateurs u on u.id = n.utilisateur_id where u.email = 'lea@cabinet.test' and n.titre like 'Votre essai gratuit se termine%%'").fetchone()["n"]
+    ok(nn == 1, "notification de fin d'essai, une seule fois")
     anonyme.post(f"/h/{hc}/abonnement/test", data={"action": "fin_essai"})
     r = anonyme.get(f"/h/{hc}/journal", follow_redirects=False)
     ok(r.status_code == 303 and r.headers["location"] == f"/h/{hc}/abonnement", "essai terminé : pages fermées, renvoi vers le paiement")
