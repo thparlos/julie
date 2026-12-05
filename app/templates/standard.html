@@ -30,6 +30,9 @@
     </div>
     {% if sante.archives %}<p class="discret">{{ sante.archives }} ancien(s) standard(s) archivé(s) : leur historique d'appels reste dans le tableau de bord.</p>{% endif %}
   </div>
+  {% if info %}<div class="alerte ok">{{ info }}</div>{% endif %}
+  {% with retour='/h/' ~ h.id ~ '/standard' %}{% include "partiels/historique.html" %}{% endwith %}
+  {% with ouvert=(enreg is defined and enreg) %}{% include "partiels/guide_enregistrement.html" %}{% endwith %}
   <details class="carte">
     <summary style="cursor:pointer"><strong>Changer de standard</strong> <span class="discret">nouveau Yeastar, nouvelle adresse ou autre prestataire</span></summary>
     <p class="discret">Si vous gardez le même standard et changez seulement ses clés, la connexion continue sans rien perdre. Si vous passez sur un autre standard, l'ancien est archivé dès que les téléphones du nouveau sont associés : il n'est plus lu, son historique d'appels reste, et le nouveau repart proprement. Les numéros de poste du nouveau standard sont à réassocier, car un même numéro peut désigner un autre téléphone.</p>

@@ -6,6 +6,7 @@
 {% include "partiels/non_connecte.html" %}
 {% else %}
 {% include "partiels/collecte.html" %}
+{% include "partiels/mise_en_route.html" %}
 {% include "partiels/filtres.html" %}
 <div id="etat" class="discret" role="status">Chargement des statistiques…</div>
 <div id="cartes" class="cartes" data-hotel="{{ h.id }}" data-onglet="ensemble" data-ids="{{ cartes_ids }}"></div>

@@ -1,0 +1,10 @@
+{% if mer and not mer.fini %}
+<details class="carte mise-en-route" open>
+  <summary style="cursor:pointer"><strong>Mise en route</strong> <span class="discret">{{ mer.faites }} sur {{ mer.total }} fait(s)</span></summary>
+  <div class="jauge" role="img" aria-label="{{ mer.faites }} étapes sur {{ mer.total }}" style="margin:10px 0"><i style="width:{{ (100 * mer.faites / mer.total)|round }}%;background:var(--accent)"></i></div>
+  <div class="guide">
+    {% for e in mer.etapes %}<div class="etape{{ ' fait' if e.fait }}"><span class="num">{{ '✓' if e.fait else loop.index }}</span><strong>{% if e.fait %}{{ e.titre }}{% else %}<a href="{{ e.lien }}">{{ e.titre }}</a>{% endif %}</strong><span class="discret">{{ e.texte }}</span></div>{% endfor %}
+  </div>
+  {% if mer.analyse_proposee %}<p class="discret">Facultatif : <a href="/h/{{ h.id }}/reglages#analyse">activez l'analyse des conversations</a> pour savoir de quoi parlent vos appelants.</p>{% endif %}
+</details>
+{% endif %}

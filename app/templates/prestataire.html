@@ -10,7 +10,7 @@
   <tbody>
   {% for h in hotels %}
   <tr><td><strong>{{ h.nom }}</strong>{% if h.connecte_le %}<br><span class="discret">{{ h.nb_tels }} téléphone(s) · {{ 'votre standard mutualisé' if h.mutualise_ici else 'standard du client' }}</span>{% endif %}</td>
-    <td><span class="badge {{ h.etat[1] }}">{{ h.etat[0] }}</span>{% if h.derniere_erreur and h.etat[1] == 'ko' %}<br><span class="discret">{{ h.derniere_erreur|truncate(90) }}</span>{% endif %}</td>
+    <td><span class="badge {{ h.etat[1] }}">{{ h.etat[0] }}</span>{% if h.derniere_erreur and h.etat[1] == 'ko' %}<br><span class="discret">{{ h.derniere_erreur|truncate(90) }}</span>{% endif %}{% if h.enreg %}<br><a class="badge {{ 'ko' if h.enreg.niveau == 'aucun' else 'att' }}" href="/h/{{ h.id }}/integration?etape=5#enregistrement" title="Le client a activé l'analyse des conversations">{{ 'Enregistrements non transmis' if h.enreg.niveau == 'aucun' else 'Enregistrements incomplets' }}</a>{% endif %}</td>
     <td class="discret">{{ h.derniere_synchro.strftime('%d/%m/%Y à %H:%M') if h.derniere_synchro else '—' }}</td>
     <td class="discret">{{ h.roles|roles_fr if h.statut == 'actif' else 'Aucun pour l’instant' }}</td>
     <td><div class="ligne" style="justify-content:flex-end">
