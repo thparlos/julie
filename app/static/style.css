@@ -306,3 +306,11 @@ summary.btn3::-webkit-details-marker{display:none}
 @keyframes tourne{to{transform:rotate(360deg)}}
 .filtres .approfondir{align-self:center;margin-left:auto}
 .menu .retour-presta{font-weight:600;color:var(--accent);border-bottom:1px solid var(--bord);margin-bottom:6px;padding-bottom:10px}
+/* Tuiles des systèmes téléphoniques (Intégrations) */
+.systemes{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,210px),1fr));gap:12px;margin:10px 0 14px}
+.systeme{border:2px solid var(--bord);border-radius:12px;padding:14px;display:flex;flex-direction:column;gap:8px;background:#fff;align-items:flex-start}
+.systeme .sys-tete{display:flex;gap:8px;align-items:center;justify-content:space-between;width:100%}
+.systeme.dispo{border-color:var(--accent);background:var(--accent-doux)}
+.systeme.bientot{background:var(--fond)}.systeme.bientot strong{color:var(--gris)}
+.systeme .prevenu{color:var(--ok);font-weight:600}
+.systeme form{margin-top:auto}.systeme .btn{margin-top:auto}

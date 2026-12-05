@@ -11,11 +11,16 @@
 </ol>
 <div class="carte">
 {% if etape == 1 %}
-  <h2>Quel standard utilise l'organisation ?</h2>
-  <p>Yeastar P-Series Cloud (les autres standards arriveront plus tard).</p>
-  <p class="discret">À préparer sur le PBX, dans Integrations → API : activer l'API, créer une application pour CallPlot,
-  noter le Client ID et le Client Secret, et autoriser l'adresse IP du serveur CallPlot : <strong>51.15.124.80</strong> (masque 255.255.255.255).</p>
-  <div><a class="btn" href="?etape=2{{ q }}">Continuer</a></div>
+  <h2>Quel système téléphonique utilise l'organisation ?</h2>
+  {% if info %}<div class="alerte ok">{{ info }}</div>{% endif %}
+  {% with lien_dispo='?etape=2' ~ q, retour='/h/' ~ h.id ~ '/integration' %}{% include "partiels/systemes.html" %}{% endwith %}
+  <h3>Yeastar P-Series : à préparer sur le standard</h3>
+  <ol class="discret" style="margin:0;padding-left:20px">
+    <li>Dans <strong>Intégrations → API</strong> : activer l'API, créer une application pour CallPlot, noter le Client ID et le Client Secret, et autoriser l'adresse IP du serveur CallPlot : <strong>51.15.124.80</strong> (masque 255.255.255.255).</li>
+    <li><strong>Cloud Edition</strong> : l'adresse est celle du standard, en xxx.yeastarcloud.com.</li>
+    <li><strong>Appliance ou Software Edition</strong> (standard sur place) : activer le FQDN Yeastar (Système → Réseau → Yeastar FQDN) et l'accès API à distance (Fonctionnalités → Accès à distance → API), puis utiliser cette adresse, par exemple xxx.ras.yeastar.com. Il faut un abonnement Standard, Enterprise ou Ultimate et un firmware 37.21 ou plus récent.</li>
+  </ol>
+  <div style="margin-top:12px"><a class="btn" href="?etape=2{{ q }}">Continuer avec Yeastar P-Series</a></div>
 {% elif etape == 2 %}
   <h2>Autoriser CallPlot à lire le standard</h2>
   {% if erreur %}<div class="alerte ko">{{ erreur }}</div>{% endif %}
@@ -39,7 +44,7 @@
       <label class="champ pousse">Nom du PBX mutualisé<input type="text" name="nom" placeholder="ex. PBX Sud"></label>
     </div>
     {% endif %}
-    <label class="champ">Adresse du PBX<input type="text" name="hote" placeholder="monhotel.yeastarcloud.com"></label>
+    <label class="champ">Adresse du PBX<input type="text" name="hote" placeholder="monhotel.yeastarcloud.com ou monhotel.ras.yeastar.com"></label>
     <div class="ligne">
       <label class="champ pousse">Client ID<input type="text" name="client_id" autocomplete="off"></label>
       <label class="champ pousse">Client Secret<input type="password" name="secret" autocomplete="off"></label>

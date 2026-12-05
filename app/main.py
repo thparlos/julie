@@ -203,6 +203,25 @@ def emails_admins(hotel_id) -> list[str]:
             "where m.hotel_id = %s and 'administration' = any(m.roles::text[])", (hotel_id,))]
 
 
+# Systèmes téléphoniques proposés à l'intégration. Seul Yeastar P-Series est branché aujourd'hui ; les autres
+# sont affichés pour montrer la feuille de route, avec « Être prévenu ».
+SYSTEMES = [
+    {"cle": "yeastar-p", "nom": "Yeastar P-Series", "dispo": True,
+     "detail": "Cloud Edition, Appliance Edition et Software Edition"},
+    {"cle": "yeastar-s", "nom": "Yeastar S-Series", "dispo": False,
+     "detail": "S20, S50, S100, S300, S412 : une autre API, à venir"},
+    {"cle": "3cx", "nom": "3CX", "dispo": False, "detail": "Version 20 et plus récentes"},
+    {"cle": "webex", "nom": "Cisco Webex Calling", "dispo": False, "detail": "Téléphonie cloud de Cisco"},
+    {"cle": "teams", "nom": "Microsoft Teams Phone", "dispo": False, "detail": "Téléphonie de Microsoft Teams"},
+]
+
+
+def systemes_hotel(hid) -> list[dict]:
+    with db.proprio() as c:
+        prevenus = {r["systeme"] for r in c.execute("select systeme from interets_integration where hotel_id = %s", (hid,))}
+    return [{**s, "prevenu": s["cle"] in prevenus} for s in SYSTEMES]
+
+
 def creer_invitation(c, *, sens, cible, hotel_id, email, roles, invite_par, prestataire_id=None) -> str:
     jeton, empreinte = securite.nouveau_jeton()
     c.execute("insert into invitations (sens, cible, hotel_id, prestataire_id, email, roles, jeton_hash, invite_par) "
@@ -1302,7 +1321,7 @@ async def enregistrer_telephones(request: Request, hid: str):
 
 
 @app.get("/h/{hid}/standard", response_class=HTMLResponse)
-def standard(request: Request, hid: str, envoye: int = 0, test: int = 0):
+def standard(request: Request, hid: str, envoye: int = 0, test: int = 0, info: str = ""):
     moi = connecte(request)
     ctx = contexte_hotel(moi, hid)
     if "administration" not in ctx["roles"]:
@@ -1332,7 +1351,30 @@ def standard(request: Request, hid: str, envoye: int = 0, test: int = 0):
         except yeastar.ErreurYeastar as e:
             controles = [{"nom": "Connexion à l'API", "ok": False, "detail": str(e), "technique": e.technique}]
     return page(request, "standard.html", moi=moi, **ctx, cx=cx, envoye=envoye, sante=sante, controles=controles,
+                info=info, systemes=systemes_hotel(hid),
                 conso=audio.consommation(hid) if sante else None, menu="standard")
+
+
+@app.post("/h/{hid}/integrations/prevenir")
+def etre_prevenu(request: Request, hid: str, systeme: str = Form(...), retour: str = Form("")):
+    """« Être prévenu » pour un système téléphonique pas encore branché : l'intérêt est gardé et le support prévenu."""
+    moi = connecte(request)
+    ctx = contexte_hotel(moi, hid, libre=True)
+    if not ({"administration", "integration"} & set(ctx["roles"])):
+        raise HTTPException(403, "Réservé à l'administration et à l'intégration.")
+    s = next((x for x in SYSTEMES if x["cle"] == systeme and not x["dispo"]), None)
+    if not s:
+        raise HTTPException(404, "Système inconnu.")
+    with db.proprio() as c:
+        nouveau = c.execute("insert into interets_integration (hotel_id, systeme, demande_par) values (%s, %s, %s) "
+                            "on conflict do nothing returning 1", (hid, systeme, moi["id"])).fetchone()
+    if nouveau and config.EMAIL_SUPPORT:
+        emails.envoyer(config.EMAIL_SUPPORT, f"Intérêt pour {s['nom']} : {ctx['h']['nom']}",
+                       f"{ctx['h']['nom']} souhaite être prévenu quand {s['nom']} sera disponible "
+                       f"(demandé par {moi['nom'] or moi['email']}).\n")
+    retour = retour if retour.startswith(f"/h/{hid}/") else f"/h/{hid}/integration"
+    sep = "&" if "?" in retour else "?"
+    raise Redirection(f"{retour}{sep}info=" + quote(f"C'est noté : nous vous préviendrons dès que {s['nom']} sera disponible."))
 
 
 @app.post("/h/{hid}/inviter-prestataire")
@@ -1387,7 +1429,8 @@ def prestataires_avec_acces(moi, hid):
 
 
 @app.get("/h/{hid}/integration", response_class=HTMLResponse)
-def integration(request: Request, hid: str, etape: int = 1, cx: int | None = None, erreur: str = "", change: int = 0):
+def integration(request: Request, hid: str, etape: int = 1, cx: int | None = None, erreur: str = "", change: int = 0,
+                info: str = ""):
     moi = connecte(request)
     ctx = contexte_hotel(moi, hid)
     exiger(moi, hid, "integration")
@@ -1422,7 +1465,8 @@ def integration(request: Request, hid: str, etape: int = 1, cx: int | None = Non
                                             "order by id desc limit 1", (connexion_["id"],)).fetchone()
         donnees["mes_prestas"] = prestas
     return page(request, "integration.html", moi=moi, **ctx, etape=etape, cx=connexion_, prestas=prestas,
-                mutualisees=mutualisees, erreur=erreur, change=change, menu="integration", seul_integ="consultation" not in ctx["roles"],
+                mutualisees=mutualisees, erreur=erreur, change=change, menu="integration", info=info,
+                systemes=systemes_hotel(hid), seul_integ="consultation" not in ctx["roles"],
                 **donnees)
 
 

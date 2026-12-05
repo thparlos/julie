@@ -160,6 +160,18 @@ with TestClient(main.app) as app:
     r = d2.post(lien2 + "/accepter", follow_redirects=False); ok(r.headers["location"] == f"/h/{hd}", "la direction accepte")
     ok(pre.get(f"/h/{hd}/integration").status_code == 200, "intégration ouverte après l'accord")
     ok("Consulter" in pre.get(f"/p/{pid}").text, "vue multi-hôtels du prestataire")
+    # 7a. Choix du système téléphonique : Yeastar P-Series disponible, les autres « Bientôt » avec « Être prévenu »
+    r = pre.get(f"/h/{hid}/integration?etape=1")
+    ok(all(x in r.text for x in ("Yeastar P-Series", "Yeastar S-Series", "3CX", "Cisco Webex Calling", "Microsoft Teams Phone", "Bientôt", "Être prévenu", "ras.yeastar.com")), "intégration : tuiles des systèmes téléphoniques")
+    r = pre.post(f"/h/{hid}/integrations/prevenir", data={"systeme": "3cx", "retour": f"/h/{hid}/integration"})
+    ok("nous vous préviendrons" in r.text and "Vous serez prévenu" in r.text, "être prévenu pour 3CX")
+    ok(pre.post(f"/h/{hid}/integrations/prevenir", data={"systeme": "yeastar-p"}).status_code == 404, "Yeastar P-Series : déjà disponible, pas de demande")
+    with db.proprio() as c: ok(c.execute("select count(*) n from interets_integration where hotel_id = %s and systeme = '3cx'", (hid,)).fetchone()["n"] == 1, "intérêt de l'organisation enregistré")
+    ok(main.yeastar.normaliser_hote("https://Hotel.ras.yeastar.com/") == "hotel.ras.yeastar.com", "Appliance et Software Edition : FQDN Yeastar accepté")
+    try:
+        main.yeastar.normaliser_hote("evil.example.com"); ok(False, "adresse hors Yeastar refusée")
+    except main.yeastar.ErreurYeastar:
+        ok(True, "adresse hors Yeastar refusée")
     # 7b. Espace prestataire : menu latéral, clients, invitations, retirer, « déjà fait »
     r = pre.get(f"/p/{pid}")
     ok(all(x in r.text for x in ("Mes clients", "Invitations", "Mon entreprise", "Notifications", "Retirer ce client", "Téléphones et services", "Hôtel des Dunes", "Ki Space")), "espace prestataire : menu latéral et liste des clients avec actions")

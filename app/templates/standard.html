@@ -45,6 +45,12 @@
   </details>
 {% else %}
 {% if cx %}<div class="alerte att"><span class="pousse">Connexion commencée avec {{ cx.hote }} : il reste à associer les téléphones.</span><a class="btn petit" href="/h/{{ h.id }}/integration?etape=3&cx={{ cx.id }}">Reprendre</a></div>{% endif %}
+{% if info %}<div class="alerte ok">{{ info }}</div>{% endif %}
+<div class="carte">
+  <h2>Votre système téléphonique</h2>
+  <p class="discret">CallPlot se connecte aujourd'hui aux standards Yeastar P-Series. Les autres arrivent : demandez à être prévenu.</p>
+  {% with lien_dispo=None, retour='/h/' ~ h.id ~ '/standard' %}{% include "partiels/systemes.html" %}{% endwith %}
+</div>
 <div class="choix" style="grid-template-columns:repeat(auto-fit,minmax(300px,1fr))">
   <form method="post" action="/h/{{ h.id }}/inviter-prestataire" class="carte">
     <h2>Mon prestataire s'en charge</h2>

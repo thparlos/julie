@@ -1,0 +1,13 @@
+{# Tuiles des systèmes téléphoniques. Variables : systemes, lien_dispo (adresse pour commencer avec Yeastar P-Series), retour #}
+<div class="systemes">
+{% for s in systemes %}
+  <div class="systeme{{ ' dispo' if s.dispo else ' bientot' }}">
+    <div class="sys-tete"><strong>{{ s.nom }}</strong>{% if s.dispo %}<span class="badge ok">Disponible</span>{% else %}<span class="badge neutre">Bientôt</span>{% endif %}</div>
+    <span class="discret">{{ s.detail }}</span>
+    {% if s.dispo %}
+      {% if lien_dispo %}<a class="btn petit" href="{{ lien_dispo }}">Choisir</a>{% endif %}
+    {% elif s.prevenu %}<span class="discret prevenu">✓ Vous serez prévenu</span>
+    {% else %}<form method="post" action="/h/{{ h.id }}/integrations/prevenir"><input type="hidden" name="systeme" value="{{ s.cle }}"><input type="hidden" name="retour" value="{{ retour }}"><button class="btn3 petit">Être prévenu</button></form>{% endif %}
+  </div>
+{% endfor %}
+</div>
