@@ -123,11 +123,44 @@ def utilisateur(request: Request):
                          "from utilisateurs where id = %s", (uid,)).fetchone()
 
 
-def connecte(request: Request):
+def connecte(request: Request, verifie: bool = True):
+    """Personne connectée. Tant que son adresse e-mail n'est pas vérifiée, elle n'accède qu'à la page
+    « Vérifiez votre e-mail » (verifie=False : pages qui restent ouvertes, comme une invitation reçue par e-mail)."""
     moi = utilisateur(request)
     if not moi:
         raise Redirection("/connexion?suite=" + quote(request.url.path))
+    if verifie and not moi["email_verifie_le"]:
+        raise Redirection("/verifier-email")
     return moi
+
+
+VALIDITE_VERIFICATION = "48 hours"
+
+
+def marquer_verifie(c, uid):
+    """Adresse prouvée (lien de vérification, lien magique ou invitation reçue par e-mail).
+    L'essai gratuit des organisations créées par la personne démarre à ce moment-là."""
+    if c.execute("update utilisateurs set email_verifie_le = now() where id = %s and email_verifie_le is null "
+                 "returning id", (uid,)).fetchone():
+        c.execute("update hotels set essai_fin = now() + make_interval(days => %s) where cree_par = %s "
+                  "and abonnement = 'essai' and essai_fin > now()", (abonnement.ESSAI_JOURS, uid))
+
+
+def envoyer_verification(c, uid, email, nom="", suite="/"):
+    """Nouveau lien de vérification (valable 48 h) ; les liens précédents ne servent plus."""
+    c.execute("update jetons_connexion set utilise_le = now() where utilisateur_id = %s and usage = 'verification' "
+              "and utilise_le is null", (uid,))
+    jeton, empreinte = securite.nouveau_jeton()
+    c.execute("insert into jetons_connexion (jeton_hash, utilisateur_id, usage, expire_le) "
+              "values (%s, %s, 'verification', now() + %s::interval)", (empreinte, uid, VALIDITE_VERIFICATION))
+    lien_ = f"{config.URL}/lien/{jeton}" + (f"?suite={quote(suite)}" if suite and suite != "/" else "")
+    essai = c.execute("select 1 from hotels where cree_par = %s and abonnement = 'essai'", (uid,)).fetchone()
+    essai = (f"\n\nVotre essai gratuit de {abonnement.ESSAI_JOURS} jours commencera dès la confirmation, sans carte "
+             f"bancaire. Il comprend {abonnement.ESSAI_HEURES} h d'analyse des conversations.") if essai else ""
+    emails.envoyer(email, "Confirmez votre adresse e-mail CallPlot",
+                   f"Bonjour{' ' + nom if nom else ''},\n\nBienvenue sur CallPlot. Pour accéder à votre espace, "
+                   f"confirmez votre adresse en cliquant sur ce lien (valable 48 heures) :\n{lien_}{essai}\n\n"
+                   f"Si vous n'avez pas créé de compte CallPlot, ignorez cet e-mail.", bouton="Confirmer mon adresse")
 
 
 def espaces_client(uid):
@@ -303,9 +336,12 @@ def lien(request: Request, jeton: str, suite: str = "/"):
                       "and usage <> 'reinitialisation' and expire_le > now() returning utilisateur_id",
                       (securite.empreinte_jeton(jeton),)).fetchone()
         if j:
-            c.execute("update utilisateurs set email_verifie_le = coalesce(email_verifie_le, now()) where id = %s",
-                      (j["utilisateur_id"],))
+            marquer_verifie(c, j["utilisateur_id"])
     if not j:
+        moi = utilisateur(request)
+        if moi and not moi["email_verifie_le"]:
+            return message(request, "Lien expiré", "Ce lien n'est plus valable. Demandez-en un nouveau depuis la "
+                           "page de vérification.", "/verifier-email", "Recevoir un nouveau lien", 400)
         return message(request, "Lien expiré", "Ce lien n'est plus valable. Demandez-en un nouveau.",
                        "/connexion", "Retour à la connexion", 400)
     return ouvrir_session(j["utilisateur_id"], suite)
@@ -425,15 +461,15 @@ def inscription(request: Request, nom: str = Form(...), email: str = Form(...), 
             c.execute("insert into membres_prestataire (prestataire_id, user_id, admin) values (%s, %s, true)",
                       (pid, uid))
             suite_finale = f"/p/{pid}"
-        jeton, empreinte = securite.nouveau_jeton()
-        c.execute("insert into jetons_connexion (jeton_hash, utilisateur_id, usage, expire_le) "
-                  "values (%s, %s, 'verification', now() + interval '3 days')", (empreinte, uid))
-    essai = (f"\n\nVotre essai gratuit de {abonnement.ESSAI_JOURS} jours commence aujourd'hui, sans carte bancaire. "
-             f"Il comprend {abonnement.ESSAI_HEURES} h d'analyse des conversations.") if type_espace == "organisation" else ""
-    emails.envoyer(email, "Confirmez votre adresse e-mail CallPlot",
-                   f"Bonjour {nom},\n\nBienvenue sur CallPlot. Confirmez votre adresse en cliquant sur ce lien :\n"
-                   f"{config.URL}/lien/{jeton}{essai}\n", bouton="Confirmer mon adresse")
-    return ouvrir_session(uid, suite_finale)
+        # Arrivée par une invitation reçue à cette adresse : le lien de l'e-mail prouve déjà l'adresse.
+        m = re.fullmatch(r"/invitation/([A-Za-z0-9_\-]+)", suite or "")
+        inv = c.execute("select email from invitations where jeton_hash = %s",
+                        (securite.empreinte_jeton(m.group(1)),)).fetchone() if m else None
+        if inv and inv["email"].lower() == email:
+            marquer_verifie(c, uid)
+            return ouvrir_session(uid, suite_finale)
+        envoyer_verification(c, uid, email, nom, suite_finale)
+    return ouvrir_session(uid, "/verifier-email")
 
 
 @app.post("/deconnexion")
@@ -482,19 +518,62 @@ def changer_nom(request: Request, nom: str = Form(...)):
     raise Redirection("/compte?info=" + quote("Nom enregistré."))
 
 
-@app.post("/compte/confirmer-email")
-def renvoyer_confirmation(request: Request):
-    moi = connecte(request)
+# ----------------------------------------------------------------- vérification de l'adresse e-mail
+def page_verification(request, moi, **kw):
+    return page(request, "verifier_email.html", moi=moi, mes_espaces=[], **kw)
+
+
+@app.get("/verifier-email", response_class=HTMLResponse)
+def verifier_email_page(request: Request, info: str = "", erreur: str = ""):
+    moi = connecte(request, verifie=False)
+    if moi["email_verifie_le"]:
+        raise Redirection("/")
+    return page_verification(request, moi, info=info, erreur=erreur)
+
+
+def peut_renvoyer(c, request, moi):
+    """Un envoi par minute au plus, et 5 par quart d'heure (limiteur commun aux e-mails)."""
+    recent = c.execute("select 1 from jetons_connexion where utilisateur_id = %s and usage = 'verification' "
+                       "and expire_le > now() + %s::interval - interval '1 minute'",
+                       (moi["id"], VALIDITE_VERIFICATION)).fetchone()
     ip = request.client.host if request.client else "?"
-    if not moi["email_verifie_le"] and securite.limiteur_emails.autorise(f"{ip}|{moi['email']}"):
-        with db.proprio() as c:
-            jeton, empreinte = securite.nouveau_jeton()
-            c.execute("insert into jetons_connexion (jeton_hash, utilisateur_id, usage, expire_le) "
-                      "values (%s, %s, 'verification', now() + interval '3 days')", (empreinte, moi["id"]))
-        emails.envoyer(moi["email"], "Confirmez votre adresse e-mail CallPlot",
-                       f"Bonjour,\n\nConfirmez votre adresse en cliquant sur ce lien :\n{config.URL}/lien/{jeton}\n",
-                       bouton="Confirmer mon adresse")
-    raise Redirection("/compte?info=" + quote("E-mail de confirmation envoyé."))
+    return not recent and securite.limiteur_emails.autorise(f"{ip}|{moi['email']}")
+
+
+@app.post("/verifier-email/renvoyer")
+def verifier_email_renvoyer(request: Request):
+    moi = connecte(request, verifie=False)
+    if moi["email_verifie_le"]:
+        raise Redirection("/")
+    with db.proprio() as c:
+        if not peut_renvoyer(c, request, moi):
+            raise Redirection("/verifier-email?erreur=" + quote(
+                "Un e-mail vient déjà de partir. Patientez une minute avant d'en demander un autre."))
+        envoyer_verification(c, moi["id"], moi["email"], moi["nom"] or "")
+    raise Redirection("/verifier-email?info=" + quote(f"Un nouvel e-mail vient d'être envoyé à {moi['email']}."))
+
+
+@app.post("/verifier-email/changer")
+def verifier_email_changer(request: Request, email: str = Form(...)):
+    """Adresse mal saisie à l'inscription : on la corrige et on renvoie le lien à la nouvelle adresse."""
+    moi = connecte(request, verifie=False)
+    if moi["email_verifie_le"]:
+        raise Redirection("/")
+    email = email.strip().lower()
+    if not EMAIL_RE.match(email):
+        raise Redirection("/verifier-email?erreur=" + quote("Adresse e-mail invalide."))
+    if email == moi["email"].lower():
+        raise Redirection("/verifier-email?erreur=" + quote("C'est déjà l'adresse de votre compte."))
+    with db.proprio() as c:
+        if c.execute("select 1 from utilisateurs where lower(email) = %s", (email,)).fetchone():
+            raise Redirection("/verifier-email?erreur=" + quote(
+                "Un compte existe déjà avec cette adresse. Déconnectez-vous et connectez-vous avec elle."))
+        if not peut_renvoyer(c, request, moi):
+            raise Redirection("/verifier-email?erreur=" + quote(
+                "Un e-mail vient déjà de partir. Patientez une minute avant de changer d'adresse."))
+        c.execute("update utilisateurs set email = %s where id = %s", (email, moi["id"]))
+        envoyer_verification(c, moi["id"], email, moi["nom"] or "")
+    raise Redirection("/verifier-email?info=" + quote(f"Adresse modifiée. Un e-mail vient d'être envoyé à {email}."))
 
 
 @app.post("/compte/mot-de-passe")
@@ -515,6 +594,8 @@ def accueil(request: Request):
     moi = utilisateur(request)
     if not moi:
         return page(request, "accueil.html")
+    if not moi["email_verifie_le"]:
+        raise Redirection("/verifier-email")
     clients = [str(r["id"]) for r in espaces_client(moi["id"])]
     with db.web(moi["id"]) as c:
         prestataires = [str(r["id"]) for r in c.execute("select id from prestataires order by cree_le")]
@@ -2156,13 +2237,13 @@ def accepter_par_id(request: Request, iid: str, prestataire_id: str = Form(""), 
 @app.post("/invitation/{jeton}/accepter")
 def accepter_par_jeton(request: Request, jeton: str, prestataire_id: str = Form(""),
                        nouvelle_entreprise: str = Form("")):
-    moi = connecte(request)
+    moi = connecte(request, verifie=False)
     i = invitation_par_jeton(jeton)
     refus = verifier_invitation(request, i, moi)
     if refus:
         return refus
     with db.proprio() as c:     # le lien reçu par e-mail prouve l'adresse
-        c.execute("update utilisateurs set email_verifie_le = coalesce(email_verifie_le, now()) where id = %s", (moi["id"],))
+        marquer_verifie(c, moi["id"])
     return accepter(request, moi, i, prestataire_id, nouvelle_entreprise)
 
 
@@ -2203,12 +2284,13 @@ def accepter(request, moi, i, prestataire_id, nouvelle_entreprise):
 
 @app.post("/invitation/{jeton}/refuser")
 def refuser(request: Request, jeton: str):
-    moi = connecte(request)
+    moi = connecte(request, verifie=False)
     i = invitation_par_jeton(jeton)
     refus = verifier_invitation(request, i, moi)
     if refus:
         return refus
     with db.proprio() as c:
+        marquer_verifie(c, moi["id"])
         c.execute("update invitations set refuse_le = now() where id = %s", (i["id"],))
         if i["sens"] == "prestataire_propose":
             c.execute("update acces_prestataire set statut = 'refuse' where hotel_id = %s and prestataire_id = %s",

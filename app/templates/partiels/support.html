@@ -1,6 +1,6 @@
 
 <div class="entete"><div class="t"><h1>Aide et support</h1><p class="question">Les réponses aux questions fréquentes, et un formulaire pour nous écrire et suivre vos demandes.</p></div>
-  {% if moi %}<a class="btn2" href="/support/demandes">Mes demandes{% if ouvertes %} ({{ ouvertes }} en cours){% endif %}</a>{% endif %}</div>
+  {% if moi and moi.email_verifie_le %}<a class="btn2" href="/support/demandes">Mes demandes{% if ouvertes %} ({{ ouvertes }} en cours){% endif %}</a>{% endif %}</div>
 {% if info %}<div class="alerte ok">{{ info }}</div>{% endif %}{% if erreur %}<div class="alerte ko">{{ erreur }}</div>{% endif %}
 <div class="carte">
   <h2>Questions fréquentes</h2>
@@ -16,7 +16,7 @@
 </div>
 <div class="carte" id="ecrire">
   <h2>Nous écrire</h2>
-  {% if moi %}
+  {% if moi and moi.email_verifie_le %}
   <form method="post" action="/support/demandes" class="pile">
     <div class="grille-form">
       <label class="champ">Sujet<select name="categorie">{% for k, v in categories.items() %}<option value="{{ k }}">{{ v }}</option>{% endfor %}</select></label>
@@ -25,6 +25,9 @@
     <label class="champ">Votre demande<textarea name="description" rows="5" maxlength="5000" required minlength="10" placeholder="Décrivez ce que vous voulez faire ou ce qui se passe. N'indiquez ni mot de passe ni numéro de carte."></textarea></label>
     <div class="ligne"><span class="discret pousse">Réponse sous un jour ouvré. Vous suivez votre demande dans « Mes demandes » et vous êtes prévenu à chaque réponse.</span><button class="btn">Envoyer ma demande</button></div>
   </form>
+  {% elif moi %}
+  <p class="discret">Confirmez d'abord votre adresse e-mail pour envoyer une demande et la suivre. Si l'e-mail de confirmation n'arrive pas, écrivez-nous directement.</p>
+  <div class="ligne"><a class="btn" href="/verifier-email">Confirmer mon adresse</a><a class="btn2" href="mailto:support@callplot.io?subject=Confirmation%20d%27adresse%20CallPlot">support@callplot.io</a></div>
   {% else %}
   <p class="discret">Connectez-vous pour envoyer une demande et la suivre, ou écrivez-nous directement. Réponse sous un jour ouvré.</p>
   <div class="ligne"><a class="btn" href="/connexion?suite=/support">Se connecter</a><a class="btn2" href="mailto:support@callplot.io?subject=Question%20CallPlot">support@callplot.io</a></div>

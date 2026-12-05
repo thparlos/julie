@@ -11,7 +11,6 @@
     <dl class="def">
       <dt>E-mail</dt><dd>{{ moi.email }}<br>{% if moi.email_verifie_le %}<span class="badge ok">Confirmé</span>{% else %}<span class="badge att">Pas encore confirmé</span>{% endif %}</dd>
     </dl>
-    {% if not moi.email_verifie_le %}<form method="post" action="/compte/confirmer-email"><button class="btn3 petit">Renvoyer l'e-mail de confirmation</button></form>{% endif %}
   </div>
   <div class="carte">
     <h2>Connexion et sécurité</h2>

@@ -100,7 +100,10 @@ import main
 with TestClient(main.app) as app:
     r = app.post("/inscription", data={"nom": "Inès", "email": "ines@hotel-ia.test", "mot_de_passe": "motdepasse1",
                                        "type_espace": "hotel", "nom_espace": "Hôtel IA", "siret": "73282932000074"}, follow_redirects=False)
-    hid = r.headers["location"].split("/")[2]
+    ok(r.headers["location"] == "/verifier-email", "inscription : e-mail à vérifier d'abord")
+    with db.proprio() as c:      # (les e-mails ne partent pas dans ce test : on vérifie l'adresse directement)
+        c.execute("update utilisateurs set email_verifie_le = now() where email = 'ines@hotel-ia.test'")
+        hid = c.execute("select id from hotels where nom = 'Hôtel IA'").fetchone()["id"]
     with db.proprio() as c:
         cx = c.execute("insert into pbx_connexions (hotel_id, hote, client_id, secret_chiffre, connecte_le) "
                        "values (%s, 'test.yeastarcloud.com', 'id', %s, now()) returning *", (hid, securite.chiffrer("s"))).fetchone()
@@ -206,7 +209,9 @@ with TestClient(main.app) as app:
     autre = TestClient(main.app)
     r = autre.post("/inscription", data={"nom": "Paul", "email": "paul@autre.test", "mot_de_passe": "motdepasse1",
                                          "type_espace": "hotel", "nom_espace": "Autre", "siret": "73282932000074"}, follow_redirects=False)
-    hid2 = r.headers["location"].split("/")[2]
+    with db.proprio() as c:
+        c.execute("update utilisateurs set email_verifie_le = now() where email = 'paul@autre.test'")
+        hid2 = c.execute("select id from hotels where nom = 'Autre'").fetchone()["id"]
     ok(autre.get(f"/h/{hid}/stats.json").status_code == 403, "pas d'accès au tableau d'un autre hôtel")
     with db.proprio() as c:
         s2 = stats.calculer(c, hid2, "7j")

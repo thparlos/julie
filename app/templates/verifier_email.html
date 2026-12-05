@@ -1,0 +1,25 @@
+{% extends "base.html" %}
+{% block titre %}Vérifiez votre e-mail{% endblock %}
+{% block corps %}
+<div class="etroit"><div class="carte">
+  <div style="font-size:34px;line-height:1" aria-hidden="true">✉️</div>
+  <h1 style="font-size:24px">Vérifiez votre adresse e-mail</h1>
+  {% if erreur %}<div class="alerte ko">{{ erreur }}</div>{% endif %}
+  {% if info %}<div class="alerte ok">{{ info }}</div>{% endif %}
+  <p>Nous avons envoyé un lien de confirmation à <strong>{{ moi.email }}</strong>.</p>
+  <p class="discret">Cliquez sur ce lien pour accéder à CallPlot. Il est valable 48 heures. Pensez à regarder dans les courriers indésirables.
+    Votre essai gratuit commence au moment où vous confirmez votre adresse.</p>
+  <form method="post" action="/verifier-email/renvoyer"><button class="btn">Renvoyer l'e-mail</button></form>
+  <details style="margin-top:6px">
+    <summary class="discret" style="cursor:pointer">Ce n'est pas la bonne adresse ? Changer d'adresse</summary>
+    <form method="post" action="/verifier-email/changer" class="ligne" style="margin-top:10px">
+      <input type="email" name="email" required class="pousse" placeholder="vous@exemple.fr" aria-label="Nouvelle adresse e-mail" autocomplete="email">
+      <button class="btn2">Changer et renvoyer</button>
+    </form>
+  </details>
+  <div class="ligne" style="margin-top:6px">
+    <form method="post" action="/deconnexion"><button class="lien-btn">Se déconnecter</button></form>
+    <span class="pousse"></span><a class="discret" href="/support">Besoin d'aide ?</a>
+  </div>
+</div></div>
+{% endblock %}
