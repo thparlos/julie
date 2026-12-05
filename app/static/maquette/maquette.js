@@ -1,4 +1,4 @@
-/* Julie AI : maquette visuelle de l'espace client.
+/* CallPlot : maquette visuelle de l'espace client.
    Toutes les données et opérations sont simulées dans le navigateur (rien n'est envoyé ni enregistré).
    Navigation par l'ancre de l'adresse (#vue-ensemble, #journal, …). */
 {
@@ -36,7 +36,7 @@ const AV = t => `<span class="avalider" title="Choix par défaut à valider">À 
 const ICO = {
   vue: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/></svg>',
   tdb: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg>',
-  julie: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z"/><path d="M8.5 11h.01M12 11h.01M15.5 11h.01"/></svg>',
+  assistant: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z"/><path d="M8.5 11h.01M12 11h.01M15.5 11h.01"/></svg>',
   hotel: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 21V5a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v16M16 9h2a2 2 0 0 1 2 2v10M2 21h20M8 7h4M8 11h4M8 15h4"/></svg>',
   integ: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 7V3M15 7V3M7 7h10v4a5 5 0 0 1-10 0V7zM12 16v5"/></svg>',
   equipe: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0M16 4.5a3.5 3.5 0 0 1 0 7M18 14a6 6 0 0 1 3.5 6"/></svg>',
@@ -44,7 +44,7 @@ const ICO = {
   paie: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M2 10h20M6 15h4"/></svg>',
   support: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .9-1 1.6V14M12 17.5h.01"/></svg>',
   cloche: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 8a6 6 0 1 1 12 0c0 7 3 9 3 9H3s3-2 3-9M10.3 21a1.9 1.9 0 0 0 3.4 0"/></svg>',
-  logo: '<svg width="26" height="26" viewBox="0 0 32 32"><rect width="32" height="32" rx="9" fill="#0F6B66"/><path d="M11 9h10M16 9v10a4 4 0 0 1-8 0" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round"/><circle cx="23" cy="22" r="2.5" fill="#84b9f3"/></svg>',
+  logo: '<svg width="26" height="26" viewBox="0 0 32 32"><rect width="32" height="32" rx="9" fill="#0F6B66"/><path d="M7 22l6-7 5 4 7-9" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/><circle cx="25" cy="10" r="2.6" fill="#84b9f3"/></svg>',
 };
 
 // ------------------------------------------------------------------ état de la démonstration
@@ -194,7 +194,7 @@ function journal() {
   }
   return out.sort((a, b) => (b.d - a.d) || (b.h * 60 + b.m) - (a.h * 60 + a.m));
 }
-// rapports Julie (mémoire de la session)
+// rapports CallPlot (mémoire de la session)
 const ANALYSES = [
   {id: 3, date: new Date(2026, 11, 2, 9, 40), auteur: "Thomas Martin", periode: "Du 24 nov. au 30 nov. 2026", q: "Quels services ont reçu le plus de transferts sans réponse cette semaine ?", suivis: 1, docs: [2]},
   {id: 2, date: new Date(2026, 10, 25, 17, 5), auteur: "Claire Dubois", periode: "Du 1 nov. au 24 nov. 2026", q: "Pourquoi les appels en anglais sont-ils plus souvent manqués le soir ?", suivis: 2, docs: [1]},
@@ -369,7 +369,7 @@ function menu() {
     ${ok("vue-ensemble") ? lien("vue-ensemble", ICO.vue, "Vue d'ensemble") : ""}
     ${ok("telephonie") ? `<button class="grp${S.menuTdb ? " ouvert" : ""}" data-action="menu-tdb" aria-expanded="${S.menuTdb}">${ICO.tdb}Tableau de bord<span class="fl">›</span></button>
       ${S.menuTdb ? `${lien("telephonie", "", "Téléphonie", 1)}${lien("conversations", "", "Conversations", 1)}${lien("transferts", "", "Transferts", 1)}${lien("multilingue", "", "Analyse multilingue", 1)}${lien("journal", "", "Journal d'appels", 1)}` : ""}` : ""}
-    ${ok("analyse") ? `<div class="titre">Rapports Julie</div>${lien("analyse", ICO.julie, "Nouvelle analyse")}${lien("historique", "", "Historique des analyses", 1)}${lien("documents", "", "Documents générés", 1)}` : ""}
+    ${ok("analyse") ? `<div class="titre">Rapports CallPlot</div>${lien("analyse", ICO.assistant, "Nouvelle analyse")}${lien("historique", "", "Historique des analyses", 1)}${lien("documents", "", "Documents générés", 1)}` : ""}
     <div class="titre">Gestion</div>
     ${ok("etablissement") ? lien("etablissement", ICO.hotel, "Organisation") : ""}
     ${lien("integrations", ICO.integ, "Intégrations")}
@@ -384,7 +384,7 @@ function barreHaut() {
   const nonLues = NOTIFS.filter(n => !n.lu).length;
   return `<header class="haut">
     <button class="burger" data-action="burger" aria-label="Ouvrir le menu">☰</button>
-    <a class="logo" href="#${presta ? "presta-hotels" : "vue-ensemble"}">${ICO.logo}<span class="mot">Julie AI</span></a>
+    <a class="logo" href="#${presta ? "presta-hotels" : "vue-ensemble"}">${ICO.logo}<span class="mot">CallPlot</span></a>
     <button class="selhotel" data-action="deroulant" data-quoi="hotels" aria-haspopup="true"><span>${presta ? "TelSud Solutions" : esc(HOTELS[S.hotel].nom)}</span>▾</button>
     <span class="esp"></span>
     ${presta ? "" : badgeAbo()}
@@ -413,7 +413,7 @@ function badgeAbo() {
 function alertes() {
   const a = [];
   if (S.etat === "sync" && !estPresta()) a.push(`<div class="alerte ko"><span class="pousse"><strong>Synchronisation Yeastar en échec depuis 2 h 10.</strong> Les appels de cette période seront récupérés dès le rétablissement.</span><a class="btn2 petit" href="#integrations">Voir l'intégration</a></div>`);
-  if (S.abo === "retard" && peutFacturer()) a.push(`<div class="alerte ko"><span class="pousse"><strong>Facture de décembre impayée (118,80 €).</strong> Sans règlement avant le 15 décembre, les analyses par Julie seront suspendues.</span><a class="btn petit" href="#abonnement">Régler la facture</a></div>`);
+  if (S.abo === "retard" && peutFacturer()) a.push(`<div class="alerte ko"><span class="pousse"><strong>Facture de décembre impayée (118,80 €).</strong> Sans règlement avant le 15 décembre, les analyses par CallPlot seront suspendues.</span><a class="btn petit" href="#abonnement">Régler la facture</a></div>`);
   const eq = etatQuota();
   if (!estPresta() && eq.pause) a.push(`<div class="alerte ko"><span class="pousse"><strong>Analyse des conversations en pause${essaiEnCours() ? "" : " jusqu'au 1er janvier"}.</strong> ${essaiEnCours() ? "Les 5 h de l'essai sont utilisées." : `Forfait de ${eq.q} h et plafond de ${euros(ABO.plafond)} atteints.`} Les statistiques continuent ; les nouveaux appels ne sont pas résumés.</span>${peutFacturer() ? (essaiEnCours() ? `<a class="btn petit" href="#abonnement" data-action="onglet-abo" data-o="formules">Choisir une formule</a>` : `<button class="btn petit" data-action="plafond">Augmenter mon plafond</button><a class="btn2 petit" href="#abonnement" data-action="onglet-abo" data-o="formules">Formule supérieure</a>`) : ""}</div>`);
   else if (!estPresta() && S.etat === "depassement") a.push(`<div class="alerte info"><span class="pousse"><strong>Forfait dépassé : ${heures(eq.u)} utilisées sur ${eq.q} h.</strong> ${heures(eq.hs)} supplémentaires facturées ${euros(eq.cout)} HT, sur un plafond de ${euros(ABO.plafond)} par mois.</span>${peutFacturer() ? `<button class="btn2 petit" data-action="plafond">Modifier le plafond</button>` : ""}</div>`);
@@ -427,7 +427,7 @@ function bandeauPeriode(avecApprofondir = true) {
     <div class="segment" role="group" aria-label="Période">${P.map(([k, l]) => `<button data-action="periode" data-p="${k}" class="${S.periode === k ? "actif" : ""}" aria-pressed="${S.periode === k}">${l}</button>`).join("")}</div>
     ${S.periode === "perso" ? `<span class="dates"><input type="date" id="du" value="${S.du}" aria-label="Du"> <span>au</span> <input type="date" id="au" value="${S.au}" aria-label="Au"></span>` : ""}
     <span class="discret pousse">${libellePeriode()} · comparée à la période précédente</span>
-    ${avecApprofondir ? `<button class="btn petit" data-action="approfondir" ${aboInactif() ? "disabled title='Abonnement requis'" : ""}>${ICO.julie} Approfondir cette période</button>` : ""}
+    ${avecApprofondir ? `<button class="btn petit" data-action="approfondir" ${aboInactif() ? "disabled title='Abonnement requis'" : ""}>${ICO.assistant} Approfondir cette période</button>` : ""}
   </div>`;
 }
 function entete(t, q, droite = "") {
@@ -442,17 +442,17 @@ function pilotage(id, t, q, corps, ia) {
   else if (S.etat === "erreur") c = erreurBloc();
   else if (S.etat === "vide") c = `<div class="carte">${vide("Aucun appel sur cette période", "Aucun appel n'a été reçu entre ces dates. Essayez une période plus longue.", `<button class="btn2" data-action="periode" data-p="30j">Voir les 30 derniers jours</button>`)}</div>`;
   else if (ia && etatQuota().pause) c = `<div class="alerte att">Affichage des conversations analysées jusqu'à la mise en pause. Les appels suivants ne sont pas encore classés.</div>` + corps();
-  else if (ia && aboInactif()) c = `<div class="carte">${vide("Analyse des conversations désactivée", "Cette page s'appuie sur l'analyse des conversations par Julie, incluse dans l'abonnement.", peutFacturer() ? `<a class="btn" href="#abonnement">Choisir une formule</a>` : "")}</div>`;
+  else if (ia && aboInactif()) c = `<div class="carte">${vide("Analyse des conversations désactivée", "Cette page s'appuie sur l'analyse des conversations par CallPlot, incluse dans l'abonnement.", peutFacturer() ? `<a class="btn" href="#abonnement">Choisir une formule</a>` : "")}</div>`;
   else c = corps();
   return entete(t, q, S.etat === "premier" ? "" : `<div class="ligne">${DEMO}<button class="btn2 petit" data-action="exporter">Exporter (CSV)</button></div>`) +
     (S.etat === "premier" && id === "vue-ensemble" ? "" : bandeauPeriode()) + c;
 }
 function premierDemarrage() {
-  return `<div class="carte"><div class="carte-tete"><h2>Bienvenue sur Julie AI</h2><span class="badge att">Configuration en cours</span></div>
+  return `<div class="carte"><div class="carte-tete"><h2>Bienvenue sur CallPlot</h2><span class="badge att">Configuration en cours</span></div>
     <p class="discret">Trois étapes pour voir l'activité téléphonique de ${esc(HOTELS[S.hotel].nom)}. Vous pouvez aussi confier la connexion à votre prestataire téléphonique.</p>
     <div class="guide">
       <div class="etape fait"><span class="num">✓</span><h3>Compléter la fiche de l'organisation</h3><p class="discret">Nom, adresse et SIRET.</p><a href="#etablissement">Modifier</a></div>
-      <div class="etape"><span class="num">2</span><h3>Connecter le standard et nommer les services</h3><p class="discret">Julie retrouve vos téléphones ; vous les associez à vos services.</p><a class="btn petit" href="#integrations" style="align-self:flex-start">Connecter</a></div>
+      <div class="etape"><span class="num">2</span><h3>Connecter le standard et nommer les services</h3><p class="discret">CallPlot retrouve vos téléphones ; vous les associez à vos services.</p><a class="btn petit" href="#integrations" style="align-self:flex-start">Connecter</a></div>
       <div class="etape"><span class="num">3</span><h3>Inviter l'équipe</h3><p class="discret">Direction, équipes, comptabilité : chacun avec ses droits.</p><a href="#equipe">Inviter</a></div>
     </div></div>
     <div class="carte" style="opacity:.55">${vide("Vos chiffres clés apparaîtront ici", "Appels reçus, taux de décroché, appels manqués et évolution jour par jour.")}</div>`;
@@ -472,7 +472,7 @@ function pVue() {
       ${tuile("Taux de décroché", pct(s.taux, 1), evoPts(s.taux, s.pTaux), "Appels entrants décrochés / appels entrants.")}
       ${tuile("Appels manqués", nb(s.man), evo(s.man, s.pMan, true), "Appels entrants jamais décrochés, y compris ceux raccrochés pendant la sonnerie.")}
       ${tuile("Délai moyen avant réponse", duree(s.delai), "", "De la première sonnerie au décroché, sur les appels décrochés.")}
-      ${tuile("Conversations analysées", nb(s.analyses), "", "Appels décrochés dont la conversation a été transcrite et résumée par Julie.")}
+      ${tuile("Conversations analysées", nb(s.analyses), "", "Appels décrochés dont la conversation a été transcrite et résumée par CallPlot.")}
       <a class="tuile" href="#${peutFacturer() ? "abonnement" : "vue-ensemble"}" style="text-decoration:none;color:inherit"><span class="lib">Heures d'analyse ${essaiEnCours() ? "de l'essai" : "du mois"}${i("Seules la transcription et la synthèse consomment des heures. Les statistiques sont illimitées.")}</span><span class="val">${Math.round(etatQuota().u)} h <small style="font-size:15px;color:var(--gris);font-weight:500">/ ${etatQuota().q} h</small></span>${jaugeQuota()}<span class="evo">${etatQuota().pause ? '<span class="moins">Analyse en pause</span>' : etatQuota().hs ? `+${heures(etatQuota().hs)} hors forfait` : "Remise à zéro le 1er janvier"}</span></a>
     </div>
     <div class="carte"><div class="carte-tete"><h2>Évolution de l'activité</h2>
@@ -526,7 +526,7 @@ function pConversations() {
     const k = filtreConv === "chambres" ? "ch" : filtreConv === "ext" ? "ext" : "tous";
     const base = filtreConv === "chambres" ? Math.round(N * .36) : filtreConv === "ext" ? Math.round(N * .64) : N;
     const tri = [...T].sort((a, b) => b[k] - a[k]);
-    return `<p class="discret">${nb(N)} conversations analysées par Julie sur ${nb(s.dec)} appels décrochés. Les parts sont calculées sur les conversations analysées. ${i("Une conversation n'est analysée que si l'appel a été décroché, enregistré et dure plus de 20 secondes.")}</p>
+    return `<p class="discret">${nb(N)} conversations analysées par CallPlot sur ${nb(s.dec)} appels décrochés. Les parts sont calculées sur les conversations analysées. ${i("Une conversation n'est analysée que si l'appel a été décroché, enregistré et dure plus de 20 secondes.")}</p>
     <div class="ligne"><div class="segment" role="group" aria-label="Provenance">${[["tous", "Toutes provenances"], ["chambres", P.interne], ["ext", "Extérieur"], ["comparer", "Comparer"]].map(([v, l]) => `<button data-action="filtre-conv" data-v="${v}" class="${filtreConv === v ? "actif" : ""}">${l}</button>`).join("")}</div></div>
     ${filtreConv === "comparer" ? `<div class="carte"><div class="carte-tete"><h2>${P.interne} et extérieur, thème par thème</h2><div class="legende"><span><i style="background:var(--nuit)"></i>${P.interne}</span><span><i style="background:var(--serie)"></i>Extérieur</span></div></div>
       <div class="tableau"><table class="stack"><thead><tr><th>Thème</th><th class="n">${P.interne}</th><th class="n">Part ${P.interne.toLowerCase()}</th><th class="n">Extérieur</th><th class="n">Part extérieur</th></tr></thead><tbody>
@@ -615,7 +615,7 @@ function ficheAppel(id) {
     }
     et.push([t0 + a.sonnerie + a.dur, "Fin de l'appel", `Durée de conversation : ${duree(a.dur)}`, ""]);
   }
-  const synth = a.synthEtat === "ok" && !(etatQuota().pause && a.d >= ajoute(AUJ, -2) && a.dur >= 25) ? `<p>${PROFIL === "hotel" && SYNTH[a.th] ? SYNTH[a.th] : `L'appelant demande : « ${THEMES.find(t => t[0] === a.th)[2]} » ${a.dest ? `L'appel est transféré au service ${a.dest}.` : `${a.sv} répond directement et donne l'information.`}`}</p><p class="discret">Thème : ${a.th} · Langue : ${a.lg} · Synthèse anonymisée par Julie ${DEMO}</p>` :
+  const synth = a.synthEtat === "ok" && !(etatQuota().pause && a.d >= ajoute(AUJ, -2) && a.dur >= 25) ? `<p>${PROFIL === "hotel" && SYNTH[a.th] ? SYNTH[a.th] : `L'appelant demande : « ${THEMES.find(t => t[0] === a.th)[2]} » ${a.dest ? `L'appel est transféré au service ${a.dest}.` : `${a.sv} répond directement et donne l'information.`}`}</p><p class="discret">Thème : ${a.th} · Langue : ${a.lg} · Synthèse anonymisée par CallPlot ${DEMO}</p>` :
     a.synthEtat === "encours" ? `<p class="discret">Synthèse en cours de production (quelques minutes après la fin de l'appel).</p>` :
     etatQuota().pause && a.d >= ajoute(AUJ, -2) && a.dur >= 25 ? `<p class="discret">Non analysé, quota atteint : l'analyse des conversations est en pause.</p>` :
     a.synthEtat === "courte" ? `<p class="discret">Pas de synthèse : appel trop court (moins de 20 secondes).</p>` : `<p class="discret">Pas de synthèse : l'appel n'a pas été décroché.</p>`;
@@ -624,14 +624,14 @@ function ficheAppel(id) {
     <dl class="def"><dt>Appelant</dt><dd>${a.num}</dd><dt>Date</dt><dd>${jourLong(a.d)}</dd><dt>Heure</dt><dd>${a.h} h ${String(a.m).padStart(2, "0")}</dd><dt>Durée</dt><dd>${a.dur ? duree(a.dur) : "—"}</dd><dt>Sonnerie avant réponse</dt><dd>${a.issue === "Sans réponse" || a.issue === "Abandonné" ? "—" : a.sonnerie + " s"}</dd><dt>Référence</dt><dd>${a.id}</dd></dl>
     <h3>Synthèse</h3>${synth}
     <h3>Parcours de l'appel</h3><ol class="parcours">${et.map(([t, l, d, c]) => `<li class="${c}"><span class="h">${hm(t)}</span><span class="pt"></span><span><strong>${l}</strong>${d ? `<br><span class="discret">${d}</span>` : ""}</span></li>`).join("")}</ol>`,
-    pied: `<button class="btn2" data-fermer>Fermer</button>${aboInactif() ? "" : `<button class="btn" data-action="analyser-appel" data-id="${a.id}">Analyser cet appel avec Julie</button>`}`});
+    pied: `<button class="btn2" data-fermer>Fermer</button>${aboInactif() ? "" : `<button class="btn" data-action="analyser-appel" data-id="${a.id}">Analyser cet appel avec CallPlot</button>`}`});
 }
 
-// ------------------------------------------------------------------ rapports Julie
+// ------------------------------------------------------------------ rapports CallPlot
 let conv = null;   // analyse en cours : {id, periode, msgs:[{qui, html}], docs:[]}
 const EXEMPLES = ["Quels services ont reçu le plus de transferts sans réponse cette semaine ?", "À quelles heures manque-t-on le plus d'appels ?",
   "Quelles demandes reviennent le plus depuis les postes internes ?", "Les appels en anglais sont-ils aussi bien pris en charge que les autres ?"];
-function reponseJulie(q) {
+function reponseAssistant(q) {
   const s = stats(), ql = q.toLowerCase(), T = trajets(s).sort((a, b) => b.ko - a.ko), sv = parService(s).sort((a, b) => b.man / b.recus - a.man / a.recus);
   if (ql.includes("transfert")) return `<p>Sur la période, <strong>${nb(T.reduce((a, t) => a + t.ko, 0))} transferts sont restés sans réponse</strong>, soit ${pct(T.reduce((a, t) => a + t.ko, 0) / T.reduce((a, t) => a + t.vol, 0), 1)} des tentatives.</p>
     <ul>${T.slice(0, 3).map(t => `<li><strong>${t.vers}</strong> (depuis ${t.de}) : ${nb(t.ko)} sans réponse sur ${nb(t.vol)} tentatives</li>`).join("")}</ul>
@@ -647,19 +647,19 @@ const OP = "Données et réponses simulées pour la maquette.";
 function pAnalyse(id) {
   if (id && (!conv || conv.id !== id)) {
     const a = ANALYSES.find(x => x.id === id); if (!a) return pIntrouvable();
-    conv = {id, periode: a.periode, msgs: [{qui: "moi", html: esc(a.q)}, {qui: "julie", html: reponseJulie(a.q)}], docs: a.docs.slice(), date: a.date, auteur: a.auteur};
-    if (a.suivis) conv.msgs.push({qui: "moi", html: "Peux-tu détailler par jour de la semaine ?"}, {qui: "julie", html: "<p>Le samedi concentre 27 % des transferts sans réponse, contre 11 % en moyenne les autres jours. Le dimanche est le jour le plus calme.</p>"});
+    conv = {id, periode: a.periode, msgs: [{qui: "moi", html: esc(a.q)}, {qui: "assistant", html: reponseAssistant(a.q)}], docs: a.docs.slice(), date: a.date, auteur: a.auteur};
+    if (a.suivis) conv.msgs.push({qui: "moi", html: "Peux-tu détailler par jour de la semaine ?"}, {qui: "assistant", html: "<p>Le samedi concentre 27 % des transferts sans réponse, contre 11 % en moyenne les autres jours. Le dimanche est le jour le plus calme.</p>"});
   }
   if (!id && conv && conv.id && ANALYSES.find(a => a.id === conv.id && !a.neuve)) conv = null;
   const reste = Math.max(0, quotaH() - heuresUtilisees());
   const bloque = etatQuota().pause;
   const tete = id ? entete(esc(ANALYSES.find(a => a.id === id).q), `Analyse du ${jourLong(conv.date)} par ${esc(conv.auteur)} · période étudiée : ${esc(conv.periode)}`, `<a class="btn2 petit" href="#historique">← Historique</a>`)
-    : entete("Nouvelle analyse", "Posez une question à Julie sur votre activité téléphonique.", `<span class="discret">Il reste <strong>${heures(reste)}</strong> d'analyse ${S.abo.startsWith("essai") ? "sur votre essai" : "ce mois-ci"} ${i("Chaque réponse de Julie consomme quelques minutes d'analyse. Les statistiques, elles, sont illimitées.")}</span>`);
+    : entete("Nouvelle analyse", "Demandez à CallPlot : il analyse vos appels et vous répond.", `<span class="discret">Il reste <strong>${heures(reste)}</strong> d'analyse ${S.abo.startsWith("essai") ? "sur votre essai" : "ce mois-ci"} ${i("Chaque réponse de CallPlot consomme quelques minutes d'analyse. Les statistiques, elles, sont illimitées.")}</span>`);
   if (S.etat === "chargement") return tete + squelette(1);
   if (S.etat === "erreur") return tete + erreurBloc();
   if (bloque) return tete + quotaBloc("La nouvelle analyse");
-  const fil = conv && conv.msgs.length ? `<div class="bulles" id="fil">${conv.msgs.map(m => `<div class="msg ${m.qui}"><span class="qui">${m.qui === "moi" ? "Vous" : "Julie"}</span>${m.html}</div>`).join("")}
-      ${conv.attente ? `<div class="msg julie"><span class="qui">Julie</span><p class="discret">Julie analyse les appels de la période…</p><div class="squelette" style="height:14px;width:70%"></div><div class="squelette" style="height:14px;width:50%"></div></div>` : ""}</div>
+  const fil = conv && conv.msgs.length ? `<div class="bulles" id="fil">${conv.msgs.map(m => `<div class="msg ${m.qui}"><span class="qui">${m.qui === "moi" ? "Vous" : "CallPlot"}</span>${m.html}</div>`).join("")}
+      ${conv.attente ? `<div class="msg assistant"><span class="qui">CallPlot</span><p class="discret">CallPlot analyse les appels de la période…</p><div class="squelette" style="height:14px;width:70%"></div><div class="squelette" style="height:14px;width:50%"></div></div>` : ""}</div>
       ${conv.docs.length ? `<div class="carte" style="padding:14px 16px"><h3>Documents de cette analyse</h3>${conv.docs.map(d => { const x = DOCS.find(y => y.id === d); return `<div class="ligne"><span class="pousse">📄 ${esc(x.titre)}</span><button class="btn3 petit" data-action="doc-ouvrir" data-id="${x.id}">Ouvrir</button><button class="btn3 petit" data-action="doc-dl" data-id="${x.id}">Télécharger</button></div>`; }).join("")}</div>` : ""}
       <div class="carte" style="padding:14px 16px"><label class="champ">Préciser votre demande<textarea id="suite" placeholder="Par exemple : et le week-end uniquement ?" style="min-height:64px"></textarea></label>
       <div class="ligne"><span class="discret pousse">${DEMO} ${OP}</span><button class="btn2" data-action="generer" ${conv.attente ? "disabled" : ""}>Générer un document</button><button class="btn" data-action="envoyer-suite" ${conv.attente ? "disabled" : ""}>Envoyer</button></div></div>` : "";
@@ -668,7 +668,7 @@ function pAnalyse(id) {
       <span><strong>Période :</strong> ${libellePeriode()}</span><a class="btn3 petit" href="#vue-ensemble">Changer depuis le pilotage</a><span class="pousse"></span><span class="discret">Organisation : ${esc(HOTELS[S.hotel].nom)}</span></div>
     ${conv && conv.msgs.length ? "" : `<label class="champ">Que souhaitez-vous analyser ?<textarea id="question" placeholder="Quels services ont reçu le plus de transferts sans réponse cette semaine ?"></textarea></label>
     <div class="puces">${EXEMPLES.map(e => `<button data-action="exemple">${esc(e)}</button>`).join("")}</div>
-    <div class="ligne"><span class="discret pousse">${DEMO} ${OP}</span><button class="btn" data-action="lancer">${ICO.julie} Lancer l'analyse</button></div>`}
+    <div class="ligne"><span class="discret pousse">${DEMO} ${OP}</span><button class="btn" data-action="lancer">${ICO.assistant} Lancer l'analyse</button></div>`}
     ${conv && conv.msgs.length ? `<div class="ligne"><span class="pousse"></span><button class="btn2 petit" data-action="nouvelle">Nouvelle question</button></div>` : ""}</div>` + fil;
 }
 function envoyer(q) {
@@ -679,18 +679,18 @@ function envoyer(q) {
     ANALYSES.unshift({id, date: conv.date, auteur: MOI.nom, periode: conv.periode, q, suivis: 0, docs: conv.docs, neuve: true});
   } else { const a = ANALYSES.find(x => x.id === conv.id); a && a.suivis++; }
   conv.msgs.push({qui: "moi", html: esc(q)}); conv.attente = true; rendre();
-  setTimeout(() => { conv.attente = false; conv.msgs.push({qui: "julie", html: reponseJulie(q)}); rendre(); const f = $("#fil"); f && f.lastElementChild.scrollIntoView({behavior: "smooth", block: "nearest"}); }, 1400);
+  setTimeout(() => { conv.attente = false; conv.msgs.push({qui: "assistant", html: reponseAssistant(q)}); rendre(); const f = $("#fil"); f && f.lastElementChild.scrollIntoView({behavior: "smooth", block: "nearest"}); }, 1400);
 }
 function generer() {
   const q = conv.msgs[0].html.replace(/&[^;]+;/g, "'");
   fenetre({titre: "Générer un document", corps: `<label class="champ">Titre<input type="text" id="dtitre" value="${esc(q.length > 70 ? q.slice(0, 67) + "…" : q)}"></label>
     <label class="champ">Format<select id="dformat"><option>PDF</option><option>Word (.docx)</option></select></label>
     <fieldset style="border:0;padding:0;margin:0;display:flex;flex-direction:column;gap:4px"><legend class="discret" style="margin-bottom:6px">Contenu</legend>
-    <label class="case"><input type="checkbox" checked> Réponses de Julie et échanges</label><label class="case"><input type="checkbox" checked> Graphiques de la période</label><label class="case"><input type="checkbox"> Liste des appels cités</label></fieldset>
+    <label class="case"><input type="checkbox" checked> Réponses de CallPlot et échanges</label><label class="case"><input type="checkbox" checked> Graphiques de la période</label><label class="case"><input type="checkbox"> Liste des appels cités</label></fieldset>
     <p class="discret">Le document reprend la période ${esc(conv.periode)} et reste lié à cette analyse.</p>`,
     pied: `<button class="btn2" data-fermer>Annuler</button><button class="btn" id="ok">Générer</button>`,
     ouvert: v => $("#ok", v).onclick = () => {
-      const d = {id: Math.max(...DOCS.map(x => x.id)) + 1, titre: $("#dtitre").value || "Rapport Julie", date: new Date(), periode: conv.periode, analyse: conv.id, etat: "encours"};
+      const d = {id: Math.max(...DOCS.map(x => x.id)) + 1, titre: $("#dtitre").value || "Rapport CallPlot", date: new Date(), periode: conv.periode, analyse: conv.id, etat: "encours"};
       DOCS.unshift(d); conv.docs.push(d.id); fermerFenetre(); rendre(); toast("Génération du document en cours…");
       setTimeout(() => { d.etat = "pret"; NOTIFS.unshift({t: "Document prêt", d: `« ${d.titre} » peut être ouvert.`, quand: "À l'instant", lien: "documents", lu: false}); rendre();
         fenetre({titre: "Document prêt", corps: `<p><strong>${esc(d.titre)}</strong> est prêt. Il est aussi rangé dans Documents générés.</p>`, pied: `<button class="btn2" data-action="doc-dl" data-id="${d.id}">Télécharger</button><button class="btn" data-action="doc-ouvrir" data-id="${d.id}">Ouvrir</button>`}); }, 1800);
@@ -699,15 +699,15 @@ function generer() {
 function apercu(id) {
   const d = DOCS.find(x => x.id === id), a = ANALYSES.find(x => x.id === d.analyse);
   fenetre({large: true, titre: esc(d.titre), corps: `<div style="border:1px solid var(--bord);border-radius:8px;padding:clamp(18px,4vw,40px);display:flex;flex-direction:column;gap:14px;background:#fff">
-    <div class="ligne"><span class="logo">${ICO.logo} Julie AI</span><span class="pousse"></span><span class="discret">${esc(HOTELS[S.hotel].nom)} · ${esc(d.periode)}</span></div>
+    <div class="ligne"><span class="logo">${ICO.logo} CallPlot</span><span class="pousse"></span><span class="discret">${esc(HOTELS[S.hotel].nom)} · ${esc(d.periode)}</span></div>
     <h1 style="font-size:24px">${esc(d.titre)}</h1><p class="discret">Généré le ${jourLong(d.date)} à partir de l'analyse : « ${a ? esc(a.q) : ""} »</p>
-    <h3>Synthèse</h3>${a ? reponseJulie(a.q) : ""}<h3>Activité de la période</h3>${courbe(stats().jours.map(j => j.recus), stats().jours.map(j => j.dec), stats().jours.map(j => jourCourt(j.d)))}
+    <h3>Synthèse</h3>${a ? reponseAssistant(a.q) : ""}<h3>Activité de la période</h3>${courbe(stats().jours.map(j => j.recus), stats().jours.map(j => j.dec), stats().jours.map(j => jourCourt(j.d)))}
     <p class="discret">${DEMO} Aperçu simulé du document.</p></div>`,
     pied: `${a ? `<a class="btn2" href="#analyse-${a.id}" data-fermer>Voir l'analyse d'origine</a>` : ""}<button class="btn" data-action="doc-dl" data-id="${d.id}">Télécharger</button>`});
 }
 function pHistorique() {
-  const t = entete("Historique des analyses", "Retrouvez chaque question posée à Julie, sa réponse et ses documents.", `<a class="btn" href="#analyse" data-action="nouvelle">${ICO.julie} Nouvelle analyse</a>`);
-  if (S.etat === "premier") return t + `<div class="carte">${vide("Aucune analyse pour l'instant", "Vos analyses avec Julie apparaîtront ici, avec la question, la période et les documents produits.", `<a class="btn" href="#analyse">Lancer une première analyse</a>`)}</div>`;
+  const t = entete("Historique des analyses", "Retrouvez chaque question posée à CallPlot, sa réponse et ses documents.", `<a class="btn" href="#analyse" data-action="nouvelle">${ICO.assistant} Nouvelle analyse</a>`);
+  if (S.etat === "premier") return t + `<div class="carte">${vide("Aucune analyse pour l'instant", "Vos analyses avec CallPlot apparaîtront ici, avec la question, la période et les documents produits.", `<a class="btn" href="#analyse">Lancer une première analyse</a>`)}</div>`;
   if (S.etat === "chargement") return t + squelette(1);
   return t + `<div class="carte plat"><div class="tableau"><table class="stack"><thead><tr><th>Date</th><th>Question initiale</th><th>Période étudiée</th><th>Auteur</th><th class="n">Échanges</th><th class="n">Documents</th></tr></thead><tbody>
     ${ANALYSES.map(a => `<tr class="clic" data-action="ouvrir-analyse" data-id="${a.id}"><td style="white-space:nowrap">${jourCourt(a.date)} ${a.date.getFullYear()}</td><td><strong>${esc(a.q)}</strong></td><td>${esc(a.periode)}</td><td>${esc(a.auteur)}</td><td class="n">${1 + a.suivis}</td><td class="n">${a.docs.length || "—"}</td></tr>`).join("")}
@@ -747,8 +747,8 @@ function pEtablissement() {
 }
 function pIntegrations() {
   const aucune = S.etat === "premier", admin = estAdmin() || estPresta();
-  const t = entete("Intégrations", "Les systèmes connectés à Julie et l'état de leur synchronisation.", admin ? `<div class="ligne"><button class="btn2" data-action="demande-integ">Demander une intégration</button>${estAdmin() ? `<button class="btn2" data-action="inviter-presta">Inviter mon prestataire</button>` : ""}</div>` : "");
-  if (aucune) return t + `<div class="carte">${vide("Aucune connexion pour l'instant", "Connectez votre standard pour que Julie récupère vos appels toutes les 5 minutes. Vous pouvez le faire vous-même ou le confier à votre prestataire téléphonique.",
+  const t = entete("Intégrations", "Les systèmes connectés à CallPlot et l'état de leur synchronisation.", admin ? `<div class="ligne"><button class="btn2" data-action="demande-integ">Demander une intégration</button>${estAdmin() ? `<button class="btn2" data-action="inviter-presta">Inviter mon prestataire</button>` : ""}</div>` : "");
+  if (aucune) return t + `<div class="carte">${vide("Aucune connexion pour l'instant", "Connectez votre standard pour que CallPlot récupère vos appels toutes les 5 minutes. Vous pouvez le faire vous-même ou le confier à votre prestataire téléphonique.",
     admin ? `<div class="ligne" style="justify-content:center"><button class="btn" data-action="connecter-yeastar">Je connecte mon standard Yeastar</button><button class="btn2" data-action="inviter-presta">J'invite mon prestataire</button></div>` : `<span class="discret">Un administrateur peut lancer la connexion.</span>`)}</div>`;
   const sync = S.etat === "sync";
   return t + `<div class="grille2">
@@ -789,7 +789,7 @@ function associer(depuisAssistant) {
   const ligne = (t, k) => `<tr><td><strong>${t.poste}</strong></td><td>${esc(t.nom)}</td><td><select data-tel="${k}" aria-label="Service du poste ${t.poste}" style="min-width:180px">
       <option value=""${t.service ? "" : " selected"}>À associer…</option>${noms.map(n => `<option${n === t.service ? " selected" : ""}>${esc(n)}</option>`).join("")}<option value="__nouveau">Nouveau service…</option><option value="__ignorer"${t.service === "__ignorer" ? " selected" : ""}>Ne pas suivre ce téléphone</option></select>
       <input type="text" data-nouveau="${k}" placeholder="Nom du service" hidden style="margin-top:6px"></td></tr>`;
-  const corps = `<p>Julie a retrouvé <strong>${T.length} téléphones</strong> sur votre compte Yeastar. Leurs noms ont été saisis par votre prestataire. Associez chacun à un service de votre organisation.</p>
+  const corps = `<p>CallPlot a retrouvé <strong>${T.length} téléphones</strong> sur votre compte Yeastar. Leurs noms ont été saisis par votre prestataire. Associez chacun à un service de votre organisation.</p>
     <div class="puces" aria-label="Suggestions"><span class="discret" style="align-self:center">Suggestions pour ${P.libelle.toLowerCase()} :</span>${(SUGGESTIONS[PROFIL] || []).map(n => `<button type="button" disabled style="cursor:default">${esc(n)}</button>`).join("")}</div>
     <div class="tableau"><table class="stack"><thead><tr><th>Poste</th><th>Nom donné par le prestataire</th><th>Service</th></tr></thead><tbody>${T.map(ligne).join("")}</tbody></table></div>
     <p class="discret" id="reste-assoc">1 téléphone reste à associer. Un téléphone non associé est compté dans « Non classé ».</p>
@@ -817,7 +817,7 @@ function pEquipe() {
     ${INVITS.map((v, k) => `<tr><td>${esc(v.email)}</td><td>${v.role}${v.fact ? " + Facturation" : ""}</td><td>${v.envoi}</td><td>${v.expire}</td><td class="n" style="white-space:nowrap"><button class="btn3 petit" data-action="relancer" data-k="${k}">Renvoyer</button><button class="btn3 petit" data-action="annuler-inv" data-k="${k}">Annuler</button></td></tr>`).join("")}</tbody></table></div>` : `<p class="discret" style="padding:0 20px 16px">Aucune invitation en attente.</p>`}</div>
     <div class="carte plat"><div class="carte-tete" style="padding:16px 20px"><h2>Prestataires ayant accès</h2><span class="discret">Accès technique limité aux intégrations</span></div><div class="tableau"><table class="stack"><thead><tr><th>Société</th><th>Contact</th><th>Depuis</th><th>Accès</th><th></th></tr></thead><tbody>
     ${PRESTAS.map((p, k) => `<tr><td><strong>${p.nom}</strong></td><td>${p.contact}</td><td>${p.depuis}</td><td>${p.role}</td><td class="n"><button class="btn3 petit" style="color:var(--ko)" data-action="retirer-presta" data-k="${k}">Retirer l'accès</button></td></tr>`).join("")}</tbody></table></div></div>
-    <div class="carte"><h2>Les rôles</h2><dl class="def"><dt>Administration</dt><dd>Tout voir et tout gérer : fiche de l'organisation, intégrations, équipe.</dd><dt>Consultation</dt><dd>Voir le pilotage, le journal, lancer des analyses avec Julie et lire les documents.</dd><dt>Intégration</dt><dd>Pour le prestataire téléphonique : uniquement les intégrations, sans statistiques ni conversations.</dd><dt>+ Facturation</dt><dd>Droit à ajouter à un membre : accès à Paiement et abonnement.</dd></dl></div>
+    <div class="carte"><h2>Les rôles</h2><dl class="def"><dt>Administration</dt><dd>Tout voir et tout gérer : fiche de l'organisation, intégrations, équipe.</dd><dt>Consultation</dt><dd>Voir le pilotage, le journal, lancer des analyses avec CallPlot et lire les documents.</dd><dt>Intégration</dt><dd>Pour le prestataire téléphonique : uniquement les intégrations, sans statistiques ni conversations.</dd><dt>+ Facturation</dt><dd>Droit à ajouter à un membre : accès à Paiement et abonnement.</dd></dl></div>
     <p class="discret">${DEMO} Membres et invitations simulés ; aucun e-mail n'est envoyé.</p>`;
 }
 function formMembre(m) {
@@ -855,7 +855,7 @@ function pAbonnement() {
       <dl class="def">${essai ? `<dt>Fin de l'essai</dt><dd>${S.abo === "essai3" ? "8" : "14"} décembre 2026 (${S.abo === "essai3" ? 3 : 9} jours restants)</dd><dt>Montant</dt><dd>Gratuit, sans carte bancaire</dd><dt>Ensuite</dt><dd>Choisissez une formule pour continuer. Sans formule, l'accès est suspendu (sauf cette page).</dd>`
         : `<dt>Montant</dt><dd>${euros(F.prix)} HT / mois (${euros(F.prix * 1.2)} TTC)</dd><dt>Périodicité</dt><dd>Mensuelle</dd><dt>Prochaine échéance</dt><dd>1er janvier 2027</dd><dt>Client depuis</dt><dd>Septembre 2026</dd>`}</dl>
       <div class="ligne">${essai ? `<button class="btn" data-action="onglet-abo" data-o="formules">Choisir une formule</button>` : `<button class="btn2" data-action="onglet-abo" data-o="formules">Changer de formule</button><button class="btn3" style="color:var(--ko)" data-action="resilier">Résilier</button>`}</div></div>
-      <div class="carte"><div class="carte-tete"><h2>Heures d'analyse</h2>${i("Les heures couvrent la transcription et la synthèse des conversations par Julie. Les statistiques téléphoniques sont illimitées.")}</div>
+      <div class="carte"><div class="carte-tete"><h2>Heures d'analyse</h2>${i("Les heures couvrent la transcription et la synthèse des conversations par CallPlot. Les statistiques téléphoniques sont illimitées.")}</div>
       <div class="ligne"><span class="tuile" style="border:0;padding:0"><span class="val">${heures(eq.u)} <small style="font-size:16px;color:var(--gris);font-weight:500">/ ${quota} h</small></span><span class="lib">${essai ? "incluses dans l'essai" : "incluses en décembre · remise à zéro le 1er janvier"}</span></span>${eq.pause ? '<span class="badge ko">Analyse en pause</span>' : eq.hs ? '<span class="badge info">Forfait dépassé</span>' : eq.p >= .8 ? '<span class="badge att">80 % atteints</span>' : ""}</div>
       ${jaugeQuota()}
       ${essai ? `<p class="discret">L'essai comprend 5 h d'analyse. Une fois utilisées, l'analyse se met en pause jusqu'à la souscription ; les statistiques continuent.</p>` : `
@@ -866,7 +866,7 @@ function pAbonnement() {
       <div class="carte"><h2>Conservation des données</h2><dl class="def"><dt>Statistiques et synthèses</dt><dd>Conservées sans limite pendant l'abonnement</dd><dt>Journal détaillé des appels</dt><dd>12 mois glissants, puis l'appelant est anonymisé</dd><dt>Après la fin de l'abonnement</dt><dd>Données supprimées au bout de 90 jours (avertissements à J-30 et J-7)</dd><dt>Factures</dt><dd>Conservées 10 ans</dd></dl></div>`;
   if (ongletAbo === "formules") c = `<div class="ligne"><div class="segment"><button class="actif">Mensuel</button><button data-action="toast" data-t="Tarifs annuels à définir.">Annuel</button></div><span class="discret">Prix hors taxes. Statistiques illimitées et conservées dans toutes les formules.</span></div>
     <div class="formules">${FORMULES.map(f => `<div class="formule${!essai && !exp && f.id === ABO.formule ? " actuelle" : ""}">${!essai && !exp && f.id === ABO.formule ? '<span class="badge ok" style="align-self:flex-start">Formule actuelle</span>' : ""}<h3>${f.nom}</h3><span class="discret">${f.pour}</span>
-      <span class="prix">${f.prix} € <small>HT / mois</small></span><ul><li><strong>${f.h} h</strong> d'analyse IA par mois</li><li>Statistiques et journal illimités</li><li>Rapports Julie et documents</li><li>Heure supplémentaire : ${euros(f.sup)} HT</li></ul>
+      <span class="prix">${f.prix} € <small>HT / mois</small></span><ul><li><strong>${f.h} h</strong> d'analyse IA par mois</li><li>Statistiques et journal illimités</li><li>Rapports CallPlot et documents</li><li>Heure supplémentaire : ${euros(f.sup)} HT</li></ul>
       ${!essai && !exp && f.id === ABO.formule ? "" : `<button class="btn${f.id === "pro" ? "" : "2"}" data-action="choisir" data-f="${f.id}" style="margin-top:auto">${essai || exp ? "Choisir" : f.prix > F.prix ? "Passer à cette formule" : "Descendre à cette formule"}</button>`}</div>`).join("")}
       <div class="formule"><h3>Collectivités</h3><span class="discret">Mairies, offices de tourisme, établissements publics</span><span class="prix" style="font-size:22px">Sur devis</span><ul><li>Volume d'heures adapté</li><li>Paiement par virement ou mandat administratif</li><li>Factures déposées sur Chorus Pro</li></ul><button class="btn2" data-action="devis" style="margin-top:auto">Demander un devis</button></div></div>
     <p class="discret">${DEMO} Tarifs indicatifs, encore à définir.</p>`;
@@ -905,8 +905,8 @@ function pSupport() {
   let c = "";
   if (ongletSup === "faq") c = `<div class="carte"><input type="search" placeholder="Rechercher dans la FAQ" aria-label="Rechercher dans la FAQ">
     ${[["Pourquoi un indicateur affiche « Indisponible » ?", "Votre standard ne transmet pas cette information (par exemple le poste interne appelant). Ce n'est pas un zéro : la donnée n'existe pas dans les remontées téléphoniques."],
-      ["À quelle fréquence les appels sont-ils mis à jour ?", "Julie récupère les nouveaux appels toutes les 5 minutes. Les synthèses arrivent quelques minutes après la fin de l'appel."],
-      ["Que comprend une heure d'analyse ?", "Une heure de conversation transcrite et résumée par Julie. Les statistiques et le journal d'appels ne consomment pas d'heures."],
+      ["À quelle fréquence les appels sont-ils mis à jour ?", "CallPlot récupère les nouveaux appels toutes les 5 minutes. Les synthèses arrivent quelques minutes après la fin de l'appel."],
+      ["Que comprend une heure d'analyse ?", "Une heure de conversation transcrite et résumée par CallPlot. Les statistiques et le journal d'appels ne consomment pas d'heures."],
       ["Les numéros de mes clients sont-ils conservés ?", "Non : seule une empreinte (Client #a1f3) est gardée pour repérer les rappels. Les synthèses sont anonymisées."],
       ["Combien de temps mes données sont-elles conservées ?", "Pendant l'abonnement : statistiques et synthèses sans limite, journal détaillé sur 12 mois glissants. Après la fin : 90 jours, puis suppression. Les factures sont gardées 10 ans."],
       ["Comment donner accès à mon prestataire téléphonique ?", "Dans Intégrations, cliquez sur « Inviter mon prestataire ». Il n'aura accès qu'aux intégrations."]].map(([q, r]) => `<details class="faq"><summary>${q}</summary><p>${r}</p></details>`).join("")}</div>`;
@@ -929,7 +929,7 @@ function nouvelleDemande(objet, type, desc) {
 }
 // espace prestataire
 function pPrestaHotels() {
-  return entete("Mes clients", "Les organisations qui vous ont donné un accès technique.", `<button class="btn" data-action="proposer">Proposer Julie à un client</button>`) +
+  return entete("Mes clients", "Les organisations qui vous ont donné un accès technique.", `<button class="btn" data-action="proposer">Proposer CallPlot à un client</button>`) +
     `<div class="carte plat"><div class="tableau"><table class="stack"><thead><tr><th>Client</th><th>Connexion</th><th>Dernière synchronisation</th><th>Accès depuis</th><th></th></tr></thead><tbody>
     ${[["Ki Space (hôtel)", "Opérationnelle", "ok", "Il y a 3 min", "Oct. 2026"], ["Cabinet Morel & Associés", "À vérifier", "ko", "Il y a 2 h 10", "Nov. 2026"], ["Mairie de Saint-Rémy", "En attente", "att", "Jamais", "Invitation envoyée"]].map(h => `<tr><td><strong>${h[0]}</strong></td><td><span class="badge ${h[2]}">${h[1]}</span></td><td>${h[3]}</td><td>${h[4]}</td><td class="n"><a class="btn2 petit" href="#presta-integration">Gérer l'intégration</a></td></tr>`).join("")}
     </tbody></table></div></div><p class="discret">${DEMO} Vous ne voyez ni les statistiques ni les conversations de vos clients.</p>`;
@@ -952,7 +952,7 @@ function pExport() {
   const exp = S.abo === "expire";
   return entete("Exporter mes données", exp ? "Disponible pendant les 90 jours qui suivent la fin de l'abonnement, jusqu'au 26 février 2027." : "Téléchargez vos données à tout moment.") +
     `<div class="carte"><h2>Que souhaitez-vous exporter ?</h2>
-    ${[["Statistiques téléphoniques par jour (CSV)", true], ["Journal des appels, 12 derniers mois (CSV)", true], ["Synthèses des conversations, anonymisées (CSV)", true], ["Analyses Julie et documents générés (ZIP)", false]].map(([l, c]) => `<label class="case"><input type="checkbox" ${c ? "checked" : ""}> ${l}</label>`).join("")}
+    ${[["Statistiques téléphoniques par jour (CSV)", true], ["Journal des appels, 12 derniers mois (CSV)", true], ["Synthèses des conversations, anonymisées (CSV)", true], ["Analyses CallPlot et documents générés (ZIP)", false]].map(([l, c]) => `<label class="case"><input type="checkbox" ${c ? "checked" : ""}> ${l}</label>`).join("")}
     <label class="champ" style="max-width:320px">Période<select><option>Toute la période disponible</option><option>12 derniers mois</option><option>Année 2026</option></select></label>
     <div class="ligne"><span class="pousse discret">Un lien de téléchargement vous est aussi envoyé par e-mail. ${DEMO}</span><button class="btn" data-action="exporter">Préparer l'export</button></div></div>
     ${exp ? `<div class="alerte att"><span class="pousse">Après le 26 février 2027, vos données seront supprimées définitivement (factures exceptées, conservées 10 ans). Rappels par e-mail 30 jours et 7 jours avant.</span>${peutFacturer() ? `<a class="btn petit" href="#abonnement">Se réabonner</a>` : ""}</div>` : ""}`;
@@ -965,15 +965,15 @@ function pRefuse() {
 
 // ------------------------------------------------------------------ zone publique
 const PUB = {mdp: 1, inv: "ok", siret: null, emailPerso: false, inscrit: false, legal: "mentions", lienEnvoye: false};
-const pubHaut = (cta = true) => `<header class="pub-haut"><a class="logo" href="#accueil">${ICO.logo}<span>Julie AI</span></a><span class="esp"></span>${cta ? `<a class="btn3" href="#inscription">Créer un compte</a><a class="btn" href="#connexion">Se connecter</a>` : ""}</header>`;
-const pubPied = () => `<footer class="pub-pied"><span>© 2026 Julie AI</span><a href="#mentions" data-action="legal" data-o="mentions">Mentions légales</a><a href="#mentions" data-action="legal" data-o="cgv">Conditions générales</a><a href="#mentions" data-action="legal" data-o="conf">Confidentialité</a><a href="#mentions" data-action="legal" data-o="cookies">Cookies</a></footer>`;
+const pubHaut = (cta = true) => `<header class="pub-haut"><a class="logo" href="#accueil">${ICO.logo}<span>CallPlot</span></a><span class="esp"></span>${cta ? `<a class="btn3" href="#inscription">Créer un compte</a><a class="btn" href="#connexion">Se connecter</a>` : ""}</header>`;
+const pubPied = () => `<footer class="pub-pied"><span>© 2026 CallPlot</span><a href="#mentions" data-action="legal" data-o="mentions">Mentions légales</a><a href="#mentions" data-action="legal" data-o="cgv">Conditions générales</a><a href="#mentions" data-action="legal" data-o="conf">Confidentialité</a><a href="#mentions" data-action="legal" data-o="cookies">Cookies</a></footer>`;
 function vAccueil() {
   return pubHaut() + `<section class="heros"><div class="pile" style="gap:20px"><h1>Comprenez ce qui se passe au téléphone de votre organisation</h1>
-    <p class="lead">Julie AI relie votre standard, mesure chaque appel et résume les conversations, pour que la direction sache où se perdent les appels et pourquoi on vous appelle. Hôtels, cabinets, collectivités : Julie s'adapte à vos services.</p>
+    <p class="lead">CallPlot relie votre standard, mesure chaque appel et résume les conversations, pour que la direction sache où se perdent les appels et pourquoi on vous appelle. Hôtels, cabinets, collectivités : CallPlot s'adapte à vos services.</p>
     <div class="ligne"><a class="btn" href="#inscription">Essayer 14 jours gratuitement</a><a class="btn2" href="#connexion">Se connecter</a></div><p class="discret">Sans carte bancaire · Compatible Yeastar</p></div>
     <div class="video" role="img" aria-label="Emplacement de la future vidéo de présentation"><div class="play"><svg width="28" height="28" viewBox="0 0 24 24" fill="#fff"><path d="M8 5v14l11-7z"/></svg></div><span class="leg">Emplacement réservé : vidéo de présentation à venir</span></div></section>
     <section class="heros" style="padding-top:0"><div class="grille3" style="grid-column:1/-1">
-      ${[["Téléphonie", "Appels décrochés, manqués, délais et transferts, service par service."], ["Conversations", "Les motifs d'appel et les langues, sans écouter un seul enregistrement."], ["Rapports Julie", "Posez une question, Julie analyse la période et rédige le rapport."]].map(([t, d]) => `<div class="carte"><h3>${t}</h3><p class="discret">${d}</p></div>`).join("")}</div></section>
+      ${[["Téléphonie", "Appels décrochés, manqués, délais et transferts, service par service."], ["Conversations", "Les motifs d'appel et les langues, sans écouter un seul enregistrement."], ["Rapports CallPlot", "Posez une question, CallPlot analyse la période et rédige le rapport."]].map(([t, d]) => `<div class="carte"><h3>${t}</h3><p class="discret">${d}</p></div>`).join("")}</div></section>
     <p class="discret" style="text-align:center;padding-bottom:24px">Contenu visuel de l'accueil à définir ultérieurement.</p>` + pubPied();
 }
 function vConnexion() {
@@ -1019,7 +1019,7 @@ function vMdp() {
 }
 function vInvitation() {
   const v = PUB.inv;
-  const c = v === "ok" ? `<div class="carte"><p><strong>Thomas Martin</strong> vous invite à rejoindre <strong>${esc(P.nom)}</strong> sur Julie AI.</p><dl class="def"><dt>Rôle proposé</dt><dd>Consultation</dd><dt>E-mail</dt><dd>accueil@${P.domaine}</dd><dt>Valable jusqu'au</dt><dd>10 décembre 2026</dd></dl>
+  const c = v === "ok" ? `<div class="carte"><p><strong>Thomas Martin</strong> vous invite à rejoindre <strong>${esc(P.nom)}</strong> sur CallPlot.</p><dl class="def"><dt>Rôle proposé</dt><dd>Consultation</dd><dt>E-mail</dt><dd>accueil@${P.domaine}</dd><dt>Valable jusqu'au</dt><dd>10 décembre 2026</dd></dl>
       <label class="champ">Votre nom<input type="text" placeholder="Prénom Nom"></label><label class="champ">Choisissez un mot de passe<input type="password" placeholder="Au moins 10 caractères"></label>
       <div class="ligne"><button class="btn" data-action="accepter-inv">Accepter et rejoindre</button><button class="btn2" data-action="toast" data-t="Invitation refusée. Thomas Martin en est informé.">Refuser</button></div></div>`
     : v === "expiree" ? `<div class="carte"><div class="alerte ko">Cette invitation a expiré. Demandez à Thomas Martin de vous en renvoyer une.</div></div>`
@@ -1028,7 +1028,7 @@ function vInvitation() {
   return pubHaut(false) + `<div class="etroit"><h1>Invitation</h1>${c}<p class="discret">${DEMO} Autres cas : ${[["ok", "valide"], ["expiree", "expirée"], ["deja", "déjà acceptée"], ["compte", "compte existant"]].map(([k, l]) => `<button class="btn3 petit" data-action="inv" data-v="${k}">${l}</button>`).join("")}</p></div>`;
 }
 function vChoix() {
-  return pubHaut(false) + `<div class="etroit" style="max-width:600px"><h1>Choisir un espace</h1><p class="discret">Vous avez accès à plusieurs organisations. Julie ouvrira le dernier consulté lors de vos prochaines connexions.</p>
+  return pubHaut(false) + `<div class="etroit" style="max-width:600px"><h1>Choisir un espace</h1><p class="discret">Vous avez accès à plusieurs organisations. CallPlot ouvrira le dernier consulté lors de vos prochaines connexions.</p>
     ${HOTELS.map((h, k) => `<button class="carte" data-action="hotel" data-k="${k}" style="text-align:left;cursor:pointer;flex-direction:row;align-items:center"><span>${ICO.hotel}</span><span class="pousse"><strong>${h.nom}</strong><br><span class="discret">${h.ville} · ${h.role}</span></span><span>→</span></button>`).join("")}
     <a class="carte" href="#presta-hotels" style="text-decoration:none;color:inherit;flex-direction:row;align-items:center"><span>${ICO.integ}</span><span class="pousse"><strong>TelSud Solutions</strong><br><span class="discret">Espace prestataire · 3 clients</span></span><span>→</span></a></div>`;
 }
@@ -1040,7 +1040,7 @@ function vLegal() {
 }
 function vErreur(type) {
   const E = {"session-expiree": ["⏱", "Votre session a expiré", "Pour protéger vos données, vous avez été déconnecté après une longue inactivité.", `<a class="btn" href="#connexion">Se reconnecter</a>`],
-    maintenance: ["⚙", "Julie AI est en maintenance", "Une mise à jour est en cours. Le service revient vers 6 h 30. Vos appels continuent d'être collectés.", `<a class="btn2" href="#accueil">Retour à l'accueil</a>`],
+    maintenance: ["⚙", "CallPlot est en maintenance", "Une mise à jour est en cours. Le service revient vers 6 h 30. Vos appels continuent d'être collectés.", `<a class="btn2" href="#accueil">Retour à l'accueil</a>`],
     introuvable: ["404", "Cette page n'existe pas", "Le lien est peut-être incomplet ou la page a été déplacée.", `<a class="btn" href="#accueil">Retour à l'accueil</a>`]}[type];
   return pubHaut(false) + `<div class="erreur-page"><div class="code">${E[0]}</div><h1>${E[1]}</h1><p class="discret">${E[2]}</p>${E[3]}</div>`;
 }
@@ -1069,7 +1069,7 @@ function menuBloque() {
 function rendre() {
   const r = route(), app = $("#app");
   let html;
-  if (r.pub) { html = VPUB[r.id](); document.title = "Julie AI · Maquette"; }
+  if (r.pub) { html = VPUB[r.id](); document.title = "CallPlot · Maquette"; }
   else {
     if (!S.connecte) S.connecte = true;    // maquette : l'accès direct à une page connecte automatiquement
     const presta = r.zone === "presta";
@@ -1082,7 +1082,7 @@ function rendre() {
     else c = VUES[r.id]();
     const nav = S.abo === "expire" && !presta ? menuBloque() : menu();
     html = barreHaut() + `<div class="cadre">${nav}<main class="page" id="contenu"><div class="contenu">${alertes()}${c}</div></main></div>`;
-    document.title = (PAGES[r.id]?.t || "Julie AI") + " · Julie AI";
+    document.title = (PAGES[r.id]?.t || "CallPlot") + " · CallPlot";
   }
   const y = window.scrollY;
   app.innerHTML = html + panneauDemo();
@@ -1103,7 +1103,7 @@ function panneauDemo() {
     <div><strong style="font-size:12.5px">Pages publiques</strong><div class="liens">${L("accueil", "Accueil")}${L("connexion", "Connexion")}${L("inscription", "Inscription")}${L("mot-de-passe", "Mot de passe oublié")}${L("invitation", "Invitation")}${L("choix-etablissement", "Choix d'espace")}${L("mentions", "Pages légales")}${L("session-expiree", "Session expirée")}${L("maintenance", "Maintenance")}${L("introuvable", "Page introuvable")}</div></div>
     <div><strong style="font-size:12.5px">Espace connecté</strong><div class="liens">${Object.entries(PAGES).map(([k, p]) => L(k, p.t)).join("")}${L("export", "Exporter mes données")}</div></div>
     <div><strong style="font-size:12.5px">Choix retenus</strong><ol>
-      <li>Un membre en Consultation peut lancer une analyse avec Julie.</li><li>Inscription libre avec vérification du SIRET (Sirene) et validation par e-mail ; adresse non professionnelle signalée, pas bloquée.</li>
+      <li>Un membre en Consultation peut lancer une analyse avec CallPlot.</li><li>Inscription libre avec vérification du SIRET (Sirene) et validation par e-mail ; adresse non professionnelle signalée, pas bloquée.</li>
       <li>Essai de 14 jours sans carte, 5 h d'analyse, statut visible en permanence dans l'en-tête.</li><li>Fin d'essai ou d'abonnement : seuls Paiement et Export restent ouverts ; le paiement rétablit tout.</li>
       <li>Export CSV sur les pages de pilotage, et pendant 90 jours après la fin. Données supprimées à 90 jours, factures gardées 10 ans.</li><li>Plateforme neutre : chaque client nomme ses services et associe ses téléphones (noms des postes saisis par le prestataire).</li><li>Au-delà du forfait : 0,60 €, 0,50 € ou 0,40 € HT par heure selon la formule, dépassement automatique avec un plafond mensuel ; au plafond, l'analyse se met en pause.</li></ol></div>
   </div>` : ""}`;
@@ -1183,9 +1183,9 @@ const ACTIONS = {
   "onglet-sup": b => { ongletSup = b.dataset.o; rendre(); },
   "filtre-sup": b => { filtreSup = b.dataset.v; rendre(); },
   demande: b => { const d = DEMANDES.find(x => x.ref === b.dataset.ref); fenetre({titre: `${d.ref} · ${esc(d.objet)}`, corps: `<div class="ligne"><span class="badge ${d.statut === "résolue" ? "ok" : d.statut === "en cours" ? "info" : "att"}">${d.statut}</span><span class="discret">${d.type} · ouverte le ${jourLong(d.date)}</span></div>
-    <div class="bulles"><div class="msg moi"><span class="qui">Vous</span>${esc(d.synth)}</div>${d.statut !== "en attente" ? `<div class="msg julie"><span class="qui">Support Julie</span>Bonjour, nous avons bien reçu votre demande et nous la traitons. Nous revenons vers vous sous 24 h ouvrées.</div>` : ""}</div>
+    <div class="bulles"><div class="msg moi"><span class="qui">Vous</span>${esc(d.synth)}</div>${d.statut !== "en attente" ? `<div class="msg assistant"><span class="qui">Support CallPlot</span>Bonjour, nous avons bien reçu votre demande et nous la traitons. Nous revenons vers vous sous 24 h ouvrées.</div>` : ""}</div>
     <label class="champ">Ajouter un message<textarea></textarea></label>`, pied: `<button class="btn2" data-fermer>Fermer</button><button class="btn" data-fermer>Envoyer</button>`}); },
-  proposer: () => fenetre({titre: "Proposer Julie à un client", corps: `<label class="champ">E-mail de la direction<input type="email"></label><label class="champ">Nom de l'organisation<input type="text"></label><p class="discret">Le client reçoit une invitation à créer son espace ; vous obtiendrez l'accès Intégration dès qu'il l'accepte.</p>`, pied: `<button class="btn2" data-fermer>Annuler</button><button class="btn" data-fermer>Envoyer</button>`}),
+  proposer: () => fenetre({titre: "Proposer CallPlot à un client", corps: `<label class="champ">E-mail de la direction<input type="email"></label><label class="champ">Nom de l'organisation<input type="text"></label><p class="discret">Le client reçoit une invitation à créer son espace ; vous obtiendrez l'accès Intégration dès qu'il l'accepte.</p>`, pied: `<button class="btn2" data-fermer>Annuler</button><button class="btn" data-fermer>Envoyer</button>`}),
   "inviter-tech": () => fenetre({titre: "Inviter un technicien", corps: `<label class="champ">E-mail<input type="email"></label>`, pied: `<button class="btn2" data-fermer>Annuler</button><button class="btn" data-fermer>Envoyer</button>`}),
   toast: b => toast(b.dataset.t),
   "lien-magique": () => { PUB.lienEnvoye = true; rendre(); },
