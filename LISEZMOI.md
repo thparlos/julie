@@ -24,6 +24,8 @@ Sans SMTP configuré, les e-mails sont seulement écrits dans le journal (`journ
 2. `bash serveur/deployer.sh` : met à jour HTTPS (Caddy demande le certificat tout seul) et redémarre Julie.
 3. `bash /opt/julie/tester-email.sh vous@exemple.fr` : envoie un e-mail d'essai et affiche l'erreur s'il y en a une.
 
+Vérification de l'adresse obligatoire : après l'inscription, la personne ne voit que la page « Vérifiez votre e-mail » tant qu'elle n'a pas cliqué sur le lien (valable 48 h, renvoi limité à un par minute, adresse modifiable). L'essai gratuit démarre à la vérification. Une personne qui s'inscrit depuis une invitation reçue à la même adresse est vérifiée d'office. Les comptes qui existaient avant cette mise à jour sont considérés comme vérifiés.
+
 ## Analyse des conversations (transcriptions)
 
 Pour chaque appel décroché, Julie récupère l'enregistrement sur le PBX Yeastar, le transcrit (Whisper) puis en écrit
