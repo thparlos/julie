@@ -724,11 +724,37 @@ def tableau(request: Request, hid: str, vue: str):
                 question=question, periodes=stats.PERIODES, menu=onglet)
 
 
+PERIODES_LISTE = {"tout": "Tout l'historique", **stats.PERIODES}
+DATE_HEURE = re.compile(r"\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}(:\d{2})?)?")
+
+
+def periode_demandee(h, periode: str, du: str, au: str) -> dict:
+    """Période d'une page (journal, export) : raccourci ou « Personnalisée » avec dates et heures."""
+    fuseau = h.get("fuseau") or "Europe/Paris"
+    if periode in ("dates", "") and du and au and DATE_HEURE.fullmatch(du) and DATE_HEURE.fullmatch(au):
+        debut, fin, _, _, libelle = stats.bornes("", fuseau, du, au)
+        return {"periode": "dates", "du": du[:16] if "T" in du else du + "T00:00",
+                "au": au[:16] if "T" in au else au + "T23:59", "debut": debut, "fin": fin, "libelle": libelle}
+    if periode in stats.PERIODES:
+        debut, fin, _, _, libelle = stats.bornes(periode, fuseau)
+        return {"periode": periode, "du": "", "au": "", "debut": debut, "fin": fin, "libelle": libelle}
+    return {"periode": "tout", "du": "", "au": "", "debut": None, "fin": None, "libelle": PERIODES_LISTE["tout"]}
+
+
+def _requete_periode(p) -> str:
+    if p["periode"] == "dates":
+        return "?" + "&".join(f"{k}={quote(p[k])}" for k in ("du", "au"))
+    return f"?periode={p['periode']}" if p["periode"] != "tout" else ""
+
+
 @app.get("/h/{hid}/journal", response_class=HTMLResponse)
-def journal(request: Request, hid: str):
+def journal(request: Request, hid: str, periode: str = "", du: str = "", au: str = ""):
     moi, ctx = pilotage(request, hid)
-    return page(request, "journal.html", moi=moi, **ctx, **etat_connexion(hid),
-                appels=indicateurs.appels(moi["id"], hid, 200), menu="journal")
+    p = periode_demandee(ctx["h"], periode, du, au)
+    limite = 200 if p["periode"] == "tout" else 1000
+    return page(request, "journal.html", moi=moi, **ctx, **etat_connexion(hid), per=p, periodes_liste=PERIODES_LISTE,
+                appels=indicateurs.appels(moi["id"], hid, limite, p["debut"], p["fin"]), limite=limite,
+                requete=_requete_periode(p), menu="journal")
 
 
 def exiger_export(moi, hid):
@@ -741,28 +767,31 @@ def exiger_export(moi, hid):
 
 
 @app.get("/h/{hid}/journal.csv")
-def journal_csv(request: Request, hid: str):
+def journal_csv(request: Request, hid: str, periode: str = "", du: str = "", au: str = ""):
     moi = connecte(request)
     ctx = exiger_export(moi, hid)
+    p = periode_demandee(ctx["h"], periode, du, au)
     sortie = io.StringIO()
     w = csv.writer(sortie, delimiter=";")
     w.writerow(["Date", "Type", "Appelant (empreinte)", "Rappel", "Parcours", "Transfert", "Durée (s)", "Statut",
                 "Langue", "Synthèse"])
-    for a in indicateurs.appels(moi["id"], hid, 1_000_000):
+    for a in indicateurs.appels(moi["id"], hid, 1_000_000, p["debut"], p["fin"]):
         w.writerow([a["debut"].strftime("%Y-%m-%d %H:%M:%S") if a["debut"] else "", a["type"] or "",
                     a["appelant"] or "", "oui" if a.get("rappels") else "", a["parcours"] or "",
                     "oui" if a.get("transfere") else "", a.get("traitement_s") or a.get("duree_s") or "",
                     a["statut"] or "", a.get("langue") or "", a.get("resume") or ""])
     nom = re.sub(r"[^A-Za-z0-9]+", "-", ctx["h"]["nom"]).strip("-").lower() or "organisation"
     return Response("\ufeff" + sortie.getvalue(), media_type="text/csv; charset=utf-8",
-                    headers={"Content-Disposition": f'attachment; filename="callplot-journal-{nom}.csv"'})
+                    headers={"Content-Disposition": f'attachment; filename="callplot-journal-{nom}'
+                             + (f'-{p["debut"]:%Y%m%d-%H%M}-{p["fin"]:%Y%m%d-%H%M}' if p["debut"] else "") + '.csv"'})
 
 
 @app.get("/h/{hid}/export", response_class=HTMLResponse)
 def export(request: Request, hid: str):
     moi = connecte(request)
     ctx = exiger_export(moi, hid)
-    return page(request, "export.html", moi=moi, **ctx, menu="export")
+    return page(request, "export.html", moi=moi, **ctx, menu="export", periodes_liste=PERIODES_LISTE,
+                per=periode_demandee(ctx["h"], "tout", "", ""))
 
 
 VUES_RAPPORTS = {"analyse": "analyse", "historique": "historique", "automatiques": "automatiques",
@@ -988,7 +1017,7 @@ def stats_json(request: Request, hid: str, periode: str = "7j", comparer: str = 
     if not db.role(moi["id"], hid, "consultation"):
         raise HTTPException(403, "Vous n'avez pas accès à ce tableau de bord.")
     for d in (du, au):
-        if d and not re.fullmatch(r"\d{4}-\d{2}-\d{2}", d):
+        if d and not re.fullmatch(r"\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}(:\d{2})?)?", d):
             raise HTTPException(400, "Date invalide.")
     periode = periode if periode in stats.PERIODES else "7j"
     defaut = comparer == "precedente" and not (type or service or poste or numero or du or au)

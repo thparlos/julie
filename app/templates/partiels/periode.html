@@ -1,0 +1,11 @@
+{# Choix de période : raccourcis ou « Personnalisée » avec dates et heures. Variables : per, periodes_liste, action, bouton #}
+<form method="get"{% if action %} action="{{ action }}"{% endif %} class="filtres-periode"{% if memo %} data-memo{% endif %}>
+  <label class="champ">Période<select name="periode" data-perso>
+    {% for k, v in periodes_liste.items() %}<option value="{{ k }}"{% if per.periode == k %} selected{% endif %}>{{ v }}</option>{% endfor %}
+    <option value="dates"{% if per.periode == 'dates' %} selected{% endif %}>Personnalisée (dates et heures)…</option></select></label>
+  <div class="perso-dates" hidden>
+    <label class="champ">Du<input type="datetime-local" name="du" value="{{ per.du }}"></label>
+    <label class="champ">Au<input type="datetime-local" name="au" value="{{ per.au }}"></label>
+  </div>
+  <button class="btn2">{{ bouton or 'Afficher' }}</button>
+</form>

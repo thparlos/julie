@@ -266,3 +266,5 @@ form.en-ligne{display:inline}
 .cr-actions{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
 summary.btn3,summary.btn2{list-style:none;display:inline-flex;align-items:center}
 summary.btn3::-webkit-details-marker{display:none}
+.filtres-periode{display:flex;flex-wrap:wrap;gap:12px;align-items:flex-end;margin:4px 0 16px}
+.filtres-periode .champ{min-width:200px}

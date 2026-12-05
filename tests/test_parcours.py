@@ -347,6 +347,19 @@ with TestClient(main.app) as app:
         a2 = c.execute("select archive_le, secret_chiffre from pbx_connexions where id = %s", (cx2,)).fetchone()
     ok(a2["archive_le"] is not None and a2["secret_chiffre"] is None, "ancien standard propre archivé, clés effacées")
     ok("ancien(s) standard(s) archivé(s)" in dir_.get(f"/h/{hid}/standard").text, "standards archivés signalés")
+    # Période personnalisée (dates et heures) : statistiques, journal, export
+    r = dir_.get(f"/h/{hid}/stats.json", params={"du": "2026-12-04T10:00", "au": "2026-12-04T10:12"})
+    ok(r.status_code == 200 and r.json()["contexte"]["periode"] == "du 04/12/2026 10 h au 04/12/2026 10 h12", f"statistiques sur une période avec heures ({r.json()['contexte']['periode']})")
+    tous = dir_.get(f"/h/{hid}/stats.json", params={"du": "2026-12-04", "au": "2026-12-04"}).json()["contexte"]["appels"]
+    ok(r.json()["contexte"]["appels"] < tous, "les heures restreignent bien la période")
+    ok(dir_.get(f"/h/{hid}/stats.json", params={"du": "2026-12-04T10:00x", "au": "2026-12-04"}).status_code == 400, "date invalide refusée")
+    ok("Personnalisée (dates et heures)" in dir_.get(f"/h/{hid}/tableau/telephonie").text, "choix Personnalisée sur les pages de statistiques")
+    r = dir_.get(f"/h/{hid}/journal", params={"periode": "dates", "du": "2026-12-04T10:14", "au": "2026-12-04T10:16"})
+    ok("du 04/12/2026 10 h14 au 04/12/2026 10 h16" in r.text and "journal.csv?du=2026-12-04T10%3A14" in r.text, "journal filtré par dates et heures, export CSV de la même période")
+    csv_ = dir_.get(f"/h/{hid}/journal.csv", params={"du": "2026-12-04T10:14", "au": "2026-12-04T10:16"})
+    ok(csv_.text.count("\n") == 2 and "20261204-1014" in csv_.headers["content-disposition"], "export CSV limité à la période")
+    ok(dir_.get(f"/h/{hid}/journal", params={"periode": "7j", "du": "2026-12-04T10:14", "au": "2026-12-04T10:16"}).text.count("7 derniers jours") >= 1, "raccourci choisi : les dates laissées dans le formulaire sont ignorées")
+    ok("Personnalisée (dates et heures)" in dir_.get(f"/h/{hid}/export").text, "export : choix de la période")
     # Comptes rendus automatiques
     import comptes_rendus as cr
     from datetime import datetime as _dt

@@ -97,9 +97,11 @@ def chiffres(uid, hotel_id, periode: str = "7j") -> dict:
             "conv_moy": round(sum(conv) / len(conv)) if conv else None, "par_service": par_service}
 
 
-def appels(uid, hotel_id, limite: int = 50) -> list[dict]:
+def appels(uid, hotel_id, limite: int = 50, debut=None, fin=None) -> list[dict]:
+    """Appels les plus récents ; `debut`/`fin` (heure locale) limitent à une période."""
+    where, args = ("a.debut >= %s and a.debut < %s", (debut, fin)) if debut and fin else ("true", ())
     with db.web(uid) as c:
-        rows, etapes = _lire(c, hotel_id, "true", (), limite)
+        rows, etapes = _lire(c, hotel_id, where, args, limite)
         empreintes = {}
         for r in c.execute("select origine_empreinte, debut from appels where hotel_id = %s "
                            "and origine_empreinte is not null order by debut", (hotel_id,)):
