@@ -1,0 +1,50 @@
+{% extends "prestataire_base.html" %}
+{% block titre %}Invitations · {{ p.nom }}{% endblock %}
+{% block contenu %}
+<div class="entete"><div class="t"><h1>Invitations</h1><p class="question">Les invitations reçues de vos clients et les propositions que vous leur avez envoyées.</p></div></div>
+{% if envoye %}<div class="alerte ok">Proposition envoyée. Rien n'est connecté tant que la direction n'a pas accepté.</div>{% endif %}
+{% if info %}<div class="alerte ok">{{ info }}</div>{% endif %}{% if erreur %}<div class="alerte ko">{{ erreur }}</div>{% endif %}
+<div class="carte" style="padding:0">
+  <div style="padding:20px 20px 4px"><h2>Reçues</h2><p class="discret">Un client vous demande de connecter son standard (rôle Intégration).</p></div>
+  <div class="tableau"><table class="stack"><thead><tr><th>Client</th><th>Statut</th><th>Expire le</th><th></th></tr></thead><tbody>
+  {% for i in recues %}
+  <tr><td><strong>{{ i.hotel }}</strong><br><span class="discret">Invité par {{ i.invite_par_nom or 'la direction' }} · {{ i.roles|roles_fr }}</span></td>
+    <td><span class="badge {{ i.classe }}">{{ i.statut }}</span>{% if i.statut == 'Devenue inutile' and i.connecte_le %}<br><span class="discret">Déjà fait : standard connecté par le client le {{ i.connecte_le.strftime('%d/%m/%Y') }}</span>{% elif i.statut == 'En attente' %}<br><span class="discret">expire le {{ i.expire_le.strftime('%d/%m') }}</span>{% endif %}</td>
+    <td class="discret">{{ i.expire_le.strftime("%d/%m/%Y") }}</td>
+    <td><div class="ligne" style="justify-content:flex-end">
+      {% if i.statut in ('En attente', 'Devenue inutile') and i.expire_le > maintenant %}
+        {% if moi.email_verifie_le %}<form method="post" action="/invitations/{{ i.id }}/accepter"><input type="hidden" name="prestataire_id" value="{{ p.id }}"><button class="{{ 'btn2' if i.statut == 'Devenue inutile' else 'btn' }} petit">{{ 'Accepter quand même' if i.statut == 'Devenue inutile' else 'Accepter et connecter' }}</button></form>
+        {% else %}<span class="discret">Ouvrez le lien reçu par e-mail.</span>{% endif %}
+      {% endif %}</div></td></tr>
+  {% else %}<tr><td colspan="4" class="discret" style="padding:16px 20px">Aucune invitation reçue.</td></tr>{% endfor %}
+  </tbody></table></div>
+</div>
+<div class="carte" style="padding:0">
+  <div style="padding:20px 20px 4px"><h2>Envoyées</h2><p class="discret">Vos propositions de CallPlot à des clients que vous gérez.</p></div>
+  <div class="tableau"><table class="stack"><thead><tr><th>Client</th><th>Statut</th><th>Expire le</th><th></th></tr></thead><tbody>
+  {% for i in envoyees %}
+  <tr><td><strong>{{ i.hotel }}</strong><br><span class="discret">{{ i.email }} · envoyée par {{ i.invite_par_nom or '—' }}</span></td>
+    <td><span class="badge {{ i.classe }}">{{ i.statut }}</span></td>
+    <td class="discret">{{ i.expire_le.strftime('%d/%m/%Y') }}</td>
+    <td><div class="ligne" style="justify-content:flex-end">
+      {% if i.statut in ('En attente', 'Expirée', 'Annulée') %}
+        <form method="post" action="/p/{{ p.id }}/invitations/{{ i.id }}/relancer"><button class="btn2 petit">Relancer</button></form>
+      {% endif %}
+      {% if i.statut in ('En attente', 'Expirée') %}
+        <form method="post" action="/p/{{ p.id }}/invitations/{{ i.id }}/annuler"><button class="btn3 petit">Annuler</button></form>
+      {% endif %}</div></td></tr>
+  {% else %}<tr><td colspan="4" class="discret" style="padding:16px 20px">Aucune proposition envoyée.</td></tr>{% endfor %}
+  </tbody></table></div>
+</div>
+<form method="post" action="/p/{{ p.id }}/proposer" class="carte" id="proposer">
+  <h2>Proposer CallPlot à un client que vous gérez</h2>
+  <div class="grille-form">
+    <label class="champ">Nom du client<input type="text" name="nom_hotel" required></label>
+    <label class="champ">Activité<select name="type_activite">{% for k, v in TYPES_ACTIVITE.items() %}<option value="{{ k }}">{{ v }}</option>{% endfor %}</select></label>
+    <label class="champ">E-mail de la direction<input type="email" name="email" required></label>
+  </div>
+  <label class="case"><input type="checkbox" name="consultation" value="1" checked> Demander aussi l'accès aux appels (rôle Consultation)</label>
+  <p class="discret">La direction reçoit un e-mail et doit accepter. Tant qu'elle n'a pas accepté, l'intégration reste bloquée et aucun appel n'est importé.</p>
+  <div><button class="btn2">Envoyer la proposition</button></div>
+</form>
+{% endblock %}

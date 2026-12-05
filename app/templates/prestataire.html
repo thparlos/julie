@@ -1,59 +1,34 @@
-{% extends "base.html" %}
-{% block titre %}{{ p.nom }}{% endblock %}
-{% block corps %}
-<main class="page"><div class="contenu">
-  <h1>Mes clients · {{ p.nom }}</h1>
-  {% if envoye %}<div class="alerte ok">Demande envoyée. Rien n'est connecté tant que la direction n'a pas accepté.</div>{% endif %}
-  {% if erreur %}<div class="alerte ko">{{ erreur }}</div>{% endif %}
-  {% if invitations %}
-  <div class="carte" style="border-color:var(--accent)">
-    <h2>Invitations à accepter</h2>
-    <p class="discret">Chaque client qui vous invite s'ajoute à ce compte. L'intégration d'un client ne s'ouvre qu'après son invitation.</p>
-    {% for i in invitations %}
-    <div class="ligne" style="border-top:1px solid #EEF1F0;padding-top:12px">
-      <div class="pousse"><strong>{{ i.hotel }}</strong><br><span class="discret">Invité par {{ i.invite_par or 'la direction' }} · rôle {{ i.roles|roles_fr }} · expire le {{ i.expire_le.strftime('%d/%m') }}</span></div>
-      {% if moi.email_verifie_le %}
-      <form method="post" action="/invitations/{{ i.id }}/accepter"><input type="hidden" name="prestataire_id" value="{{ p.id }}"><button class="btn">Accepter et connecter</button></form>
-      {% else %}<span class="discret">Ouvrez le lien reçu par e-mail.</span>{% endif %}
-    </div>
-    {% endfor %}
-  </div>
-  {% endif %}
-  <div class="carte" style="padding:8px 0"><div class="tableau"><table>
-    <thead><tr><th>Client</th><th>Connexion</th><th>PBX</th><th>Rôles de l'entreprise</th><th></th></tr></thead>
-    <tbody>
-    {% for h in hotels %}
-    <tr><td><strong>{{ h.nom }}</strong></td>
-      <td>{% if h.statut == 'en_attente' %}<span class="badge neutre">En attente de l'accord du client</span>
-          {% elif h.statut == 'refuse' %}<span class="badge ko">Refusé par le client</span>
-          {% elif h.connecte_le %}<span class="badge ok">Connecté</span>{% else %}<span class="badge att">À connecter</span>{% endif %}</td>
-      <td>{{ ('Mutualisé' if h.mutualise else 'PBX propre') if h.connecte_le else '—' }}</td>
-      <td>{{ h.roles|roles_fr if h.statut == 'actif' else 'Aucun pour l’instant' }}</td>
-      <td>{% if h.statut == 'actif' %}
-            {% if 'consultation' in h.roles %}<a class="btn2" style="min-height:36px" href="/h/{{ h.id }}">Consulter</a>{% endif %}
-            <a class="btn2" style="min-height:36px" href="/h/{{ h.id }}/integration">Intégration</a>
-          {% else %}<span class="discret">Intégration bloquée</span>{% endif %}</td></tr>
-    {% else %}<tr><td colspan="5" class="discret">Aucun client pour l'instant.</td></tr>{% endfor %}
-    </tbody></table></div></div>
-  <div class="carte">
-    <h2>PBX mutualisés de l'entreprise</h2>
-    <p class="discret">Pour un PBX qui sert plusieurs clients, les clés sont saisies une seule fois. Chaque client reçoit ses numéros et ses postes, et CallPlot n'importe que ceux-là.</p>
-    <div class="tableau"><table><thead><tr><th>Connexion</th><th>Adresse</th><th>Clients</th><th>Postes / numéros attribués</th><th>Dernière collecte</th></tr></thead><tbody>
-      {% for cx in connexions %}<tr><td><strong>{{ cx.nom }}</strong></td><td>{{ cx.hote }}</td><td>{{ cx.hotels }}</td><td>{{ cx.postes }} / {{ cx.numeros }}</td>
-        <td>{% if cx.erreur %}<span class="badge ko">Erreur</span>{% else %}<span class="badge ok">OK</span>{% endif %}</td></tr>
-      {% else %}<tr><td colspan="5" class="discret">Aucun PBX mutualisé. Il se crée pendant l'intégration d'un client.</td></tr>{% endfor %}
-    </tbody></table></div>
-  </div>
-  <form method="post" action="/p/{{ p.id }}/proposer" class="carte">
-    <h2>Proposer CallPlot à un client que vous gérez</h2>
-    <div class="ligne">
-      <label class="champ pousse">Nom du client<input type="text" name="nom_hotel" required></label>
-      <label class="champ pousse">Activité<select name="type_activite">{% for k, v in TYPES_ACTIVITE.items() %}<option value="{{ k }}">{{ v }}</option>{% endfor %}</select></label>
-      <label class="champ pousse">E-mail de la direction<input type="email" name="email" required></label>
-    </div>
-    <label><input type="checkbox" name="consultation" value="1" checked> Demander aussi l'accès aux appels (rôle Consultation)</label>
-    <p class="discret">La direction reçoit un e-mail et doit accepter. Tant qu'elle n'a pas accepté, l'intégration reste bloquée et aucun appel n'est importé.</p>
-    <div><button class="btn2">Envoyer la demande</button></div>
-  </form>
-</div></main>
+{% extends "prestataire_base.html" %}
+{% block titre %}Mes clients · {{ p.nom }}{% endblock %}
+{% block contenu %}
+<div class="entete"><div class="t"><h1>Mes clients</h1><p class="question">Les organisations qui ont donné un accès à {{ p.nom }} : l'état de leur standard et ce qu'il reste à faire.</p></div>
+  <a class="btn" href="/p/{{ p.id }}/invitations#proposer">Proposer CallPlot à un client</a></div>
+{% if info %}<div class="alerte ok">{{ info }}</div>{% endif %}{% if erreur %}<div class="alerte ko">{{ erreur }}</div>{% endif %}
+{% if p.a_traiter %}<div class="alerte info"><span class="pousse"><strong>{{ p.a_traiter }} invitation(s) à accepter.</strong> Un client vous demande de connecter son standard.</span><a class="btn petit" href="/p/{{ p.id }}/invitations">Voir les invitations</a></div>{% endif %}
+<div class="carte" style="padding:0"><div class="tableau"><table class="stack">
+  <thead><tr><th>Client</th><th>État</th><th>Dernière synchronisation</th><th>Accès</th><th></th></tr></thead>
+  <tbody>
+  {% for h in hotels %}
+  <tr><td><strong>{{ h.nom }}</strong>{% if h.connecte_le %}<br><span class="discret">{{ h.nb_tels }} téléphone(s) · {{ 'votre standard mutualisé' if h.mutualise_ici else 'standard du client' }}</span>{% endif %}</td>
+    <td><span class="badge {{ h.etat[1] }}">{{ h.etat[0] }}</span>{% if h.derniere_erreur and h.etat[1] == 'ko' %}<br><span class="discret">{{ h.derniere_erreur|truncate(90) }}</span>{% endif %}</td>
+    <td class="discret">{{ h.derniere_synchro.strftime('%d/%m/%Y à %H:%M') if h.derniere_synchro else '—' }}</td>
+    <td class="discret">{{ h.roles|roles_fr if h.statut == 'actif' else 'Aucun pour l’instant' }}</td>
+    <td><div class="ligne" style="justify-content:flex-end">
+      {% if h.statut == 'actif' %}
+        <a class="btn2 petit" href="/h/{{ h.id }}/integration">Intégration</a>
+        <a class="btn3 petit" href="/h/{{ h.id }}/telephones">Téléphones et services</a>
+        {% if 'consultation' in h.roles %}<a class="btn3 petit" href="/h/{{ h.id }}">Consulter</a>{% endif %}
+      {% endif %}
+      <details class="menu-det"><summary class="btn3 petit">Retirer ce client</summary>
+        <div class="deroulant" style="right:0;top:36px;padding:14px;width:min(380px,80vw)">
+          <form method="post" action="/p/{{ p.id }}/clients/{{ h.id }}/retirer" class="pile">
+            <p style="margin:0"><strong>Retirer {{ h.nom }} de vos clients ?</strong> Vous n'aurez plus accès à cette organisation. Rien n'est supprimé chez le client : ses appels, ses analyses et ses réglages restent intacts. Le client est prévenu.</p>
+            {% if h.mutualise_ici %}<div class="alerte att" style="margin:0"><span class="pousse">Ce client est servi par votre standard mutualisé : CallPlot ne récupérera plus ses appels. Il devra connecter son propre standard.</span></div>{% endif %}
+            <label class="case"><input type="checkbox" name="confirmer" value="1" required> Je confirme</label>
+            <button class="btn petit">Retirer ce client</button></form></div></details>
+    </div></td></tr>
+  {% else %}<tr><td colspan="5"><div class="vide"><div class="rond">☎</div><h2>Aucun client pour l'instant</h2>
+    <p class="discret">Un client apparaît ici quand il vous invite à connecter son standard, ou quand il accepte votre proposition.</p>
+    <a class="btn" href="/p/{{ p.id }}/invitations#proposer">Proposer CallPlot à un client</a></div></td></tr>{% endfor %}
+  </tbody></table></div></div>
 {% endblock %}

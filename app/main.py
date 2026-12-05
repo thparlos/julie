@@ -153,7 +153,7 @@ def mes_espaces(moi, actif=None):
 def invitation_en_attente(moi) -> bool:
     with db.proprio() as c:
         return bool(c.execute("select 1 from invitations where lower(email) = %s and accepte_le is null "
-                              "and refuse_le is null and expire_le > now() limit 1", (moi["email"].lower(),)).fetchone())
+                              "and refuse_le is null and annule_le is null and inutile_le is null and expire_le > now() limit 1", (moi["email"].lower(),)).fetchone())
 
 
 def page(request, gabarit, **ctx):
@@ -442,8 +442,9 @@ def profil(request, moi, **extra):
     derniere = request.cookies.get("callplot_org")
     hid = derniere if derniere in ids else (ids[0] if ids else None)
     ctx = contexte_hotel(moi, hid, libre=True) if hid else {}
-    return page(request, "compte.html" if hid else "compte_seul.html", moi=moi, **ctx, mes_orgs=orgs, mes_prestas=prestas,
-                menu="profil", **extra)
+    pctx = cadre_prestataire(moi) if not hid else {}
+    return page(request, "compte.html" if hid else ("compte_presta.html" if pctx else "compte_seul.html"), moi=moi, **ctx,
+                **pctx, mes_orgs=orgs, mes_prestas=prestas, menu="profil", **extra)
 
 
 @app.get("/compte", response_class=HTMLResponse)
@@ -517,7 +518,7 @@ def espaces(request: Request):
         invitations = c.execute(
             "select i.id, i.sens, i.cible, i.roles::text[] roles, h.nom hotel, p.nom prestataire from invitations i "
             "join hotels h on h.id = i.hotel_id left join prestataires p on p.id = i.prestataire_id "
-            "where lower(i.email) = %s and i.accepte_le is null and i.refuse_le is null and i.expire_le > now() "
+            "where lower(i.email) = %s and i.accepte_le is null and i.refuse_le is null and i.annule_le is null and i.inutile_le is null and i.expire_le > now() "
             "order by i.expire_le", (moi["email"].lower(),)).fetchall()
     for h in hotels:
         h["roles"] = ", ".join(NOMS_ROLES[r] for r, k in (("administration", "adm"), ("consultation", "con"),
@@ -549,8 +550,9 @@ def nouveau_prestataire(request: Request, nom: str = Form(...)):
 def notifications_page(request: Request):
     moi = connecte(request)
     ctx = cadre_organisation(request, moi)
-    return page(request, "notifications.html" if ctx else "notifications_seul.html", moi=moi, **ctx,
-                liste=notif.toutes(moi["id"]), menu="notifications")
+    pctx = cadre_prestataire(moi) if not ctx else {}
+    return page(request, "notifications.html" if ctx else ("notifications_presta.html" if pctx else "notifications_seul.html"),
+                moi=moi, **ctx, **pctx, liste=notif.toutes(moi["id"]), menu="notifications")
 
 
 @app.post("/notifications/tout-lu")
@@ -608,13 +610,20 @@ def contexte_hotel(moi, hid, libre=False):
     concerne = admin or "consultation" in roles       # un prestataire en Intégration seule n'est pas concerné
     with db.proprio() as c:
         abo = abonnement.etat(h, abonnement.heures_utilisees(c, hid))
+        retour_presta = None
+        if not c.execute("select 1 from membres_hotel where hotel_id = %s and user_id = %s", (hid, moi["id"])).fetchone():
+            r = c.execute("select a.prestataire_id from acces_prestataire a join membres_prestataire m on "
+                          "m.prestataire_id = a.prestataire_id where a.hotel_id = %s and m.user_id = %s "
+                          "and a.statut = 'actif' limit 1", (hid, moi["id"])).fetchone()
+            retour_presta = r and r["prestataire_id"]
     bloque = abo["bloque"] and concerne
     if bloque and not libre:
         raise Redirection(f"/h/{hid}/abonnement" if admin else f"/h/{hid}/export")
     abo["lien"] = f"/h/{hid}/abonnement" if admin else None
     if concerne:
         notifier_abonnement(h, abo)
-    return {"h": h, "roles": roles, "roles_libelle": ", ".join(NOMS_ROLES[r] for r in ROLES if r in roles),
+    return {"h": h, "roles": roles, "retour_presta": retour_presta,
+            "roles_libelle": ", ".join(NOMS_ROLES[r] for r in ROLES if r in roles),
             "abo": abo if concerne else None, "bloque": bloque,
             "alertes": alertes_abonnement(h, abo, admin) if concerne else []}
 
@@ -682,7 +691,7 @@ def etat_connexion(hid):
         derniere = c.execute("select fin, erreur from collectes where connexion_id = %s order by id desc limit 1",
                              (cx["id"],)).fetchone() if cx else None
         invitation = c.execute("select email, expire_le from invitations where hotel_id = %s and cible = 'prestataire' "
-                               "and sens = 'hotel_invite' and accepte_le is null and expire_le > now() "
+                               "and sens = 'hotel_invite' and accepte_le is null and annule_le is null and inutile_le is null and expire_le > now() "
                                "order by expire_le desc limit 1", (hid,)).fetchone()
     return {"cx": cx, "derniere": derniere, "invitation": invitation}
 
@@ -1149,7 +1158,9 @@ def abonnement_test(request: Request, hid: str, action: str = Form(...)):
 def support(request: Request):
     moi = utilisateur(request)
     ctx = cadre_organisation(request, moi) if moi else {}
-    return page(request, "support.html" if ctx else "support_seul.html", moi=moi, **ctx, menu="support")
+    pctx = cadre_prestataire(moi) if moi and not ctx else {}
+    return page(request, "support.html" if ctx else ("support_presta.html" if pctx else "support_seul.html"), moi=moi,
+                **ctx, **pctx, menu="support")
 
 
 @app.get("/mentions", response_class=HTMLResponse)
@@ -1528,6 +1539,8 @@ async def enregistrer_postes(request: Request, hid: str):
                       (cx["id"], hid, num))
         premiere = cx["connecte_le"] is None
         c.execute("update pbx_connexions set connecte_le = coalesce(connecte_le, now()) where id = %s", (cx["id"],))
+        if premiere:
+            invitations_devenues_inutiles(c, hid, moi)
         # Les étapes déjà importées sont rattachées à leur téléphone, puis suivent son nom affiché.
         c.execute("update etapes e set poste_id = p.id from postes p, appels a "
                   "where a.id = e.appel_id and a.hotel_id = %s and p.connexion_id = a.connexion_id "
@@ -1569,7 +1582,7 @@ async def enregistrer_postes(request: Request, hid: str):
 
 # ----------------------------------------------------------------- membres
 @app.get("/h/{hid}/membres", response_class=HTMLResponse)
-def membres(request: Request, hid: str, envoye: int = 0):
+def membres(request: Request, hid: str, envoye: int = 0, info: str = "", erreur: str = ""):
     moi = connecte(request)
     ctx = contexte_hotel(moi, hid)
     exiger(moi, hid, "administration")
@@ -1577,14 +1590,17 @@ def membres(request: Request, hid: str, envoye: int = 0):
         personnes = c.execute("select u.id, u.nom, u.email, m.roles::text[] roles from membres_hotel m "
                               "join utilisateurs u on u.id = m.user_id where m.hotel_id = %s order by u.nom, u.email",
                               (hid,)).fetchall()
-        entreprises = c.execute("select p.id, p.nom, a.roles::text[] roles, a.statut from acces_prestataire a "
-                                "join prestataires p on p.id = a.prestataire_id where a.hotel_id = %s order by p.nom",
-                                (hid,)).fetchall()
+        entreprises = c.execute(
+            "select p.id, p.nom, a.roles::text[] roles, a.statut, a.retire_le, exists(select 1 from postes po "
+            "join pbx_connexions cx on cx.id = po.connexion_id where po.hotel_id = a.hotel_id and po.valable_au is null "
+            "and cx.prestataire_id = p.id) mutualise from acces_prestataire a "
+            "join prestataires p on p.id = a.prestataire_id where a.hotel_id = %s order by a.statut = 'retire', p.nom",
+            (hid,)).fetchall()
         attente = c.execute("select email, cible, roles::text[] roles, expire_le from invitations where hotel_id = %s "
-                            "and accepte_le is null and refuse_le is null and expire_le > now() and sens = 'hotel_invite'",
-                            (hid,)).fetchall()
+                            "and accepte_le is null and refuse_le is null and annule_le is null and inutile_le is null "
+                            "and expire_le > now() and sens = 'hotel_invite'", (hid,)).fetchall()
     return page(request, "membres.html", moi=moi, **ctx, personnes=personnes, entreprises=entreprises,
-                attente=attente, envoye=envoye, menu="membres", ROLES=ROLES)
+                attente=attente, envoye=envoye, info=info, erreur=erreur, menu="membres", ROLES=ROLES)
 
 
 @app.post("/h/{hid}/membres/{uid}")
@@ -1613,10 +1629,26 @@ async def roles_entreprise(request: Request, hid: str, pid: str):
         if roles:
             c.execute("update acces_prestataire set roles = %s, statut = 'actif', accorde_par = %s, "
                       "accorde_le = now() where hotel_id = %s and prestataire_id = %s", (roles, moi["id"], hid, pid))
-        else:
-            c.execute("update acces_prestataire set statut = 'retire' where hotel_id = %s and prestataire_id = %s",
-                      (hid, pid))
+        elif c.execute("select 1 from acces_prestataire where hotel_id = %s and prestataire_id = %s and statut <> 'retire'",
+                       (hid, pid)).fetchone():
+            fin_acces_prestataire(c, hid, pid, moi, par_client=True)
     raise Redirection(f"/h/{hid}/membres")
+
+
+@app.post("/h/{hid}/acces/{pid}/retirer")
+def retirer_prestataire(request: Request, hid: str, pid: str, confirmer: str = Form("")):
+    moi = connecte(request)
+    exiger(moi, hid, "administration")
+    if not confirmer:
+        raise Redirection(f"/h/{hid}/membres?erreur=" + quote("Cochez la case de confirmation pour retirer ce prestataire."))
+    with db.proprio() as c:
+        if not c.execute("select 1 from acces_prestataire where hotel_id = %s and prestataire_id = %s and statut <> 'retire'",
+                         (hid, pid)).fetchone():
+            raise HTTPException(404, "Prestataire introuvable.")
+        fin_acces_prestataire(c, hid, pid, moi, par_client=True)
+        nom = c.execute("select nom from prestataires where id = %s", (pid,)).fetchone()["nom"]
+    raise Redirection(f"/h/{hid}/membres?info=" + quote(f"{nom} n'a plus accès à votre organisation. "
+                                                        "Vos appels et vos réglages restent intacts."))
 
 
 @app.post("/h/{hid}/inviter-personne")
@@ -1642,35 +1674,232 @@ async def inviter_personne(request: Request, hid: str):
 
 
 # ----------------------------------------------------------------- prestataire
-@app.get("/p/{pid}", response_class=HTMLResponse)
-def prestataire(request: Request, pid: str, envoye: int = 0, erreur: str = ""):
+def espace_prestataire(request, pid):
+    """L'entreprise prestataire et son menu latéral (la personne doit en être membre)."""
     moi = connecte(request)
     if not db.membre_prestataire(moi["id"], pid):
         raise HTTPException(403, "Vous n'êtes pas membre de cette entreprise.")
     with db.proprio() as c:
         p = c.execute("select * from prestataires where id = %s", (pid,)).fetchone()
+        p["a_traiter"] = c.execute(
+            "select count(*) n from invitations i where i.cible = 'prestataire' and i.sens = 'hotel_invite' "
+            "and lower(i.email) = %s and i.accepte_le is null and i.refuse_le is null and i.annule_le is null "
+            "and i.inutile_le is null and i.expire_le > now()", (moi["email"].lower(),)).fetchone()["n"]
+    return moi, p
+
+
+def cadre_prestataire(moi) -> dict:
+    """Pour les pages générales (profil, notifications, support) d'un compte prestataire sans organisation cliente."""
+    if espaces_client(moi["id"]):
+        return {}
+    with db.web(moi["id"]) as c:
+        p = c.execute("select * from prestataires order by cree_le limit 1").fetchone()
+    if p:
+        with db.proprio() as c:
+            p["a_traiter"] = c.execute(
+                "select count(*) n from invitations i where i.cible = 'prestataire' and i.sens = 'hotel_invite' "
+                "and lower(i.email) = %s and i.accepte_le is null and i.refuse_le is null and i.annule_le is null "
+                "and i.inutile_le is null and i.expire_le > now()", (moi["email"].lower(),)).fetchone()["n"]
+    return {"p": p} if p else {}
+
+
+SQL_CONNECTE = ("(select min(cx.connecte_le) from pbx_connexions cx where cx.archive_le is null and (cx.hotel_id = {h} "
+                "or cx.id in (select connexion_id from postes where hotel_id = {h} and valable_au is null "
+                "union select connexion_id from numeros where hotel_id = {h})))")
+
+
+def invitations_devenues_inutiles(c, hid, moi):
+    """Le client a connecté son standard lui-même : ses invitations de prestataire encore ouvertes deviennent
+    inutiles, et le prestataire invité est prévenu. Son lien reste valable s'il veut aider sur les noms."""
+    if not c.execute("select 1 from membres_hotel where hotel_id = %s and user_id = %s", (hid, moi["id"])).fetchone():
+        return      # connecté par un prestataire : rien n'est devenu inutile
+    h = c.execute("select nom from hotels where id = %s", (hid,)).fetchone()
+    for i in c.execute("update invitations set inutile_le = now() where hotel_id = %s and cible = 'prestataire' "
+                       "and sens = 'hotel_invite' and accepte_le is null and refuse_le is null and annule_le is null "
+                       "and inutile_le is null and expire_le > now() returning email", (hid,)).fetchall():
+        notif.pour_email(c, i["email"], f"Plus besoin d'intervenir pour {h['nom']}",
+                         f"{h['nom']} a connecté son standard lui-même. Vous pouvez encore accepter l'accès pour aider "
+                         f"à nommer les téléphones, ou ignorer l'invitation.", "/espaces")
+
+
+def statut_invitation(i) -> tuple[str, str]:
+    """(libellé, classe du badge) d'une invitation."""
+    if i.get("accepte_le"):
+        return "Acceptée", "ok"
+    if i.get("refuse_le"):
+        return "Refusée", "ko"
+    if i.get("annule_le"):
+        return "Annulée", "neutre"
+    if i.get("inutile_le") or (i.get("cible") == "prestataire" and i.get("connecte_le")):
+        return "Devenue inutile", "neutre"
+    if i["expire_le"] < datetime.now(timezone.utc):
+        return "Expirée", "att"
+    return "En attente", "info"
+
+
+def fin_acces_prestataire(c, hid, pid, moi, par_client: bool) -> int:
+    """Met fin à l'accès d'une entreprise prestataire à une organisation. Rien n'est supprimé chez le client.
+    Retiré par le client : son standard continue d'être lu, même s'il passe par un standard mutualisé du
+    prestataire (le client garde ses statistiques). Retiré par le prestataire : s'il servait ce client par son
+    standard mutualisé, les téléphones et numéros du client y sont détachés (l'historique reste) et CallPlot
+    ne récupère plus ses appels par ce standard. Renvoie le nombre de téléphones et numéros détachés."""
+    c.execute("update acces_prestataire set statut = 'retire', retire_le = now(), retire_par = %s "
+              "where hotel_id = %s and prestataire_id = %s", (moi["id"], hid, pid))
+    mut = [r["id"] for r in c.execute("select id from pbx_connexions where prestataire_id = %s", (pid,))]
+    n = 0
+    if mut and not par_client:
+        n = c.execute("update postes set valable_au = current_date where hotel_id = %s and connexion_id = any(%s) "
+                      "and valable_au is null", (hid, mut)).rowcount
+        n += c.execute("delete from numeros where hotel_id = %s and connexion_id = any(%s)", (hid, mut)).rowcount
+    h = c.execute("select nom from hotels where id = %s", (hid,)).fetchone()
+    pr = c.execute("select nom from prestataires where id = %s", (pid,)).fetchone()
+    qui = moi["nom"] or moi["email"]
+    suite = " Les appels ne sont plus récupérés par son standard mutualisé." if n else ""
+    if par_client:
+        titre_p, texte_p = f"{h['nom']} a mis fin à votre accès", f"Retiré par {qui}.{suite}"
+        notif.pour_organisation(c, hid, f"{pr['nom']} n'a plus accès à {h['nom']}", f"Retiré par {qui}.{suite}",
+                                f"/h/{hid}/membres", roles=("administration",), sauf=moi["id"])
+    else:
+        titre_p, texte_p = f"{h['nom']} retiré de vos clients", f"Par {qui}.{suite}"
+        notif.pour_organisation(c, hid, f"{pr['nom']} a mis fin à son accès à {h['nom']}",
+                                f"Vos données et vos appels restent intacts.{suite}" + (
+                                    " Reconnectez votre standard dans Intégrations." if n else ""),
+                                f"/h/{hid}/membres", roles=("administration",))
+    for m in c.execute("select user_id from membres_prestataire where prestataire_id = %s", (pid,)).fetchall():
+        if m["user_id"] != moi["id"]:
+            notif.creer(c, m["user_id"], titre_p, texte_p, f"/p/{pid}")
+    return n
+
+
+@app.get("/p/{pid}", response_class=HTMLResponse)
+def prestataire(request: Request, pid: str, envoye: int = 0, erreur: str = "", info: str = ""):
+    moi, p = espace_prestataire(request, pid)
+    with db.proprio() as c:
         hotels = c.execute(
-            "select h.id, h.nom, a.statut, a.roles::text[] roles, "
-            "(select max(cx.connecte_le) from pbx_connexions cx where cx.hotel_id = h.id or cx.id in "
-            " (select connexion_id from postes where hotel_id = h.id)) connecte_le, "
-            "(select cx.prestataire_id is not null from pbx_connexions cx where cx.hotel_id = h.id or cx.id in "
-            " (select connexion_id from postes where hotel_id = h.id) limit 1) mutualise "
+            "select h.id, h.nom, a.statut, a.roles::text[] roles, " + SQL_CONNECTE.format(h="h.id") + " connecte_le, "
+            "(select cx.prestataire_id = %s from pbx_connexions cx where cx.archive_le is null and cx.id in "
+            " (select connexion_id from postes where hotel_id = h.id and valable_au is null "
+            "  union select connexion_id from numeros where hotel_id = h.id) limit 1) mutualise_ici, "
+            "(select co.fin from collectes co where co.connexion_id in (select cx.id from pbx_connexions cx where "
+            " cx.hotel_id = h.id or cx.id in (select connexion_id from postes where hotel_id = h.id and valable_au is null)) "
+            " and co.erreur is null order by co.id desc limit 1) derniere_synchro, "
+            "(select co.erreur from collectes co where co.connexion_id in (select cx.id from pbx_connexions cx where "
+            " cx.hotel_id = h.id or cx.id in (select connexion_id from postes where hotel_id = h.id and valable_au is null)) "
+            " order by co.id desc limit 1) derniere_erreur, "
+            "(select count(*) from postes where hotel_id = h.id and valable_au is null) nb_tels, "
+            "(select count(*) from services s where s.hotel_id = h.id) nb_services "
             "from acces_prestataire a join hotels h on h.id = a.hotel_id where a.prestataire_id = %s "
-            "and a.statut <> 'retire' order by h.nom", (pid,)).fetchall()
-        invitations = c.execute(
-            "select i.id, h.nom hotel, i.roles::text[] roles, i.expire_le, u.nom invite_par from invitations i "
-            "join hotels h on h.id = i.hotel_id join utilisateurs u on u.id = i.invite_par "
+            "and a.statut <> 'retire' order by h.nom", (pid, pid)).fetchall()
+        for h in hotels:
+            if h["statut"] == "en_attente":
+                h["etat"] = ("En attente de l'accord du client", "neutre")
+            elif h["statut"] == "refuse":
+                h["etat"] = ("Refusé par le client", "ko")
+            elif not h["connecte_le"]:
+                h["etat"] = ("À connecter", "att")
+            elif h["derniere_erreur"]:
+                h["etat"] = ("Connexion en échec", "ko")
+            elif h["nb_tels"] and not h["nb_services"]:
+                h["etat"] = ("Connecté · noms à vérifier", "att")
+            else:
+                h["etat"] = ("Connecté", "ok")
+    return page(request, "prestataire.html", moi=moi, p=p, hotels=hotels, envoye=envoye, erreur=erreur, info=info,
+                NOMS_ROLES=NOMS_ROLES, menu="clients")
+
+
+@app.post("/p/{pid}/clients/{hid}/retirer")
+def retirer_client(request: Request, pid: str, hid: str, confirmer: str = Form("")):
+    moi, p = espace_prestataire(request, pid)
+    if not confirmer:
+        raise Redirection(f"/p/{pid}?erreur=" + quote("Cochez la case de confirmation pour retirer ce client."))
+    with db.proprio() as c:
+        a = c.execute("select 1 from acces_prestataire where hotel_id = %s and prestataire_id = %s and statut <> 'retire'",
+                      (hid, pid)).fetchone()
+        if not a:
+            raise HTTPException(404, "Client introuvable.")
+        n = fin_acces_prestataire(c, hid, pid, moi, par_client=False)
+        nom = c.execute("select nom from hotels where id = %s", (hid,)).fetchone()["nom"]
+    raise Redirection(f"/p/{pid}?info=" + quote(
+        f"{nom} retiré de vos clients. Ses données restent intactes chez lui."
+        + (" CallPlot ne récupère plus ses appels par votre standard mutualisé." if n else "")))
+
+
+@app.get("/p/{pid}/invitations", response_class=HTMLResponse)
+def invitations_prestataire(request: Request, pid: str, info: str = "", erreur: str = "", envoye: int = 0):
+    moi, p = espace_prestataire(request, pid)
+    with db.proprio() as c:
+        recues = c.execute(
+            "select i.*, i.roles::text[] roles, h.nom hotel, u.nom invite_par_nom, " + SQL_CONNECTE.format(h="i.hotel_id")
+            + " connecte_le from invitations i join hotels h on h.id = i.hotel_id join utilisateurs u on u.id = i.invite_par "
             "where i.cible = 'prestataire' and i.sens = 'hotel_invite' and lower(i.email) = %s "
-            "and i.accepte_le is null and i.expire_le > now()", (moi["email"].lower(),)).fetchall()
+            "order by i.expire_le desc limit 100", (moi["email"].lower(),)).fetchall()
+        envoyees = c.execute(
+            "select i.*, i.roles::text[] roles, h.nom hotel, u.nom invite_par_nom from invitations i "
+            "join hotels h on h.id = i.hotel_id join utilisateurs u on u.id = i.invite_par "
+            "where i.sens = 'prestataire_propose' and i.prestataire_id = %s order by i.expire_le desc limit 100",
+            (pid,)).fetchall()
+    for i in recues + envoyees:
+        i["statut"], i["classe"] = statut_invitation(i)
+    return page(request, "prestataire_invitations.html", moi=moi, p=p, recues=recues, envoyees=envoyees, info=info,
+                maintenant=datetime.now(timezone.utc),
+                erreur=erreur, envoye=envoye, menu="invitations")
+
+
+def _invitation_envoyee(c, pid, iid):
+    i = c.execute("select i.*, i.roles::text[] roles, h.nom hotel from invitations i join hotels h on h.id = i.hotel_id "
+                  "where i.id = %s and i.prestataire_id = %s and i.sens = 'prestataire_propose'", (iid, pid)).fetchone()
+    if not i:
+        raise HTTPException(404, "Invitation introuvable.")
+    if i["accepte_le"] or i["refuse_le"]:
+        raise Redirection(f"/p/{pid}/invitations?erreur=" + quote("Cette invitation a déjà eu une réponse."))
+    return i
+
+
+@app.post("/p/{pid}/invitations/{iid}/relancer")
+def relancer_invitation(request: Request, pid: str, iid: str):
+    moi, p = espace_prestataire(request, pid)
+    jeton, empreinte = securite.nouveau_jeton()
+    with db.proprio() as c:
+        i = _invitation_envoyee(c, pid, iid)
+        c.execute("update invitations set jeton_hash = %s, expire_le = now() + interval '7 days', annule_le = null "
+                  "where id = %s", (empreinte, iid))
+        if i["prestataire_id"]:
+            c.execute("update acces_prestataire set statut = 'en_attente' where hotel_id = %s and prestataire_id = %s "
+                      "and statut = 'retire'", (i["hotel_id"], pid))
+    lien_ = f"{config.URL}/invitation/{jeton}"
+    emails.envoyer(i["email"], f"Rappel : {p['nom']} vous propose CallPlot pour {i['hotel']}",
+                   f"Bonjour,\n\n{p['nom']}, votre prestataire téléphonique, vous a proposé CallPlot pour {i['hotel']}. "
+                   f"Rien n'est connecté ni importé tant que vous n'avez pas accepté.\n\nVoir la demande (valable 7 jours) :"
+                   f"\n{lien_}\n", bouton="Voir la demande")
+    raise Redirection(f"/p/{pid}/invitations?info=" + quote(f"Invitation relancée auprès de {i['email']}, valable 7 jours."))
+
+
+@app.post("/p/{pid}/invitations/{iid}/annuler")
+def annuler_invitation(request: Request, pid: str, iid: str):
+    moi, p = espace_prestataire(request, pid)
+    with db.proprio() as c:
+        i = _invitation_envoyee(c, pid, iid)
+        c.execute("update invitations set annule_le = now() where id = %s", (iid,))
+        c.execute("update acces_prestataire set statut = 'retire', retire_le = now(), retire_par = %s "
+                  "where hotel_id = %s and prestataire_id = %s and statut = 'en_attente'", (moi["id"], i["hotel_id"], pid))
+    raise Redirection(f"/p/{pid}/invitations?info=" + quote(f"Invitation à {i['email']} annulée : le lien ne marche plus."))
+
+
+@app.get("/p/{pid}/entreprise", response_class=HTMLResponse)
+def entreprise_prestataire(request: Request, pid: str):
+    moi, p = espace_prestataire(request, pid)
+    with db.proprio() as c:
+        membres = c.execute("select u.nom, u.email, m.admin from membres_prestataire m join utilisateurs u on u.id = m.user_id "
+                            "where m.prestataire_id = %s order by u.nom", (pid,)).fetchall()
         connexions = c.execute(
             "select cx.id, cx.nom, cx.hote, cx.connecte_le, "
-            "(select count(distinct hotel_id) from postes where connexion_id = cx.id) hotels, "
-            "(select count(*) from postes where connexion_id = cx.id) postes, "
+            "(select count(distinct hotel_id) from postes where connexion_id = cx.id and valable_au is null) hotels, "
+            "(select count(*) from postes where connexion_id = cx.id and valable_au is null) postes, "
             "(select count(*) from numeros where connexion_id = cx.id) numeros, "
             "(select erreur from collectes where connexion_id = cx.id order by id desc limit 1) erreur "
             "from pbx_connexions cx where cx.prestataire_id = %s order by cx.nom", (pid,)).fetchall()
-    return page(request, "prestataire.html", moi=moi, p=p, hotels=hotels, invitations=invitations,
-                connexions=connexions, envoye=envoye, erreur=erreur, NOMS_ROLES=NOMS_ROLES)
+    return page(request, "prestataire_entreprise.html", moi=moi, p=p, membres=membres, connexions=connexions,
+                menu="entreprise")
 
 
 @app.post("/p/{pid}/proposer")
@@ -1681,7 +1910,7 @@ def proposer(request: Request, pid: str, nom_hotel: str = Form(...), email: str 
         raise HTTPException(403, "Vous n'êtes pas membre de cette entreprise.")
     email = email.strip().lower()
     if not EMAIL_RE.match(email) or not nom_hotel.strip():
-        raise Redirection(f"/p/{pid}?erreur={quote('Indiquez le nom de l’organisation et un e-mail valide.')}")
+        raise Redirection(f"/p/{pid}/invitations?erreur={quote('Indiquez le nom de l’organisation et un e-mail valide.')}")
     roles = ["integration", "consultation"] if consultation else ["integration"]
     with db.proprio() as c:
         p = c.execute("select nom from prestataires where id = %s", (pid,)).fetchone()
@@ -1698,7 +1927,7 @@ def proposer(request: Request, pid: str, nom_hotel: str = Form(...), email: str 
                    f"de votre organisation. Il demande l'accès pour {acces}.\n\nRien n'est connecté ni importé tant que vous "
                    f"n'avez pas accepté. Voir la demande (valable 7 jours) :\n{lien_}\n",
                    bouton="Voir la demande")
-    raise Redirection(f"/p/{pid}?envoye=1")
+    raise Redirection(f"/p/{pid}/invitations?envoye=1")
 
 
 # ----------------------------------------------------------------- invitations
@@ -1725,6 +1954,9 @@ def verifier_invitation(request, i, moi):
         return message(request, "Invitation introuvable", "Ce lien d'invitation n'est pas valable.", "/", "Accueil", 404)
     if i["accepte_le"] or i["refuse_le"]:
         return message(request, "Invitation déjà traitée", "Cette invitation a déjà été acceptée ou refusée.", "/", "Accueil")
+    if i.get("annule_le"):
+        return message(request, "Invitation annulée", "Cette invitation a été annulée par la personne qui l'a envoyée.",
+                       "/", "Accueil", 410)
     if i["expire_le"] < datetime.now(timezone.utc):
         return message(request, "Invitation expirée", "Demandez une nouvelle invitation.", "/", "Accueil", 400)
     if moi and i["email"].lower() != moi["email"].lower():
@@ -1741,12 +1973,28 @@ def invitation(request: Request, jeton: str):
     refus = verifier_invitation(request, i, moi)
     if refus:
         return refus
-    entreprises = []
+    entreprises, deja = [], None
+    if i["cible"] == "prestataire":
+        with db.proprio() as c:      # le client a-t-il déjà connecté son standard lui-même ?
+            deja = c.execute("select " + SQL_CONNECTE.format(h="%s") + " le", (i["hotel_id"],) * 3).fetchone()["le"]
     if moi and i["cible"] == "prestataire":
         with db.web(moi["id"]) as c:
             entreprises = c.execute("select id, nom from prestataires order by nom").fetchall()
     return page(request, "invitation.html", moi=moi, i=i, jeton=jeton, entreprises=entreprises, NOMS_ROLES=NOMS_ROLES,
-                suite=f"/invitation/{jeton}")
+                suite=f"/invitation/{jeton}", deja=deja)
+
+
+@app.post("/invitation/{jeton}/fermer")
+def fermer_invitation(request: Request, jeton: str):
+    """« Déjà fait » : le prestataire n'a plus besoin de l'accès. L'invitation passe en « devenue inutile »."""
+    i = invitation_par_jeton(jeton)
+    refus = verifier_invitation(request, i, utilisateur(request))
+    if refus:
+        return refus
+    with db.proprio() as c:
+        c.execute("update invitations set inutile_le = coalesce(inutile_le, now()) where id = %s", (i["id"],))
+    return message(request, "C'est noté", f"Rien à faire : {i['hotel']} a déjà connecté son standard. "
+                   "L'invitation est fermée.", "/", "Accueil")
 
 
 @app.post("/invitations/{iid}/accepter")

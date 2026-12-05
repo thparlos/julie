@@ -305,3 +305,4 @@ summary.btn3::-webkit-details-marker{display:none}
 .attente-ia::before{content:"";width:16px;height:16px;border:2px solid var(--accent-doux);border-top-color:var(--accent);border-radius:50%;animation:tourne 0.8s linear infinite}
 @keyframes tourne{to{transform:rotate(360deg)}}
 .filtres .approfondir{align-self:center;margin-left:auto}
+.menu .retour-presta{font-weight:600;color:var(--accent);border-bottom:1px solid var(--bord);margin-bottom:6px;padding-bottom:10px}

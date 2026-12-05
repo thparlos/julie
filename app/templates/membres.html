@@ -3,6 +3,7 @@
 {% block contenu %}
 <div class="entete"><div class="t"><h1>Équipe et accès</h1><p class="question">Qui peut voir quoi dans l’espace de {{ h.nom }}.</p></div></div>
 {% if envoye %}<div class="alerte ok">Invitation envoyée.</div>{% endif %}
+{% if info %}<div class="alerte ok">{{ info }}</div>{% endif %}{% if erreur %}<div class="alerte ko">{{ erreur }}</div>{% endif %}
 <div class="grille">
   <div class="tuile"><strong>Administration</strong><div class="lib">Inviter des personnes et choisir leurs rôles.</div></div>
   <div class="tuile"><strong>Consultation</strong><div class="lib">Voir le tableau de bord, le journal d’appels et lancer des analyses.</div></div>
@@ -22,14 +23,21 @@
     <td><strong>{{ e.nom }}</strong><br><span class="discret">Entreprise prestataire · {{ {'actif':'active','en_attente':'en attente de votre accord','refuse':'refusée','retire':'accès retiré'}[e.statut] }}</span></td>
     <td class="discret">—</td>
     {% for r in ['consultation', 'integration'] %}<td><input type="checkbox" form="e-{{ e.id }}" name="{{ r }}" value="1" aria-label="{{ NOMS_ROLES[r] }}" {{ 'checked' if r in e.roles and e.statut == 'actif' }}></td>{% endfor %}
-    <td><form id="e-{{ e.id }}" method="post" action="/h/{{ h.id }}/acces/{{ e.id }}"><button class="btn2" style="min-height:36px">Enregistrer</button></form></td></tr>
+    <td><div class="ligne" style="justify-content:flex-end"><form id="e-{{ e.id }}" method="post" action="/h/{{ h.id }}/acces/{{ e.id }}"><button class="btn2" style="min-height:36px">Enregistrer</button></form>
+      {% if e.statut != 'retire' %}<details class="menu-det"><summary class="btn3 petit">Retirer</summary>
+        <div class="deroulant" style="right:0;top:40px;padding:14px;width:min(360px,80vw)">
+          <form method="post" action="/h/{{ h.id }}/acces/{{ e.id }}/retirer" class="pile">
+            <p style="margin:0"><strong>Retirer {{ e.nom }} ?</strong> L'entreprise n'aura plus accès à votre organisation. Vos appels, vos analyses et vos réglages restent intacts.</p>
+            {% if e.mutualise %}<p class="discret" style="margin:0">Vos appels passent par le standard de {{ e.nom }} : ils continueront d'être récupérés, tant que {{ e.nom }} ne vous détache pas de son standard.</p>{% endif %}
+            <label class="case"><input type="checkbox" name="confirmer" value="1" required> Je confirme</label>
+            <button class="btn petit">Retirer l'accès</button></form></div></details>{% endif %}</div></td></tr>
   {% endfor %}
   {% for a in attente %}
   <tr class="pris"><td>{{ a.email }}<br><span class="discret">Invitation en attente</span></td>
     {% for r in ROLES %}<td>{{ '✓' if r in a.roles }}</td>{% endfor %}<td></td></tr>
   {% endfor %}
   </tbody></table></div></div>
-<p class="discret">Décocher tous les rôles d'une entreprise lui retire l'accès, sans couper la connexion du PBX.</p>
+<p class="discret">« Retirer » met fin à l'accès d'une entreprise prestataire, et l'entreprise est prévenue. Rien n'est supprimé chez vous.</p>
 <form method="post" action="/h/{{ h.id }}/inviter-personne" class="carte">
   <h2>Inviter une personne</h2>
   <label class="champ">E-mail<input type="email" name="email" required></label>

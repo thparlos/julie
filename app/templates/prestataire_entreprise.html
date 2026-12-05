@@ -1,0 +1,20 @@
+{% extends "prestataire_base.html" %}
+{% block titre %}Mon entreprise · {{ p.nom }}{% endblock %}
+{% block contenu %}
+<div class="entete"><div class="t"><h1>{{ p.nom }}</h1><p class="question">Votre entreprise, ses membres et ses standards mutualisés.</p></div></div>
+<div class="carte" style="padding:0">
+  <div style="padding:20px 20px 4px"><h2>Membres</h2><p class="discret">Chaque membre voit les mêmes clients, avec les accès que ces clients ont donnés à l'entreprise.</p></div>
+  <div class="tableau"><table><thead><tr><th>Personne</th><th>E-mail</th><th>Rôle</th></tr></thead><tbody>
+  {% for m in membres %}<tr><td><strong>{{ m.nom or '—' }}</strong></td><td>{{ m.email }}</td><td class="discret">{{ 'Responsable' if m.admin else 'Membre' }}</td></tr>{% endfor %}
+  </tbody></table></div>
+</div>
+<div class="carte" style="padding:0">
+  <div style="padding:20px 20px 4px"><h2>Standards mutualisés</h2>
+    <p class="discret">Pour un standard qui sert plusieurs clients, les clés sont saisies une seule fois. Chaque client reçoit ses numéros et ses postes, et CallPlot n'importe que ceux-là.</p></div>
+  <div class="tableau"><table class="stack"><thead><tr><th>Standard</th><th>Adresse</th><th>Clients</th><th>Postes / numéros attribués</th><th>Dernière collecte</th></tr></thead><tbody>
+    {% for cx in connexions %}<tr><td><strong>{{ cx.nom }}</strong></td><td>{{ cx.hote }}</td><td>{{ cx.hotels }}</td><td>{{ cx.postes }} / {{ cx.numeros }}</td>
+      <td>{% if cx.erreur %}<span class="badge ko">Erreur</span>{% else %}<span class="badge ok">OK</span>{% endif %}</td></tr>
+    {% else %}<tr><td colspan="5" class="discret" style="padding:16px 20px">Aucun standard mutualisé. Il se crée pendant l'intégration d'un client.</td></tr>{% endfor %}
+  </tbody></table></div>
+</div>
+{% endblock %}

@@ -8,6 +8,7 @@
 {% set consult = 'consultation' in roles %}
 <div class="cadre">
 <nav class="menu" aria-label="Menu de l'organisation">
+  {% if retour_presta %}<a href="/p/{{ retour_presta }}" class="retour-presta">← Mes clients</a><div class="titre">{{ h.nom }}</div>{% endif %}
   {% if bloque %}
     <div class="titre">Accès suspendu</div>
     {% if admin %}{{ lien(base ~ '/abonnement', 'abonnement', 'Paiement et abonnement') }}{% endif %}
