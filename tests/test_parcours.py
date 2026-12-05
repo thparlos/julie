@@ -43,7 +43,7 @@ with TestClient(main.app) as app:
     dir_ = TestClient(main.app); pre = TestClient(main.app)
     # 1. La directrice crée son compte hôtel
     r = dir_.post("/inscription", data={"nom": "Claire", "email": "claire@hotel.test", "mot_de_passe": "motdepasse1",
-                                        "type_espace": "hotel", "nom_espace": "Ki Space"}, follow_redirects=False)
+                                        "type_espace": "hotel", "nom_espace": "Ki Space", "siret": "73282932000074"}, follow_redirects=False)
     hid = r.headers["location"].split("/")[2]; ok(r.status_code == 303, "inscription hôtel")
     r = dir_.get(f"/h/{hid}"); ok("pas encore connecté" in r.text, "tableau de bord vide")
     # 2. Elle invite son prestataire
@@ -123,8 +123,58 @@ with TestClient(main.app) as app:
     corps = m.get_body(("html",)).get_content(); texte = m.get_body(("plain",)).get_content()
     ok("Me connecter" in corps and f'href="{main.config.URL}/lien/abc"' in corps and "&lt;toi&gt;" in corps, "e-mail HTML : bouton et texte échappé")
     ok("/lien/abc" in texte and m["Message-ID"] and m["Date"], "e-mail texte, Date et Message-ID")
-    for p in ["/", f"/h/{hid}", f"/h/{hid}/standard", f"/h/{hid}/membres", f"/h/{hid}/integration", "/compte", f"/h/{hid}?periode=jour"]:
-        ok(dir_.get(p).status_code == 200, f"page {p}")
+    pages = ["/", f"/h/{hid}", f"/h/{hid}/standard", f"/h/{hid}/membres", f"/h/{hid}/integration", "/compte", f"/h/{hid}?periode=jour",
+             f"/h/{hid}/tableau/telephonie", f"/h/{hid}/tableau/conversations", f"/h/{hid}/tableau/transferts", f"/h/{hid}/tableau/multilingue",
+             f"/h/{hid}/journal", f"/h/{hid}/rapports", f"/h/{hid}/rapports/historique", f"/h/{hid}/rapports/documents",
+             f"/h/{hid}/reglages", f"/h/{hid}/abonnement", f"/h/{hid}/abonnement?vue=formules", f"/h/{hid}/abonnement?vue=factures",
+             f"/h/{hid}/export", "/support", "/mentions"]
+    for p in pages:
+        r = dir_.get(p); ok(r.status_code == 200 and "Julie" not in r.text, f"page {p}")
+    ok(dir_.get(f"/h/{hid}?onglet=transferts").url.path == f"/h/{hid}/tableau/transferts", "anciennes adresses d'onglet redirigées")
+    ok(dir_.get(f"/h/{hid}/tableau/inconnu").status_code == 404, "page de tableau inconnue : 404")
+    # 8d. CallPlot : accueil public, inscription avec SIRET, essai gratuit, accès suspendu, paiement simulé, export
+    anonyme = TestClient(main.app)
+    ok("Essayer gratuitement" in anonyme.get("/").text and "CallPlot" in anonyme.get("/").text, "page d'accueil publique")
+    ok("Essayer CallPlot" in anonyme.get("/inscription").text and "SIRET" in anonyme.get("/inscription").text, "page d'inscription")
+    r = anonyme.post("/inscription", data={"nom": "Léa", "email": "lea@cabinet.test", "mot_de_passe": "motdepasse9", "type_espace": "organisation",
+                                           "nom_espace": "Cabinet Martin", "type_activite": "comptabilite", "siret": "12345678900000"})
+    ok("SIRET" in r.text and "alerte ko" in r.text, "SIRET invalide refusé")
+    r = anonyme.post("/inscription", data={"nom": "Léa", "email": "lea@cabinet.test", "mot_de_passe": "motdepasse9", "type_espace": "organisation",
+                                           "nom_espace": "Cabinet Martin", "type_activite": "comptabilite", "siret": "443 061 841 00047"}, follow_redirects=False)
+    hc = r.headers["location"].split("/")[2]; ok(r.status_code == 303, "inscription d'un cabinet comptable")
+    ok("essai gratuit de 14 jours" in mails[-1][2] and "CallPlot" in mails[-1][1], "e-mail de bienvenue CallPlot avec l'essai")
+    r = anonyme.get(f"/h/{hc}"); ok("Essai gratuit · J-14" in r.text and "pas encore connecté" in r.text, "badge d'essai dans l'en-tête")
+    with db.proprio() as c:
+        sv = [x["nom"] for x in c.execute("select nom from services where hotel_id = %s", (hc,))]
+        ok(main.services_hotel(c, hc) == ["Accueil", "Comptabilité", "Social", "Juridique"], "services proposés selon l'activité")
+        sid = c.execute("select id from services where hotel_id = %s and nom = 'Social'", (hc,)).fetchone()["id"]
+    r = anonyme.post(f"/h/{hc}/services", data={f"nom_{sid}": "Paie", "nouveau": "Fiscalité"}, follow_redirects=False)
+    with db.proprio() as c:
+        sv = {x["nom"] for x in c.execute("select nom from services where hotel_id = %s", (hc,))}
+    ok({"Paie", "Fiscalité"} <= sv and "Social" not in sv, "services renommés et ajoutés par le client")
+    anonyme.post(f"/h/{hc}/organisation", data={"nom": "Cabinet Martin & Associés", "type_activite": "comptabilite", "siret": "44306184100047", "adresse": "1 rue de la Paix"})
+    ok(main.hotel(hc)["nom"] == "Cabinet Martin & Associés" and main.hotel(hc)["adresse"] == "1 rue de la Paix", "fiche organisation enregistrée")
+    anonyme.post(f"/h/{hc}/abonnement/test", data={"action": "essai_j3"})
+    ok("se termine dans 3 jour" in anonyme.get(f"/h/{hc}").text, "alerte de fin d'essai à J-3")
+    anonyme.post(f"/h/{hc}/abonnement/test", data={"action": "fin_essai"})
+    r = anonyme.get(f"/h/{hc}/journal", follow_redirects=False)
+    ok(r.status_code == 303 and r.headers["location"] == f"/h/{hc}/abonnement", "essai terminé : pages fermées, renvoi vers le paiement")
+    r = anonyme.get(f"/h/{hc}/abonnement"); ok("Essai terminé" in r.text and "Accès suspendu" in r.text and "Exporter mes données" in r.text, "page de paiement ouverte, menu réduit")
+    ok(anonyme.get(f"/h/{hc}/export").status_code == 200 and anonyme.get(f"/h/{hc}/journal.csv").status_code == 200, "export toujours possible")
+    r = anonyme.post(f"/h/{hc}/abonnement/souscrire", data={"formule": "essentiel"})
+    ok("Paiement confirmé" in r.text and "Essentiel" in r.text, "paiement simulé : formule active")
+    ok(anonyme.get(f"/h/{hc}/journal").status_code == 200, "paiement : tout l'espace est rouvert")
+    ok("58,80 €" in anonyme.get(f"/h/{hc}/abonnement?vue=factures").text, "paiement simulé listé (TTC)")
+    anonyme.post(f"/h/{hc}/abonnement/plafond", data={"plafond": "80", "depassement": "1"})
+    ok(main.hotel(hc)["plafond_euros"] == 80, "plafond de dépassement enregistré")
+    with db.proprio() as c:
+        e = main.abonnement.etat({**main.hotel(hc), "transcription": True}, 31.0)
+    ok(e["hors_forfait"] == 1.0 and abs(e["cout_hors_forfait"] - 0.60) < 1e-9 and not e["pause"], "dépassement Essentiel : 0,60 € l'heure")
+    ok(main.abonnement.etat(main.hotel(hc), 30 + 80 / 0.6)["pause"], "plafond atteint : analyse en pause")
+    anonyme.post(f"/h/{hc}/abonnement/test", data={"action": "fin_abonnement"})
+    ok(anonyme.get(f"/h/{hc}/tableau/telephonie", follow_redirects=False).status_code == 303, "abonnement terminé : accès suspendu")
+    ok(dir_.get(f"/h/{hc}/abonnement").status_code == 403, "abonnement d'une autre organisation refusé")
+    r = dir_.get(f"/h/{hid}/journal.csv"); ok(r.status_code == 200 and "Client #" not in r.text and "Parcours" in r.text and "0611" not in r.text, "export CSV du journal")
     # 9. Transferts (reprise de la recette du labo) : Réception décroche puis transfère au Spa
     with db.proprio() as c:
         hp = c.execute("insert into hotels (nom) values ('Labo') returning id").fetchone()["id"]

@@ -99,7 +99,7 @@ from fastapi.testclient import TestClient
 import main
 with TestClient(main.app) as app:
     r = app.post("/inscription", data={"nom": "Inès", "email": "ines@hotel-ia.test", "mot_de_passe": "motdepasse1",
-                                       "type_espace": "hotel", "nom_espace": "Hôtel IA"}, follow_redirects=False)
+                                       "type_espace": "hotel", "nom_espace": "Hôtel IA", "siret": "73282932000074"}, follow_redirects=False)
     hid = r.headers["location"].split("/")[2]
     with db.proprio() as c:
         cx = c.execute("insert into pbx_connexions (hotel_id, hote, client_id, secret_chiffre, connecte_le) "
@@ -118,7 +118,7 @@ with TestClient(main.app) as app:
     audio.passage()
     with db.proprio() as c:
         ok(c.execute("select count(*) n from traitements_audio").fetchone()["n"] == 0, "analyse désactivée par défaut : aucun traitement")
-    r = app.get(f"/h/{hid}/reglages"); ok("Analyser les conversations de cet hôtel" in r.text, "réglage visible pour l'administration")
+    r = app.get(f"/h/{hid}/reglages"); ok("Analyser les conversations de cette organisation" in r.text, "réglage visible pour l'administration")
     r = app.post(f"/h/{hid}/reglages", data={"objectif_decroche": "90", "jour_debut": "7", "jour_fin": "22", "transcription": "1"},
                  follow_redirects=False)
     ok(r.status_code == 303, "analyse activée dans les réglages")
@@ -205,7 +205,7 @@ with TestClient(main.app) as app:
         ok(c.execute("select count(*) n from syntheses").fetchone()["n"] == 0, "synthèses invisibles sans compte (RLS)")
     autre = TestClient(main.app)
     r = autre.post("/inscription", data={"nom": "Paul", "email": "paul@autre.test", "mot_de_passe": "motdepasse1",
-                                         "type_espace": "hotel", "nom_espace": "Autre"}, follow_redirects=False)
+                                         "type_espace": "hotel", "nom_espace": "Autre", "siret": "73282932000074"}, follow_redirects=False)
     hid2 = r.headers["location"].split("/")[2]
     ok(autre.get(f"/h/{hid}/stats.json").status_code == 403, "pas d'accès au tableau d'un autre hôtel")
     with db.proprio() as c:

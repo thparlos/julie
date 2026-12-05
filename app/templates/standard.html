@@ -1,17 +1,17 @@
 {% extends "hotel_base.html" %}
-{% block titre %}Standard téléphonique{% endblock %}
+{% block titre %}Intégrations{% endblock %}
 {% block contenu %}
-<h1>Standard téléphonique</h1>
+<div class="entete"><div class="t"><h1>Intégrations</h1><p class="question">La connexion de votre standard téléphonique à CallPlot.</p></div></div>
 {% if envoye %}<div class="alerte ok">Invitation envoyée. Votre prestataire reçoit un lien valable 7 jours.</div>{% endif %}
 {% if cx and cx.connecte_le %}
 <div class="carte"><span class="badge ok" style="align-self:flex-start">Connecté</span>
   <p class="discret">PBX {{ cx.hote }}{% if cx.prestataire %} · connexion mutualisée de {{ cx.prestataire }}{% endif %} · depuis le {{ cx.connecte_le.strftime('%d/%m/%Y') }}</p>
-  <div><a class="btn2" href="/h/{{ h.id }}/integration?etape=4">Modifier les postes et services</a></div></div>
+  <div><a class="btn2" href="/h/{{ h.id }}/integration?etape=4">Associer les téléphones aux services</a></div></div>
 {% endif %}
 <div class="choix" style="grid-template-columns:repeat(auto-fit,minmax(300px,1fr))">
   <form method="post" action="/h/{{ h.id }}/inviter-prestataire" class="carte">
     <h2>Mon prestataire s'en charge</h2>
-    <p class="discret">Il reçoit un lien et arrive sur l'intégration de votre hôtel, avec le seul rôle Intégration. Il ne voit pas vos appels.</p>
+    <p class="discret">Il reçoit un lien et arrive sur l'intégration de votre organisation, avec le seul rôle Intégration. Il ne voit pas vos appels.</p>
     <label class="champ">E-mail du prestataire<input type="email" name="email" required></label>
     <div><button class="btn">Inviter mon prestataire</button></div>
   </form>

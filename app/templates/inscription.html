@@ -1,15 +1,17 @@
 {% extends "base.html" %}
 {% block titre %}Créer un compte{% endblock %}
 {% block corps %}
-<div class="etroit" style="max-width:620px"><div class="carte">
-  <h1 style="font-size:24px">Créer un compte</h1>
+<div class="etroit" style="max-width:640px"><div class="carte">
+  <h1 style="font-size:24px">{{ 'Créer votre compte' if invite else 'Essayer CallPlot gratuitement' }}</h1>
+  {% if not invite %}<p class="discret">14 jours d'essai sans carte bancaire, avec 5 h d'analyse des conversations.</p>{% endif %}
   {% if erreur %}<div class="alerte ko">{{ erreur }}</div>{% endif %}
-  <form method="post" action="/inscription" class="carte" style="padding:0;border:0">
+  <form method="post" action="/inscription" class="pile">
     <input type="hidden" name="suite" value="{{ suite }}">
     <div class="ligne">
-      <label class="champ pousse">Nom complet<input type="text" name="nom" value="{{ nom or '' }}" required></label>
-      <label class="champ pousse">Adresse e-mail<input type="email" name="email" value="{{ email or '' }}" required></label>
+      <label class="champ pousse">Nom complet<input type="text" name="nom" value="{{ nom or '' }}" required autocomplete="name"></label>
+      <label class="champ pousse">Adresse e-mail<input type="email" name="email" id="email" value="{{ email or '' }}" required autocomplete="email"></label>
     </div>
+    <p class="discret" id="email-perso" hidden>Cette adresse semble personnelle. Elle est acceptée, mais une adresse professionnelle facilite la vérification de votre organisation et les invitations de votre équipe.</p>
     <label class="champ">Mot de passe (10 caractères minimum)<input type="password" name="mot_de_passe" required minlength="10" autocomplete="new-password"></label>
     {% if invite %}
       <input type="hidden" name="type_espace" value="invite">
@@ -18,14 +20,32 @@
       <fieldset style="border:0;padding:0;margin:0;display:flex;flex-direction:column;gap:10px">
         <legend style="font-weight:600;margin-bottom:8px">Vous êtes…</legend>
         <div class="choix">
-          <label><input type="radio" name="type_espace" value="hotel" checked> <span><strong>Un hôtel</strong><br><span class="discret">Je consulte mes appels et j'invite mon prestataire pour la connexion.</span></span></label>
-          <label><input type="radio" name="type_espace" value="prestataire"> <span><strong>Un prestataire téléphonique</strong><br><span class="discret">Je gère plusieurs hôtels avec un seul compte.</span></span></label>
+          <label><input type="radio" name="type_espace" value="organisation"{% if type_espace != 'prestataire' %} checked{% endif %}> <span><strong>Une organisation</strong><br><span class="discret">Entreprise, hôtel, cabinet, mairie… Je veux comprendre les appels que nous recevons.</span></span></label>
+          <label><input type="radio" name="type_espace" value="prestataire"{% if type_espace == 'prestataire' %} checked{% endif %}> <span><strong>Un prestataire téléphonique</strong><br><span class="discret">J'installe et je connecte les standards de mes clients.</span></span></label>
         </div>
       </fieldset>
-      <label class="champ">Nom de l'hôtel ou de l'entreprise<input type="text" name="nom_espace" value="{{ nom_espace or '' }}" required></label>
+      <label class="champ">Nom de l'organisation ou de l'entreprise<input type="text" name="nom_espace" value="{{ nom_espace or '' }}" required></label>
+      <div class="ligne">
+        <label class="champ pousse" id="activite">Activité<select name="type_activite">
+          {% for k, v in TYPES_ACTIVITE.items() %}<option value="{{ k }}"{% if k == type_activite %} selected{% endif %}>{{ v }}</option>{% endfor %}</select></label>
+        <label class="champ pousse">Numéro SIRET<input type="text" name="siret" value="{{ siret or '' }}" inputmode="numeric" required pattern="[0-9 ]{14,17}" placeholder="14 chiffres"></label>
+      </div>
+      <p class="discret">Le SIRET permet de vérifier que l'organisation existe. Vous le trouvez sur votre extrait Kbis ou sur annuaire-entreprises.data.gouv.fr.</p>
     {% endif %}
     <button class="btn">Créer mon compte</button>
+    <p class="discret">Un e-mail de confirmation vous sera envoyé. En créant un compte, vous acceptez les <a href="/mentions#cgu">conditions d'utilisation</a>.</p>
   </form>
   <p class="discret">Déjà un compte ? <a href="/connexion?suite={{ suite|urlencode }}">Se connecter</a></p>
 </div></div>
+<script>
+(function () {
+  var perso = {{ domaines_perso|default([])|tojson }}, e = document.getElementById("email"), m = document.getElementById("email-perso");
+  function v() { var d = (e.value.split("@")[1] || "").toLowerCase().trim(); m.hidden = perso.indexOf(d) < 0; }
+  e.addEventListener("input", v); v();
+  var act = document.getElementById("activite");
+  if (act) document.querySelectorAll("input[name=type_espace]").forEach(function (r) {
+    r.addEventListener("change", function () { act.hidden = document.querySelector("input[name=type_espace]:checked").value !== "organisation"; });
+  });
+})();
+</script>
 {% endblock %}

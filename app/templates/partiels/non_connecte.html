@@ -1,0 +1,20 @@
+<div class="carte">
+  <div class="vide">
+    <div class="rond">☎</div>
+    <h2>Votre standard n'est pas encore connecté</h2>
+    {% if invitation %}<p class="discret">Invitation envoyée à {{ invitation.email }}. Vous serez prévenu(e) par e-mail dès que la connexion sera faite ; il vous restera à associer chaque téléphone à un service.</p>
+    {% else %}<p class="discret">Connectez votre standard Yeastar pour voir vos appels et vos statistiques. Les premiers appels apparaissent dans les 5 minutes qui suivent.</p>{% endif %}
+    {% if 'administration' in roles %}<div><a class="btn" href="/h/{{ h.id }}/standard">Connecter mon standard</a></div>{% endif %}
+  </div>
+</div>
+{% if 'administration' in roles %}
+<div class="carte">
+  <h2>Pour bien démarrer</h2>
+  <div class="guide">
+    <div class="etape fait"><span class="num">✓</span><strong>Créer l'espace</strong><span class="discret">C'est fait. Votre essai gratuit a commencé.</span></div>
+    <div class="etape{{ ' fait' if cx and cx.connecte_le }}"><span class="num">2</span><strong>Connecter le standard</strong><span class="discret">Vous-même ou votre prestataire téléphonique, en 4 étapes.</span></div>
+    <div class="etape"><span class="num">3</span><strong>Associer les téléphones</strong><span class="discret">Chaque poste est rangé dans un service que vous nommez.</span></div>
+    <div class="etape"><span class="num">4</span><strong>Inviter l'équipe</strong><span class="discret"><a href="/h/{{ h.id }}/membres">Équipe et accès</a> : Administration ou Consultation.</span></div>
+  </div>
+</div>
+{% endif %}

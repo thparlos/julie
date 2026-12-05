@@ -1,0 +1,12 @@
+<form class="filtres" id="filtres" aria-label="Filtres">
+  <label>Période<select name="periode">
+    {% for k, v in periodes.items() %}<option value="{{ k }}"{% if k == '7j' %} selected{% endif %}>{{ v }}</option>{% endfor %}
+    <option value="dates">Dates précises…</option></select></label>
+  <label class="dates" hidden>Du<input type="date" name="du"></label>
+  <label class="dates" hidden>Au<input type="date" name="au"></label>
+  <label>Type d'appel<select name="type"><option value="">Entrants</option><option value="sortants">Sortants</option>
+    <option value="internes">Internes</option><option value="tous">Tous</option></select></label>
+  <label>Service<select name="service"><option value="">Tous</option></select></label>
+  <label>Numéro appelé<select name="numero"><option value="">Tous</option></select></label>
+  <label class="case"><input type="checkbox" name="comparer" value="precedente" checked> Comparer à la période précédente</label>
+</form>

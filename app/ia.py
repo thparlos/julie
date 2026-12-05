@@ -149,7 +149,8 @@ SCHEMA = {
     },
 }
 
-SYSTEME = """Tu analyses la transcription automatique d'un appel téléphonique reçu ou passé par un hôtel.
+SYSTEME = """Tu analyses la transcription automatique d'un appel téléphonique reçu ou passé par une organisation
+(entreprise, hôtel, cabinet, mairie, commerce…).
 La transcription peut contenir des erreurs de reconnaissance : interprète avec bon sens.
 
 Tu produis un objet JSON :
@@ -165,7 +166,7 @@ Tu produis un objet JSON :
 
 Anonymisation obligatoire, dans resume et reformulation : n'écris jamais de nom de personne, de
 numéro de téléphone, d'e-mail, d'adresse postale, de numéro de chambre, de réservation, de carte
-bancaire ou de document. Écris « le client », « la cliente », « un membre du personnel », « une
+bancaire, de dossier ou de document. Écris « le client », « la cliente », « un membre du personnel », « une
 réservation ». Les dates, horaires, prix et nombres de nuits ou de personnes sont autorisés.
 
 N'invente rien. Si la transcription est vide ou inintelligible, resume = « Conversation inaudible

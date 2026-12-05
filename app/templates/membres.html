@@ -1,11 +1,11 @@
 {% extends "hotel_base.html" %}
-{% block titre %}Membres et rôles{% endblock %}
+{% block titre %}Équipe et accès{% endblock %}
 {% block contenu %}
-<h1>Membres et rôles · {{ h.nom }}</h1>
+<div class="entete"><div class="t"><h1>Équipe et accès</h1><p class="question">Qui peut voir quoi dans l’espace de {{ h.nom }}.</p></div></div>
 {% if envoye %}<div class="alerte ok">Invitation envoyée.</div>{% endif %}
 <div class="grille">
   <div class="tuile"><strong>Administration</strong><div class="lib">Inviter des personnes et choisir leurs rôles.</div></div>
-  <div class="tuile"><strong>Consultation</strong><div class="lib">Voir les appels, les statistiques et les comptes rendus.</div></div>
+  <div class="tuile"><strong>Consultation</strong><div class="lib">Voir le tableau de bord, le journal d’appels et lancer des analyses.</div></div>
   <div class="tuile"><strong>Intégration</strong><div class="lib">Connecter le PBX et associer les postes aux services.</div></div>
 </div>
 <div class="carte" style="padding:8px 0"><div class="tableau"><table>

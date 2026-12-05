@@ -20,7 +20,7 @@ SMTP_HOTE = os.getenv("JULIE_SMTP_HOTE", "")       # OVH : ssl0.ovh.net
 SMTP_PORT = int(os.getenv("JULIE_SMTP_PORT", "465"))  # 465 = SSL direct, 587 = STARTTLS
 SMTP_UTILISATEUR = os.getenv("JULIE_SMTP_UTILISATEUR", "")  # adresse complète, ex. noreply@callplot.io
 SMTP_MOT_DE_PASSE = os.getenv("JULIE_SMTP_MOT_DE_PASSE", "")
-EXPEDITEUR = os.getenv("JULIE_EXPEDITEUR", "Julie <noreply@example.invalid>")
+EXPEDITEUR = os.getenv("JULIE_EXPEDITEUR", "CallPlot <noreply@example.invalid>")
 
 COLLECTE_INTERVALLE = int(os.getenv("JULIE_COLLECTE_INTERVALLE", "300"))
 COLLECTE_ACTIVE = os.getenv("JULIE_COLLECTE", "1") == "1"

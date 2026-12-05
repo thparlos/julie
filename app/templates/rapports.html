@@ -1,0 +1,41 @@
+{% extends "hotel_base.html" %}
+{% block titre %}Rapports CallPlot · {{ h.nom }}{% endblock %}
+{% block contenu %}
+{% if vue == 'analyse' %}
+<div class="entete"><div class="t"><h1>Nouvelle analyse</h1><p class="question">Posez une question sur vos appels : CallPlot l'étudie sur la période choisie et rédige un rapport.</p></div><span class="demo-tag">Fonction en préparation · exemple simulé</span></div>
+<form class="carte" method="get">
+  <label class="champ">Votre question<textarea name="q" placeholder="Ex. Pourquoi les appels du lundi matin restent-ils sans réponse ?" maxlength="300">{{ q }}</textarea></label>
+  <div class="ligne">
+    <label class="champ" style="max-width:220px">Période<select name="periode"><option>7 derniers jours</option><option selected>30 derniers jours</option><option>Ce mois-ci</option></select></label>
+    <span class="pousse"></span><button class="btn">Lancer l'analyse</button>
+  </div>
+  <div class="ligne discret">Exemples :
+    <a href="?q=Quels+sont+les+motifs+d%27appel+les+plus+fréquents+%3F">Motifs d'appel les plus fréquents</a> ·
+    <a href="?q=Quels+créneaux+manquent+de+personnel+%3F">Créneaux qui manquent de personnel</a> ·
+    <a href="?q=Quelles+questions+restent+sans+réponse+%3F">Questions restées sans réponse</a></div>
+</form>
+{% if q %}
+<div class="carte">
+  <div class="carte-tete"><h2>{{ q }}</h2><span class="demo-tag">Réponse d'exemple</span></div>
+  <div class="alerte info"><span class="pousse">Les rapports rédigés par CallPlot arrivent bientôt. Voici la forme qu'ils prendront ; les chiffres ci-dessous sont fictifs.</span></div>
+  <div class="bulles">
+    <div class="msg assistant"><span class="qui">CallPlot</span>
+      <p>Sur les 30 derniers jours, trois motifs représentent la majorité des appels : les horaires d'ouverture, le suivi d'une demande en cours et la prise de rendez-vous.</p>
+      <ul><li>Le lundi entre 9 h et 11 h, un appel sur quatre reste sans réponse.</li>
+        <li>Les appels transférés aboutissent dans 7 cas sur 10.</li>
+        <li>Recommandation : renforcer l'accueil le lundi matin et publier les horaires sur la messagerie.</li></ul></div>
+  </div>
+  <div class="ligne"><button class="btn2" disabled>Télécharger en PDF</button><button class="btn2" disabled>Enregistrer dans les documents</button></div>
+</div>
+{% endif %}
+{% elif vue == 'historique' %}
+<div class="entete"><div class="t"><h1>Historique des analyses</h1><p class="question">Les questions déjà posées par votre équipe et leurs rapports.</p></div><span class="demo-tag">Fonction en préparation</span></div>
+<div class="carte"><div class="vide"><div class="rond">✎</div><h2>Aucune analyse pour l'instant</h2>
+  <p class="discret">Chaque analyse lancée depuis « Nouvelle analyse » sera gardée ici, avec la question, la période et la personne qui l'a demandée.</p>
+  <a class="btn" href="/h/{{ h.id }}/rapports">Lancer une analyse</a></div></div>
+{% else %}
+<div class="entete"><div class="t"><h1>Documents générés</h1><p class="question">Les rapports exportés et les synthèses mensuelles, prêts à partager.</p></div><span class="demo-tag">Fonction en préparation</span></div>
+<div class="carte"><div class="vide"><div class="rond">▤</div><h2>Aucun document pour l'instant</h2>
+  <p class="discret">Les rapports enregistrés et la synthèse envoyée chaque début de mois apparaîtront ici, en PDF.</p></div></div>
+{% endif %}
+{% endblock %}

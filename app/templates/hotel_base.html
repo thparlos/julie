@@ -1,15 +1,48 @@
 {% extends "base.html" %}
-{% block espace %}{{ h.nom }}{% endblock %}
+{% block burger %}<button class="burger" type="button" aria-label="Ouvrir le menu" onclick="document.querySelector('nav.menu').classList.toggle('ouvert')">☰</button>{% endblock %}
+{% macro lien(url, cle, texte, sous=False) %}<a href="{{ url }}" class="{{ 'actif' if menu == cle }}{{ ' sous' if sous }}"{% if menu == cle %} aria-current="page"{% endif %}>{{ texte }}</a>{% endmacro %}
 {% block corps %}
+{% set base = '/h/' ~ h.id %}
+{% set admin = 'administration' in roles %}
+{% set consult = 'consultation' in roles %}
 <div class="cadre">
-<nav class="menu" aria-label="Menu de l’hôtel">
-  {% if 'consultation' in roles %}<a href="/h/{{ h.id }}" class="{{ 'actif' if menu == 'tableau' }}">Tableau de bord</a>{% endif %}
-  {% if 'administration' in roles %}<a href="/h/{{ h.id }}/standard" class="{{ 'actif' if menu == 'standard' }}">Standard téléphonique</a>
-  {% elif 'integration' in roles %}<a href="/h/{{ h.id }}/integration" class="{{ 'actif' if menu == 'integration' }}">Standard téléphonique</a>{% endif %}
-  {% if 'administration' in roles %}<a href="/h/{{ h.id }}/reglages" class="{{ 'actif' if menu == 'reglages' }}">Réglages du tableau de bord</a>{% endif %}
-  {% if 'administration' in roles %}<a href="/h/{{ h.id }}/membres" class="{{ 'actif' if menu == 'membres' }}">Membres et rôles</a>{% endif %}
-  <div class="roles">Vos rôles ici : <strong>{{ roles_libelle }}</strong></div>
+<nav class="menu" aria-label="Menu de l'organisation">
+  {% if bloque %}
+    <div class="titre">Accès suspendu</div>
+    {% if admin %}{{ lien(base ~ '/abonnement', 'abonnement', 'Paiement et abonnement') }}{% endif %}
+    {{ lien(base ~ '/export', 'export', 'Exporter mes données') }}
+    {{ lien('/compte', 'profil', 'Mon profil') }}
+    {{ lien('/support', 'support', 'Support') }}
+    <div class="bas">Les autres pages sont suspendues jusqu'à la souscription. Données conservées jusqu'au {{ abo.suppression }}.</div>
+  {% else %}
+  {% if consult %}
+    {{ lien(base, 'ensemble', "Vue d'ensemble") }}
+    <div class="titre">Tableau de bord</div>
+    {{ lien(base ~ '/tableau/telephonie', 'telephonie', 'Téléphonie', True) }}
+    {{ lien(base ~ '/tableau/conversations', 'conversationnel', 'Conversations', True) }}
+    {{ lien(base ~ '/tableau/transferts', 'transferts', 'Transferts', True) }}
+    {{ lien(base ~ '/tableau/multilingue', 'multilingue', 'Analyse multilingue', True) }}
+    {{ lien(base ~ '/journal', 'journal', "Journal d'appels", True) }}
+    <div class="titre">Rapports CallPlot</div>
+    {{ lien(base ~ '/rapports', 'analyse', 'Nouvelle analyse', True) }}
+    {{ lien(base ~ '/rapports/historique', 'historique', 'Historique des analyses', True) }}
+    {{ lien(base ~ '/rapports/documents', 'documents', 'Documents générés', True) }}
+  {% endif %}
+    <div class="titre">Gestion</div>
+    {% if admin %}{{ lien(base ~ '/reglages', 'reglages', 'Organisation') }}{% endif %}
+    {% if admin %}{{ lien(base ~ '/standard', 'standard', 'Intégrations') }}
+    {% elif 'integration' in roles %}{{ lien(base ~ '/integration', 'integration', 'Intégrations') }}{% endif %}
+    {% if admin %}{{ lien(base ~ '/membres', 'membres', 'Équipe et accès') }}{% endif %}
+    {{ lien('/compte', 'profil', 'Mon profil') }}
+    {% if admin %}{{ lien(base ~ '/abonnement', 'abonnement', 'Paiement et abonnement') }}{% endif %}
+    {% if consult %}{{ lien(base ~ '/export', 'export', 'Exporter mes données') }}{% endif %}
+    {{ lien('/support', 'support', 'Support') }}
+    <div class="bas">Votre rôle ici : <strong>{{ roles_libelle }}</strong></div>
+  {% endif %}
 </nav>
-<main><div class="contenu">{% block contenu %}{% endblock %}</div></main>
+<main class="page" id="contenu"><div class="contenu">
+{% for a in alertes or [] %}<div class="alerte {{ a.classe }}"><span class="pousse">{{ a.texte|safe }}</span>{% if a.lien %}<a class="btn petit" href="{{ a.lien }}">{{ a.bouton }}</a>{% endif %}</div>{% endfor %}
+{% block contenu %}{% endblock %}
+</div></main>
 </div>
 {% endblock %}

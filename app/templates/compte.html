@@ -2,7 +2,7 @@
 {% block titre %}Mon compte{% endblock %}
 {% block corps %}
 <div class="etroit"><div class="carte">
-  <h1 style="font-size:22px">Mon compte</h1>
+  <h1 style="font-size:22px">Mon profil</h1>
   <p class="discret">{{ moi.email }}{% if not moi.email_verifie_le %} · adresse pas encore confirmée (voir l'e-mail reçu){% endif %}</p>
   {% if erreur %}<div class="alerte ko">{{ erreur }}</div>{% endif %}
   {% if info %}<div class="alerte ok">{{ info }}</div>{% endif %}

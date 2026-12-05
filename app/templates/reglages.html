@@ -1,12 +1,33 @@
 {% extends "hotel_base.html" %}
-{% block titre %}Réglages du tableau de bord{% endblock %}
+{% block titre %}Organisation{% endblock %}
 {% block contenu %}
-<h1>Réglages du tableau de bord</h1>
+<div class="entete"><div class="t"><h1>Organisation</h1><p class="question">La fiche de {{ h.nom }}, ses services et les réglages de l'analyse.</p></div></div>
 {% if enregistre %}<div class="alerte ok">Réglages enregistrés. Le tableau de bord en tient compte dès maintenant.</div>{% endif %}
+{% if info %}<div class="alerte ok">{{ info }}</div>{% endif %}
 {% if erreur %}<div class="alerte ko">{{ erreur }}</div>{% endif %}
-<form method="post" class="carte">
+<div class="grille2">
+<form method="post" action="/h/{{ h.id }}/organisation" class="carte">
+  <h2>Fiche de l'organisation</h2>
+  <label class="champ">Nom<input type="text" name="nom" value="{{ h.nom }}" required></label>
+  <label class="champ">Activité<select name="type_activite">{% for k, v in TYPES_ACTIVITE.items() %}<option value="{{ k }}"{% if k == h.type_activite %} selected{% endif %}>{{ v }}</option>{% endfor %}</select></label>
+  <label class="champ">Numéro SIRET<input type="text" name="siret" value="{{ h.siret or '' }}" inputmode="numeric" placeholder="14 chiffres"></label>
+  <label class="champ">Adresse de facturation<textarea name="adresse" style="min-height:70px">{{ h.adresse or '' }}</textarea></label>
+  <p class="discret">{% if h.siret %}Numéro au bon format. La vérification automatique dans le répertoire Sirene arrive bientôt.{% else %}Le SIRET sert à vérifier l'organisation et figurera sur les factures.{% endif %}</p>
+  <div><button class="btn2">Enregistrer la fiche</button></div>
+</form>
+<form method="post" action="/h/{{ h.id }}/services" class="carte">
+  <h2>Services</h2>
+  <p class="discret">Les mots de votre organisation : chaque téléphone du standard est rangé dans l'un de ces services, et les statistiques sont présentées service par service.</p>
+  {% for s in services %}
+  <label class="champ">Service n° {{ loop.index }}<input type="text" name="nom_{{ s.id }}" value="{{ s.nom }}" aria-label="Nom du service {{ s.nom }}"></label>
+  {% endfor %}
+  <label class="champ">Ajouter un service<input type="text" name="nouveau" placeholder="Ex. Accueil, Comptabilité, Petite enfance…"></label>
+  <div class="ligne"><button class="btn2">Enregistrer les services</button><a class="btn3" href="/h/{{ h.id }}/integration?etape=4">Associer les téléphones</a></div>
+</form>
+</div>
+<form method="post" class="carte" id="analyse">
   <h2>Objectif de taux de décroché</h2>
-  <p class="discret">Affiché sur les cartes de l'onglet Transferts. Un service sans objectif propre reprend l'objectif global.</p>
+  <p class="discret">Affiché sur la page Transferts. Un service sans objectif propre reprend l'objectif global.</p>
   <label class="champ">Objectif global (%)<input type="text" inputmode="numeric" name="objectif_decroche" value="{{ r.objectif_decroche }}" style="max-width:120px"></label>
   {% if services %}
   <div class="tableau"><table>
@@ -15,25 +36,25 @@
       <tr><td><strong>{{ s.nom }}</strong></td>
         <td><input type="text" inputmode="numeric" name="service_{{ s.id }}" value="{{ s.objectif_decroche or '' }}" placeholder="{{ r.objectif_decroche }} (global)" aria-label="Objectif {{ s.nom }}" style="max-width:160px"></td></tr>
     {% endfor %}</tbody></table></div>
-  {% else %}<p class="discret">Les objectifs par service apparaîtront ici une fois les postes associés à des services dans l'intégration.</p>{% endif %}
-  <h2>Heures de journée</h2>
-  <p class="discret">Sur les graphiques par heure, les heures de journée sont en bleu clair et les heures de nuit en bleu foncé.</p>
+  {% endif %}
+  <h2>Heures d'ouverture</h2>
+  <p class="discret">Sur les graphiques par heure, les heures d'ouverture sont en bleu clair et les autres en bleu foncé.</p>
   <div class="ligne">
     <label class="champ">Début de journée (heure)<input type="text" inputmode="numeric" name="jour_debut" value="{{ r.jour_debut }}" style="max-width:120px"></label>
     <label class="champ">Fin de journée (heure)<input type="text" inputmode="numeric" name="jour_fin" value="{{ r.jour_fin }}" style="max-width:120px"></label>
   </div>
   <h2>Analyse des conversations</h2>
-  <p class="discret">Julie récupère l'enregistrement de chaque appel décroché, le transcrit puis en écrit une synthèse
+  <p class="discret">CallPlot récupère l'enregistrement de chaque appel décroché, le transcrit puis en écrit une synthèse
     anonymisée (sans nom, numéro ni e-mail). L'audio n'est jamais conservé : il est traité en mémoire puis oublié, et la
-    transcription brute n'est pas gardée. Les onglets Conversationnel et Multilingue et la colonne Synthèse en dépendent.</p>
+    transcription brute n'est pas gardée. Les pages Conversations et Analyse multilingue et la colonne Synthèse en dépendent.</p>
   <p class="discret">Il faut que l'enregistrement des appels soit activé dans Yeastar (Fonctions d'appel → Enregistrement)
-    pour les postes ou les numéros concernés. Coût estimé : {{ '%.1f' % (prix_minute * 100) }} centime par minute de conversation environ.</p>
+    pour les postes ou les numéros concernés. Les heures analysées sont décomptées de votre formule (voir Paiement et abonnement).</p>
   {% if not ia_active %}<div class="alerte ko">L'analyse n'est pas encore configurée sur le serveur (clé IA manquante) : vous pouvez l'activer, elle démarrera dès que la clé sera en place.</div>{% endif %}
-  <label class="case"><input type="checkbox" name="transcription" value="1"{% if r.transcription %} checked{% endif %}> Analyser les conversations de cet hôtel</label>
+  <label class="case"><input type="checkbox" name="transcription" value="1"{% if r.transcription %} checked{% endif %}> Analyser les conversations de cette organisation</label>
   {% if r.transcription or conso.traites or conso.attente %}
   <p class="discret">Ce mois-ci : {{ conso.traites }} appel(s) analysé(s), {{ conso.minutes }} min d'audio, coût estimé {{ '%.2f' % conso.cout }} € HT{% if conso.attente %} · {{ conso.attente }} en attente{% endif %}{% if conso.absents %} · {{ conso.absents }} sans enregistrement sur le PBX{% endif %}{% if conso.erreurs %} · {{ conso.erreurs }} en échec{% endif %}.</p>
   {% if conso.derniere_erreur %}<p class="discret">Dernière erreur : {{ conso.derniere_erreur }}</p>{% endif %}
   {% endif %}
-  <div><button class="btn">Enregistrer</button></div>
+  <div><button class="btn">Enregistrer les réglages</button></div>
 </form>
 {% endblock %}
