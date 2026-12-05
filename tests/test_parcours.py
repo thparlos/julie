@@ -133,6 +133,8 @@ with TestClient(main.app) as app:
     r = dir_.get("/compte"); ok("Mes accès" in r.text and "Ki Space" in r.text and "Vue d&#39;ensemble" in r.text and "Administration, Consultation" in r.text, "Mon profil dans le cadre de l'organisation")
     dir_.post("/compte/nom", data={"nom": "Claire Dupont"}); ok("Claire Dupont" in dir_.get("/compte").text, "nom modifié depuis Mon profil")
     ok(dir_.get("/").url.path == f"/h/{hid}", "connexion : arrivée directe sur le tableau de bord de l'organisation")
+    ok(pre.get("/").url.path == f"/p/{pid}", "prestataire : arrivée sur son espace prestataire")
+    ok("Espace prestataire" not in dir_.get(f"/h/{hid}").text and "Invitation à traiter" not in dir_.get(f"/h/{hid}").text, "client : ni espace prestataire ni invitations dans le menu")
     ok(dir_.get("/espaces").status_code == 200, "liste des espaces toujours accessible")
     r = dir_.get(f"/h/{hid}"); ok("Vos organisations" not in r.text and "style.css?v=" in r.text, "une seule organisation : pas de sélecteur, CSS versionné")
     ok(dir_.get(f"/h/{hid}?onglet=transferts").url.path == f"/h/{hid}/tableau/transferts", "anciennes adresses d'onglet redirigées")
@@ -257,4 +259,5 @@ with TestClient(main.app) as app:
     with db.web(None) as c:
         ok(c.execute("select count(*) n from stats_cache").fetchone()["n"] == 0, "cache invisible sans compte (RLS)")
     json.dumps(st)
+    r = pre.get("/"); ok(r.url.path == f"/h/{hp}" and "Espace prestataire" not in r.text, "prestataire qui est aussi client : agit comme un client")
 print("Tous les tests sont passés.")

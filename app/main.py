@@ -117,15 +117,31 @@ def connecte(request: Request):
     return moi
 
 
+def espaces_client(uid):
+    """Organisations dont la personne est membre en Administration ou Consultation : elle y est cliente.
+    Un accès donné à son entreprise prestataire ne compte pas."""
+    with db.proprio() as c:
+        return c.execute("select h.id, h.nom from membres_hotel m join hotels h on h.id = m.hotel_id "
+                         "where m.user_id = %s and m.roles::text[] && array['administration', 'consultation'] "
+                         "order by h.cree_le", (uid,)).fetchall()
+
+
 def mes_espaces(moi, actif=None):
-    """Organisations et entreprises de la personne, pour le sélecteur de la barre du haut."""
+    """Espaces de la personne pour la barre du haut. Un client ne voit que ses organisations ; l'espace
+    prestataire n'apparaît que pour un compte qui n'est client d'aucune organisation."""
+    hs = espaces_client(moi["id"])
     with db.web(moi["id"]) as c:
-        hs = c.execute("select id, nom from hotels order by nom").fetchall()
-        ps = c.execute("select id, nom from prestataires order by nom").fetchall()
+        ps = [] if hs else c.execute("select id, nom from prestataires order by nom").fetchall()
     return ([{"nom": h["nom"], "lien": f"/h/{h['id']}", "genre": "Organisation", "actif": str(h["id"]) == str(actif)}
              for h in hs] +
             [{"nom": p["nom"], "lien": f"/p/{p['id']}", "genre": "Espace prestataire", "actif": str(p["id"]) == str(actif)}
              for p in ps])
+
+
+def invitation_en_attente(moi) -> bool:
+    with db.proprio() as c:
+        return bool(c.execute("select 1 from invitations where lower(email) = %s and accepte_le is null "
+                              "and refuse_le is null and expire_le > now() limit 1", (moi["email"].lower(),)).fetchone())
 
 
 def page(request, gabarit, **ctx):
@@ -133,6 +149,7 @@ def page(request, gabarit, **ctx):
     if ctx["moi"] and "mes_espaces" not in ctx:
         actif = (ctx.get("h") or ctx.get("p") or {}).get("id")
         ctx["mes_espaces"] = mes_espaces(ctx["moi"], actif)
+        ctx["invitation_en_attente"] = invitation_en_attente(ctx["moi"])
     r = tpl.TemplateResponse(request, gabarit, ctx)
     if ctx.get("h") and ctx.get("roles"):       # dernière organisation ouverte : on y revient à la connexion
         r.set_cookie("callplot_org", str(ctx["h"]["id"]), max_age=400 * 86400, httponly=True,
@@ -400,9 +417,9 @@ def deconnexion():
 
 def profil(request, moi, **extra):
     """Mon profil : affiché dans le cadre de la dernière organisation ouverte, avec son menu latéral."""
+    orgs = espaces_client(moi["id"])
     with db.web(moi["id"]) as c:
-        orgs = c.execute("select id, nom from hotels order by nom").fetchall()
-        prestas = c.execute("select id, nom from prestataires order by nom").fetchall()
+        prestas = [] if orgs else c.execute("select id, nom from prestataires order by nom").fetchall()
     for o in orgs:
         o["roles"] = ", ".join(NOMS_ROLES[r] for r in ROLES if r in db.roles(moi["id"], o["id"]))
     ids = [str(o["id"]) for o in orgs]
@@ -461,17 +478,14 @@ def accueil(request: Request):
     moi = utilisateur(request)
     if not moi:
         return page(request, "accueil.html")
+    clients = [str(r["id"]) for r in espaces_client(moi["id"])]
     with db.web(moi["id"]) as c:
-        hotels = [str(r["id"]) for r in c.execute("select id from hotels order by cree_le")]
         prestataires = [str(r["id"]) for r in c.execute("select id from prestataires order by cree_le")]
-    with db.proprio() as c:
-        attente = c.execute("select 1 from invitations where lower(email) = %s and accepte_le is null "
-                            "and refuse_le is null and expire_le > now() limit 1", (moi["email"].lower(),)).fetchone()
-    if not attente:
+    if not invitation_en_attente(moi):
         derniere = request.cookies.get("callplot_org")
-        if hotels:
-            raise Redirection(f"/h/{derniere if derniere in hotels else hotels[0]}")
-        if len(prestataires) == 1:
+        if clients:            # client (même s'il est aussi prestataire) : son tableau de bord
+            raise Redirection(f"/h/{derniere if derniere in clients else clients[0]}")
+        if prestataires:       # prestataire : son espace, la liste de ses clients
             raise Redirection(f"/p/{prestataires[0]}")
     return espaces(request)
 
