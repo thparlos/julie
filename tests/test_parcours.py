@@ -386,7 +386,14 @@ with TestClient(main.app) as app:
     r = dir_.get(doc_url + "/pdf"); ok(r.headers["content-type"] == "application/pdf" and r.content[:4] == b"%PDF", "téléchargement en PDF")
     dir_.post(doc_url + "/envoyer", data={"destinataires": "associe@hotel.test"})
     ok(mails[-1][0] == "associe@hotel.test" and mails[-1][3], "bouton Envoyer par e-mail")
-    ok("Envoyer par e-mail" in dir_.get(f"/h/{hid}/rapports/generes").text, "onglet Comptes rendus générés")
+    r = dir_.get(f"/h/{hid}/rapports/automatiques")
+    ok("Historique des comptes rendus" in r.text and "Renvoyer par e-mail" in r.text and "Serveur d&#39;e-mail non configuré" in r.text, "historique des comptes rendus sous les envois automatiques, avec le résultat de l'envoi")
+    r = dir_.get(f"/h/{hid}/rapports/generes", follow_redirects=False); ok(r.status_code == 303 and "/rapports/automatiques" in r.headers["location"], "ancien onglet redirigé vers l'historique")
+    r = dir_.get(f"/h/{hid}/rapports/documents"); ok("Compte rendu" in r.text and "Type" in r.text and "PDF" in r.text, "Documents générés : tous les documents, avec filtres")
+    ok("Aucun document avec ces filtres" in dir_.get(f"/h/{hid}/rapports/documents", params={"genre": "document"}).text, "filtre par type")
+    ok("Compte rendu ·" in dir_.get(f"/h/{hid}/rapports/documents", params={"du": "2020-01-01", "au": "2099-01-01"}).text, "filtre par date")
+    ok("Aucune analyse pour l&#39;instant" in dir_.get(f"/h/{hid}/rapports/historique").text or "Aucune analyse pour l'instant" in dir_.get(f"/h/{hid}/rapports/historique").text, "historique des analyses")
+    with db.proprio() as c: ok(c.execute("select envois->-1->'statuts' s from documents where hotel_id = %s order by id limit 1", (hid,)).fetchone()["s"] is not None, "résultat de chaque envoi gardé")
     ok(pre.get(doc_url, follow_redirects=False).status_code in (303, 403), "le prestataire Intégration n'accède pas aux comptes rendus")
     with db.proprio() as c: c.execute("update comptes_rendus_programmes set prochain = now() - interval '1 minute' where id = %s", (prog["id"],))
     n0 = len(mails)
@@ -394,7 +401,7 @@ with TestClient(main.app) as app:
     with db.proprio() as c:
         p2 = c.execute("select prochain from comptes_rendus_programmes where id = %s", (prog["id"],)).fetchone()["prochain"]
         nb = c.execute("select count(*) n from documents where programme_id = %s", (prog["id"],)).fetchone()["n"]
-        nt = c.execute("select count(*) n from notifications where hotel_id = %s and titre like 'Compte rendu envoyé%%'", (hid,)).fetchone()["n"]
+        nt = c.execute("select count(*) n from notifications where hotel_id = %s and titre like 'Compte rendu %%envoyé :%%'", (hid,)).fetchone()["n"]
     ok(nb == 1 and nt >= 1 and p2 > __import__("datetime").datetime.now(__import__("datetime").timezone.utc), "compte rendu rangé, notification, prochaine échéance planifiée")
     ok(cr.echeances() == 0, "pas de double envoi")
     dir_.post(f"/h/{hid}/comptes-rendus/programmes/{prog['id']}/supprimer")

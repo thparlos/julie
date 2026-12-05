@@ -65,7 +65,7 @@
 </div>
 
 {% if doc.envois %}
-<div class="carte"><h2>Envois</h2><ul>{% for e in doc.envois|reverse %}<li>{{ e.le }} : {{ e.a|join(', ') }}{% if e.par %} · par {{ e.par }}{% endif %}</li>{% endfor %}</ul></div>
+<div class="carte"><h2>Envois</h2><ul>{% for e in doc.envois|reverse %}<li>{{ e.le }} : {{ e.a|join(', ') }}{% if e.par %} · par {{ e.par }}{% endif %}{% for a, err in (e.statuts or {}).items() if err %} · <span class="moins">échec pour {{ a }} : {{ err }}</span>{% endfor %}</li>{% endfor %}</ul></div>
 {% endif %}
-<p><a class="btn3" href="/h/{{ h.id }}/rapports/{{ 'generes' if doc.genre == 'compte_rendu' else 'documents' }}">← Tous les {{ 'comptes rendus' if doc.genre == 'compte_rendu' else 'documents' }}</a></p>
+<p><a class="btn3" href="/h/{{ h.id }}/rapports/{{ 'automatiques#historique' if doc.genre == 'compte_rendu' else 'historique' }}">← {{ 'Historique des comptes rendus' if doc.genre == 'compte_rendu' else 'Historique des analyses' }}</a> <a class="btn3" href="/h/{{ h.id }}/rapports/documents">Tous les documents</a></p>
 {% endblock %}

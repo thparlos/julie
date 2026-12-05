@@ -1,6 +1,28 @@
 {% extends "hotel_base.html" %}
 {% block titre %}Rapports CallPlot · {{ h.nom }}{% endblock %}
 {% block contenu %}
+{% macro table_docs(docs, retour, montrer_genre=False) %}
+<div class="tableau"><table class="stack"><thead><tr><th>Document</th>{% if montrer_genre %}<th>Type</th>{% endif %}<th>Origine</th><th>Envoi</th><th></th></tr></thead><tbody>
+{% for d in docs %}
+  {% set e = d.envois[-1] if d.envois else none %}
+  {% set ko = (e.statuts|dictsort|selectattr(1)|list) if e and e.statuts else [] %}
+  <tr><td><a href="/h/{{ h.id }}/documents/{{ d.id }}"><strong>{{ d.titre }}</strong></a><br><span class="discret">généré le {{ d.cree_le.strftime('%d/%m/%Y à %H:%M') }}</span></td>
+    {% if montrer_genre %}<td>{{ 'Compte rendu' if d.genre == 'compte_rendu' else 'Analyse' }}</td>{% endif %}
+    <td class="discret">{% if d.programme %}Automatique · {{ d.programme }}{% elif d.programme_id %}Automatique{% else %}À la demande{% if d.auteur %} · {{ d.auteur }}{% endif %}{% endif %}</td>
+    <td>{% if not e %}<span class="discret">Non envoyé</span>
+      {% elif ko %}<span class="badge ko">Échec</span><br><span class="discret">{{ ko[0][0] }} : {{ ko[0][1] }}</span>
+      {% else %}<span class="badge ok">Envoyé</span><br><span class="discret">{{ e.le }} · {{ e.a|join(', ') }}{% if d.envois|length > 1 %} (+{{ d.envois|length - 1 }} envoi(s)){% endif %}</span>{% endif %}</td>
+    <td><div class="ligne" style="justify-content:flex-end">
+      <a class="btn3 petit" href="/h/{{ h.id }}/documents/{{ d.id }}/pdf">PDF</a>
+      <details class="menu-det"><summary class="btn3 petit">{{ 'Renvoyer' if e else 'Envoyer' }} par e-mail</summary>
+        <div class="deroulant" style="right:0;top:36px;padding:12px">
+          <form method="post" action="/h/{{ h.id }}/documents/{{ d.id }}/envoyer" class="pile">
+            <input type="hidden" name="retour" value="{{ retour }}">
+            <label class="champ">Destinataires<input type="text" name="destinataires" value="{{ (e.a|join(', ')) if e else moi.email }}" required></label>
+            <button class="btn petit">Envoyer le PDF</button></form></div></details></div></td></tr>
+{% endfor %}</tbody></table></div>
+{% endmacro %}
+
 {% if vue == 'analyse' %}
 <div class="entete"><div class="t"><h1>Nouvelle analyse</h1><p class="question">Posez une question sur vos appels : CallPlot l'étudie sur la période choisie et rédige un rapport.</p></div><span class="demo-tag">Fonction en préparation · exemple simulé</span></div>
 <form class="carte" method="get">
@@ -29,10 +51,14 @@
 </div>
 {% endif %}
 {% elif vue == 'historique' %}
-<div class="entete"><div class="t"><h1>Historique des analyses</h1><p class="question">Les questions déjà posées par votre équipe et leurs rapports.</p></div><span class="demo-tag">Fonction en préparation</span></div>
+<div class="entete"><div class="t"><h1>Historique des analyses</h1><p class="question">Chaque analyse demandée par votre équipe, avec son rapport en PDF à télécharger ou à envoyer par e-mail.</p></div><span class="demo-tag">Analyses en préparation</span></div>
+{% if info %}<div class="alerte ok">{{ info }}</div>{% endif %}{% if erreur %}<div class="alerte ko">{{ erreur }}</div>{% endif %}
+{% if docs %}<div class="carte" style="padding:0">{{ table_docs(docs, '/h/' ~ h.id ~ '/rapports/historique') }}</div>
+{% else %}
 <div class="carte"><div class="vide"><div class="rond">✎</div><h2>Aucune analyse pour l'instant</h2>
-  <p class="discret">Chaque analyse lancée depuis « Nouvelle analyse » sera gardée ici, avec la question, la période et la personne qui l'a demandée.</p>
+  <p class="discret">Chaque analyse lancée depuis « Nouvelle analyse » sera gardée ici avec la question, la période, la personne qui l'a demandée et son PDF, à télécharger ou à envoyer par e-mail.</p>
   <a class="btn" href="/h/{{ h.id }}/rapports">Lancer une analyse</a></div></div>
+{% endif %}
 {% elif vue == 'automatiques' %}
 <div class="entete"><div class="t"><h1>Comptes rendus automatiques</h1><p class="question">Recevez par e-mail un compte rendu complet de votre activité téléphonique, chaque semaine ou chaque mois, ou tout de suite.</p></div></div>
 {% if info %}<div class="alerte ok">{{ info }}</div>{% endif %}{% if erreur %}<div class="alerte ko">{{ erreur }}</div>{% endif %}
@@ -44,7 +70,7 @@
     <tr><td><strong>{{ p.nom }}</strong><br><span class="discret">{{ p.envoyes }} envoyé(s){% if p.auteur %} · créé par {{ p.auteur }}{% endif %}</span></td>
       <td>{{ 'Chaque semaine' if p.frequence == 'hebdo' else 'Chaque mois' }}</td>
       <td class="discret">{{ p.destinataires|join(', ') }}</td>
-      <td>{% if p.actif %}{{ p.prochain.strftime('%d/%m/%Y à %H h') }}{% else %}<span class="badge att">En pause</span>{% endif %}</td>
+      <td>{% if p.actif %}{{ p.prochain.strftime('%d/%m/%Y à %H h') }}{% else %}<span class="badge att">En pause</span>{% endif %}{% if p.derniere_erreur %}<br><span class="badge ko">Dernier envoi en échec</span> <span class="discret">{{ p.derniere_erreur }}</span>{% endif %}</td>
       <td><div class="ligne" style="justify-content:flex-end">
         <form method="post" action="/h/{{ h.id }}/comptes-rendus/programmes/{{ p.id }}/{{ 'pause' if p.actif else 'reprendre' }}"><button class="btn3 petit">{{ 'Mettre en pause' if p.actif else 'Reprendre' }}</button></form>
         <form method="post" action="/h/{{ h.id }}/comptes-rendus/programmes/{{ p.id }}/supprimer"><button class="btn3 petit">Supprimer</button></form></div></td></tr>
@@ -57,7 +83,7 @@
     <label class="champ">Destinataires (e-mails séparés par des virgules)<input type="text" name="destinataires" value="{{ moi.email }}" required></label>
     <div><button class="btn">Programmer</button></div>
   </form>
-  <p class="discret">L'envoi part à 7 h. Le compte rendu couvre la semaine (du lundi au dimanche) ou le mois écoulé, comparé à la période précédente. Il est joint en PDF et rangé dans « Comptes rendus générés ».</p>
+  <p class="discret">L'envoi part à 7 h. Le compte rendu couvre la semaine (du lundi au dimanche) ou le mois écoulé, comparé à la période précédente. Il est joint en PDF et gardé dans l'historique ci-dessous.</p>
 </div>
 <div class="carte">
   <h2>Générer un compte rendu maintenant</h2>
@@ -71,37 +97,28 @@
     <div><button class="btn">Générer le compte rendu</button></div>
   </form>
 </div>
-{% elif vue == 'generes' or vue == 'documents' %}
-{% if vue == 'generes' %}
-<div class="entete"><div class="t"><h1>Comptes rendus générés</h1><p class="question">Tous les comptes rendus envoyés automatiquement ou générés à la demande.</p></div>
-  <a class="btn2" href="/h/{{ h.id }}/rapports/automatiques">Programmer un envoi</a></div>
-{% else %}
-<div class="entete"><div class="t"><h1>Documents générés</h1><p class="question">Les rapports d'analyse enregistrés, prêts à partager.</p></div><span class="demo-tag">Rapports d'analyse en préparation</span></div>
-{% endif %}
+<div class="carte" id="historique" style="padding:0">
+  <div style="padding:20px 20px 4px"><h2>Historique des comptes rendus</h2>
+    <p class="discret">Chaque compte rendu généré, automatique ou à la demande : période, destinataires, résultat de l'envoi et PDF.</p></div>
+  {% if docs %}{{ table_docs(docs, '/h/' ~ h.id ~ '/rapports/automatiques') }}
+  {% else %}<p class="discret" style="padding:0 20px 20px">Aucun compte rendu pour l'instant.</p>{% endif %}
+</div>
+{% elif vue == 'documents' %}
+<div class="entete"><div class="t"><h1>Documents générés</h1><p class="question">Tous les documents de votre compte : comptes rendus et rapports d'analyse.</p></div></div>
 {% if info %}<div class="alerte ok">{{ info }}</div>{% endif %}{% if erreur %}<div class="alerte ko">{{ erreur }}</div>{% endif %}
-{% if docs %}
-<div class="carte" style="padding:0"><div class="tableau"><table class="stack"><thead><tr><th>Document</th><th>Origine</th><th>Envois</th><th></th></tr></thead><tbody>
-{% for d in docs %}
-  <tr><td><a href="/h/{{ h.id }}/documents/{{ d.id }}"><strong>{{ d.titre }}</strong></a><br><span class="discret">généré le {{ d.cree_le.strftime('%d/%m/%Y à %H:%M') }}</span></td>
-    <td class="discret">{% if d.programme %}Envoi automatique « {{ d.programme }} »{% elif d.programme_id %}Envoi automatique{% else %}À la demande{% if d.auteur %} · {{ d.auteur }}{% endif %}{% endif %}</td>
-    <td class="discret">{% if d.envois %}{% set e = d.envois[-1] %}{{ e.a|join(', ') }}{% if d.envois|length > 1 %} (+{{ d.envois|length - 1 }}){% endif %}{% else %}—{% endif %}</td>
-    <td><div class="ligne" style="justify-content:flex-end">
-      <a class="btn3 petit" href="/h/{{ h.id }}/documents/{{ d.id }}/pdf">Télécharger en PDF</a>
-      <details class="menu-det"><summary class="btn3 petit">Envoyer par e-mail</summary>
-        <div class="deroulant" style="right:0;top:36px;padding:12px">
-          <form method="post" action="/h/{{ h.id }}/documents/{{ d.id }}/envoyer" class="pile">
-            <input type="hidden" name="retour" value="/h/{{ h.id }}/rapports/{{ vue }}">
-            <label class="champ">Destinataires<input type="text" name="destinataires" value="{{ moi.email }}" required></label>
-            <button class="btn petit">Envoyer le PDF</button></form></div></details></div></td></tr>
-{% endfor %}</tbody></table></div></div>
-{% elif vue == 'generes' %}
-<div class="carte"><div class="vide"><div class="rond">✉</div><h2>Aucun compte rendu pour l'instant</h2>
-  <p class="discret">Programmez un envoi chaque semaine ou chaque mois, ou générez un compte rendu tout de suite.</p>
-  <a class="btn" href="/h/{{ h.id }}/rapports/automatiques">Comptes rendus automatiques</a></div></div>
+<form method="get" class="filtres-periode">
+  <label class="champ">Type<select name="genre"><option value="">Tous</option>
+    <option value="compte_rendu"{% if filtre.genre == 'compte_rendu' %} selected{% endif %}>Comptes rendus</option>
+    <option value="document"{% if filtre.genre == 'document' %} selected{% endif %}>Analyses</option></select></label>
+  <label class="champ">Du<input type="date" name="du" value="{{ filtre.du }}"></label>
+  <label class="champ">Au<input type="date" name="au" value="{{ filtre.au }}"></label>
+  <button class="btn2">Filtrer</button>{% if filtre.genre or filtre.du or filtre.au %}<a class="btn3" href="?">Tout afficher</a>{% endif %}
+</form>
+{% if docs %}<div class="carte" style="padding:0">{{ table_docs(docs, '/h/' ~ h.id ~ '/rapports/documents', True) }}</div>
 {% else %}
-<div class="carte"><div class="vide"><div class="rond">▤</div><h2>Aucun document pour l'instant</h2>
-  <p class="discret">Les rapports enregistrés depuis « Nouvelle analyse » apparaîtront ici, avec les mêmes boutons « Télécharger en PDF » et « Envoyer par e-mail ». Vos comptes rendus sont dans « Comptes rendus générés ».</p>
-  <a class="btn2" href="/h/{{ h.id }}/rapports/generes">Voir les comptes rendus</a></div></div>
+<div class="carte"><div class="vide"><div class="rond">▤</div><h2>Aucun document{% if filtre.genre or filtre.du or filtre.au %} avec ces filtres{% else %} pour l'instant{% endif %}</h2>
+  <p class="discret">Les comptes rendus et les rapports d'analyse apparaissent ici dès qu'ils sont générés.</p>
+  <a class="btn2" href="/h/{{ h.id }}/rapports/automatiques">Comptes rendus automatiques</a></div></div>
 {% endif %}
 {% endif %}
 {% endblock %}

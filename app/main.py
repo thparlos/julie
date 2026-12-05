@@ -795,16 +795,22 @@ def export(request: Request, hid: str):
 
 
 VUES_RAPPORTS = {"analyse": "analyse", "historique": "historique", "automatiques": "automatiques",
-                 "generes": "generes", "documents": "documents"}
+                 "documents": "documents"}
 
 
 @app.get("/h/{hid}/rapports", response_class=HTMLResponse)
 @app.get("/h/{hid}/rapports/{vue}", response_class=HTMLResponse)
-def rapports(request: Request, hid: str, vue: str = "analyse", q: str = "", info: str = "", erreur: str = ""):
+def rapports(request: Request, hid: str, vue: str = "analyse", q: str = "", info: str = "", erreur: str = "",
+             genre: str = "", du: str = "", au: str = ""):
+    if vue == "generes":          # ancien onglet : l'historique est désormais sous les comptes rendus automatiques
+        raise Redirection(f"/h/{hid}/rapports/automatiques#historique")
     if vue not in VUES_RAPPORTS:
         raise HTTPException(404, "Cette page n'existe pas.")
     moi, ctx = pilotage(request, hid)
     donnees = {}
+    sql_docs = ("select d.id, d.genre, d.titre, d.cree_le, d.envois, d.programme_id, d.contenu->>'periode' periode, "
+                "u.nom auteur, p.nom programme from documents d left join utilisateurs u on u.id = d.cree_par "
+                "left join comptes_rendus_programmes p on p.id = d.programme_id where d.hotel_id = %s ")
     with db.proprio() as c:
         if vue == "automatiques":
             donnees["programmes"] = c.execute(
@@ -812,13 +818,22 @@ def rapports(request: Request, hid: str, vue: str = "analyse", q: str = "", info
                 "from comptes_rendus_programmes p left join utilisateurs u on u.id = p.cree_par "
                 "where p.hotel_id = %s order by p.cree_le", (hid,)).fetchall()
             donnees["frequences"], donnees["periodes_cr"] = cr.FREQUENCES, cr.PERIODES_IMMEDIATES
-        if vue in ("generes", "documents"):
-            donnees["docs"] = c.execute(
-                "select d.id, d.titre, d.cree_le, d.envois, d.programme_id, u.nom auteur, p.nom programme "
-                "from documents d left join utilisateurs u on u.id = d.cree_par "
-                "left join comptes_rendus_programmes p on p.id = d.programme_id "
-                "where d.hotel_id = %s and d.genre = %s order by d.cree_le desc limit 200",
-                (hid, "compte_rendu" if vue == "generes" else "document")).fetchall()
+            donnees["docs"] = c.execute(sql_docs + "and d.genre = 'compte_rendu' order by d.cree_le desc limit 100",
+                                        (hid,)).fetchall()
+        elif vue == "historique":
+            donnees["docs"] = c.execute(sql_docs + "and d.genre = 'document' order by d.cree_le desc limit 200",
+                                        (hid,)).fetchall()
+        elif vue == "documents":
+            where, args = "", [hid]
+            if genre in ("compte_rendu", "document"):
+                where += "and d.genre = %s "
+                args.append(genre)
+            for borne, op, plus in ((du, ">=", 0), (au, "<", 1)):
+                if borne and re.fullmatch(r"\d{4}-\d{2}-\d{2}", borne):
+                    where += f"and d.cree_le {op} (%s::date + {plus}) "
+                    args.append(borne)
+            donnees["docs"] = c.execute(sql_docs + where + "order by d.cree_le desc limit 500", args).fetchall()
+            donnees["filtre"] = {"genre": genre, "du": du, "au": au}
     return page(request, "rapports.html", moi=moi, **ctx, vue=vue, q=q.strip()[:300], menu=vue, info=info,
                 erreur=erreur, **donnees)
 
@@ -881,10 +896,13 @@ async def compte_rendu_maintenant(request: Request, hid: str):
     dest = cr.adresses(str(f.get("destinataires") or ""))
     with db.proprio() as c:
         doc = cr.generer(c, hid, *per, cree_par=moi["id"])
-        if dest:
-            cr.envoyer(c, doc, dest, par=moi["nom"] or moi["email"])
-    raise Redirection(f"/h/{hid}/documents/{doc['id']}?info=" + quote(
-        f"Compte rendu généré et envoyé à {', '.join(dest)}." if dest else "Compte rendu généré."))
+        statuts = cr.envoyer(c, doc, dest, par=moi["nom"] or moi["email"]) if dest else {}
+    msg = "Compte rendu généré."
+    if dest:
+        ko = [a for a, e in statuts.items() if e]
+        msg = (f"Compte rendu généré. Envoi en échec pour {', '.join(ko)} : {statuts[ko[0]]}" if ko
+               else f"Compte rendu généré et envoyé à {', '.join(dest)}.")
+    raise Redirection(f"/h/{hid}/documents/{doc['id']}?info=" + quote(msg))
 
 
 def _document(c, hid, did):
@@ -901,7 +919,7 @@ def voir_document(request: Request, hid: str, did: int, info: str = "", erreur: 
     with db.proprio() as c:
         d = _document(c, hid, did)
     return page(request, "compte_rendu.html", moi=moi, **ctx, doc=d, c=d["contenu"], info=info, erreur=erreur,
-                menu="generes" if d["genre"] == "compte_rendu" else "documents")
+                menu="automatiques" if d["genre"] == "compte_rendu" else "historique")
 
 
 @app.get("/h/{hid}/documents/{did}/pdf")
@@ -924,7 +942,10 @@ async def envoyer_document(request: Request, hid: str, did: int):
     if not dest:
         raise Redirection(f"{retour}{sep}erreur=" + quote("Indiquez au moins une adresse e-mail valide."))
     with db.proprio() as c:
-        cr.envoyer(c, _document(c, hid, did), dest, par=moi["nom"] or moi["email"])
+        statuts = cr.envoyer(c, _document(c, hid, did), dest, par=moi["nom"] or moi["email"])
+    ko = [a for a, e in statuts.items() if e]
+    if ko:
+        raise Redirection(f"{retour}{sep}erreur=" + quote(f"Envoi en échec pour {', '.join(ko)} : {statuts[ko[0]]}"))
     raise Redirection(f"{retour}{sep}info=" + quote(f"Envoyé par e-mail à {', '.join(dest)}."))
 
 

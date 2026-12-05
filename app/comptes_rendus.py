@@ -339,7 +339,7 @@ def generer(c, hotel_id, debut, fin, libelle, cree_par=None, programme_id=None) 
                      (hotel_id, f"Compte rendu · {libelle}", debut, fin, json.dumps(cr), programme_id, cree_par)).fetchone()
 
 
-def envoyer(c, doc, destinataires: list[str], par: str | None = None) -> None:
+def envoyer(c, doc, destinataires: list[str], par: str | None = None) -> dict:
     """Envoie le document en PDF à chaque destinataire et garde la trace de l'envoi."""
     cr = doc["contenu"] if isinstance(doc["contenu"], dict) else json.loads(doc["contenu"])
     doc = {**doc, "contenu": cr}
@@ -347,8 +347,10 @@ def envoyer(c, doc, destinataires: list[str], par: str | None = None) -> None:
     tuiles = {t["nom"]: t["texte"] for t in cr["tuiles"]}
     resume = (f"Appels reçus : {tuiles.get('Appels reçus')} · décrochés : {tuiles.get('Taux de décroché')} · "
               f"manqués : {tuiles.get('Appels manqués')}")
+    statuts = {}
     for a in destinataires:
-        emails.envoyer(a, f"{doc['titre']} · {cr['organisation']}",
+        statuts[a] = emails.envoyer_suivi(
+                       a, f"{doc['titre']} · {cr['organisation']}",
                        f"Bonjour,\n\nVoici le compte rendu CallPlot de {cr['organisation']} pour la période : {cr['periode']}."
                        f"\n\n{resume}\n\nPoints d'attention :\n" + "\n".join(f"• {x}" for x in cr["points"][:4]) +
                        f"\n\nLe compte rendu complet est joint en PDF. Vous pouvez aussi le consulter en ligne :\n"
@@ -356,7 +358,9 @@ def envoyer(c, doc, destinataires: list[str], par: str | None = None) -> None:
                        + (f"\nEnvoyé par {par}.\n" if par else ""),
                        bouton="Voir le compte rendu", pieces=[fichier])
     c.execute("update documents set envois = envois || %s::jsonb where id = %s",
-              (json.dumps([{"le": datetime.now(ZoneInfo("Europe/Paris")).strftime("%d/%m/%Y à %H:%M"), "a": destinataires, "par": par}]), doc["id"]))
+              (json.dumps([{"le": datetime.now(ZoneInfo("Europe/Paris")).strftime("%d/%m/%Y à %H:%M"),
+                            "a": destinataires, "par": par, "statuts": statuts}]), doc["id"]))
+    return statuts
 
 
 def echeances() -> int:
@@ -366,18 +370,24 @@ def echeances() -> int:
         dus = c.execute("select p.*, h.fuseau from comptes_rendus_programmes p join hotels h on h.id = p.hotel_id "
                         "where p.actif and p.prochain <= now() for update of p skip locked").fetchall()
         for p in dus:
+            erreur = None
             try:
                 ref = maintenant_local(p["fuseau"])
                 debut, fin, libelle = periode(p["frequence"], p["fuseau"], ref)
                 doc = generer(c, p["hotel_id"], debut, fin, libelle, programme_id=p["id"])
-                envoyer(c, doc, list(p["destinataires"]))
-                notifications.pour_organisation(c, p["hotel_id"], f"Compte rendu envoyé : {libelle}",
-                                                f"« {p['nom']} » envoyé à {len(p['destinataires'])} destinataire(s).",
-                                                f"/h/{p['hotel_id']}/documents/{doc['id']}")
+                statuts = envoyer(c, doc, list(p["destinataires"]))
+                ko = [a for a, e in statuts.items() if e]
+                notifications.pour_organisation(
+                    c, p["hotel_id"], f"Compte rendu {'non envoyé' if ko else 'envoyé'} : {libelle}",
+                    (f"« {p['nom']} » : envoi en échec pour {', '.join(ko)}. Le PDF reste disponible dans l'historique."
+                     if ko else f"« {p['nom']} » envoyé à {len(p['destinataires'])} destinataire(s)."),
+                    f"/h/{p['hotel_id']}/documents/{doc['id']}")
+                erreur = statuts[ko[0]] if ko else None
                 n += 1
-            except Exception:                    # noqa: BLE001 — un compte rendu en échec n'arrête pas les autres
+            except Exception as e:               # noqa: BLE001 — un compte rendu en échec n'arrête pas les autres
                 log.exception("Compte rendu programmé %s en échec", p["id"])
+                erreur = f"Compte rendu non généré : {e}"[:300]
             prochain = prochaine_echeance(p["frequence"], p["fuseau"], maintenant_local(p["fuseau"]))
-            c.execute("update comptes_rendus_programmes set dernier_envoi = now(), prochain = %s where id = %s",
-                      (prochain.replace(tzinfo=ZoneInfo(p["fuseau"] or "Europe/Paris")), p["id"]))
+            c.execute("update comptes_rendus_programmes set dernier_envoi = now(), prochain = %s, derniere_erreur = %s "
+                      "where id = %s", (prochain.replace(tzinfo=ZoneInfo(p["fuseau"] or "Europe/Paris")), erreur, p["id"]))
     return n
