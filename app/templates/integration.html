@@ -19,7 +19,9 @@
     <li>Dans <strong>Intégrations → API</strong> : activer l'API, créer une application pour CallPlot, noter le Client ID et le Client Secret, et autoriser l'adresse IP du serveur CallPlot : <strong>51.15.124.80</strong> (masque 255.255.255.255).</li>
     <li><strong>Cloud Edition</strong> : l'adresse est celle du standard, en xxx.yeastarcloud.com.</li>
     <li><strong>Appliance ou Software Edition</strong> (standard sur place) : activer le FQDN Yeastar (Système → Réseau → Yeastar FQDN) et l'accès API à distance (Fonctionnalités → Accès à distance → API), puis utiliser cette adresse, par exemple xxx.ras.yeastar.com. Il faut un abonnement Standard, Enterprise ou Ultimate et un firmware 37.21 ou plus récent.</li>
+    <li><strong>Facultatif, pour l'analyse des conversations</strong> : activer l'enregistrement des appels (guide ci-dessous). Les statistiques d'appels fonctionnent sans.</li>
   </ol>
+  {% include "partiels/guide_enregistrement.html" %}
   <div style="margin-top:12px"><a class="btn" href="?etape=2{{ q }}">Continuer avec Yeastar P-Series</a></div>
 {% elif etape == 2 %}
   <h2>Autoriser CallPlot à lire le standard</h2>
@@ -91,6 +93,11 @@
       {% else %}<tr><td colspan="4" class="discret">Aucun poste trouvé sur le PBX.</td></tr>{% endfor %}
     </tbody></table></div>
     <datalist id="noms">{% for s in services %}<option value="{{ s }}">{% endfor %}</datalist>
+    <h3>Historique à récupérer</h3>
+    <label class="champ" style="max-width:420px">Appels passés à importer pour les statistiques<select name="historique">
+      {% if hist %}<option value="">Garder l'historique déjà récupéré</option>{% endif %}
+      {% for j, lib in HIST_CHOIX.items() %}<option value="{{ j }}"{% if not hist and j == 30 %} selected{% endif %}>{{ lib }}</option>{% endfor %}</select></label>
+    <p class="discret">L'import se fait en arrière-plan, par lots ; les statistiques se complètent au fur et à mesure. Il est gratuit : les anciens enregistrements ne sont pas transcrits. CallPlot ne récupère que ce que le standard a gardé.{% if mutualise %} Seuls les appels des numéros et postes cochés sont importés.{% endif %}</p>
     <div class="ligne"><a class="btn2" href="?etape=3{{ q }}">Retour</a><button class="btn">Enregistrer les associations</button></div>
   </form>
 {% elif etape == 5 %}
@@ -104,6 +111,23 @@
     {% else %}<tr><td colspan="3" class="discret">Aucun téléphone retenu.</td></tr>{% endfor %}
   </tbody></table></div>
   {% if mutualise %}<p class="discret">{{ nb_numeros }} numéro(s) entrant(s) retenu(s) pour cette organisation.</p>{% endif %}
+  {% if info %}<div class="alerte ok">{{ info }}</div>{% endif %}
+  {% with retour='/h/' ~ h.id ~ '/integration?etape=5' %}{% include "partiels/historique.html" %}{% endwith %}
+  <div class="carte" id="analyse">
+    <div class="carte-tete"><h2>Analyse des conversations</h2>{% if h.transcription %}<span class="badge ok">Activée</span>{% else %}<span class="badge info">Facultative</span>{% endif %}</div>
+    <p class="discret">En plus des statistiques, CallPlot peut résumer chaque appel décroché (sujets, langues, réponse apportée) à partir de son enregistrement. L'audio est traité puis oublié ; seule une synthèse anonymisée est gardée. Les heures analysées sont décomptées de la formule.</p>
+    {% if 'administration' in roles %}
+      <p><strong>C'est un choix de votre organisation</strong> : rien n'est analysé sans votre accord, et vous pouvez changer d'avis dans Réglages.</p>
+      <form method="post" action="/h/{{ h.id }}/integration/analyse" class="ligne"><input type="hidden" name="cx" value="{{ cx.id }}">
+        {% if h.transcription %}<input type="hidden" name="activer" value="0"><button class="btn2">Désactiver l'analyse</button>
+        {% else %}<input type="hidden" name="activer" value="1"><button class="btn">Activer l'analyse des conversations</button>{% endif %}
+      </form>
+      <p class="discret">Pour qu'elle fonctionne, l'enregistrement des appels doit être activé dans Yeastar, par vous ou par votre prestataire. Si les enregistrements n'arrivent pas, CallPlot vous le signale.</p>
+    {% else %}
+      <p class="discret">C'est à {{ h.nom }} de décider d'activer l'analyse{% if h.transcription %} : <strong>elle est activée</strong>, pensez à activer l'enregistrement des appels sur le standard{% else %}. Si elle l'active, il faudra que l'enregistrement des appels soit activé sur le standard{% endif %}. Vous serez prévenu si les enregistrements n'arrivent pas.</p>
+    {% endif %}
+    {% with ouvert=h.transcription %}{% include "partiels/guide_enregistrement.html" %}{% endwith %}
+  </div>
   <h3>Et maintenant ?</h3>
   <div class="guide">
     <div class="etape fait"><span class="num">✓</span><strong>Standard connecté</strong><span class="discret">CallPlot lit les appels du standard, jamais les numéros des appelants en clair.</span></div>

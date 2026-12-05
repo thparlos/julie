@@ -48,6 +48,8 @@ def preparer():
                from appels a join hotels h on h.id = a.hotel_id
                where h.transcription and a.connexion_id is not null and h.id <> all(%s::uuid[])
                  and a.importe_le >= coalesce(h.transcription_depuis, now()) - interval '1 day'
+                 -- un appel ancien (import de l'historique) n'est analysé que sur demande : analyser_passe()
+                 and a.debut >= (coalesce(h.transcription_depuis, now()) at time zone h.fuseau) - interval '1 day'
                  and exists (select 1 from etapes e where e.appel_id = a.id and e.decroche_humain
                              and coalesce(e.conversation_s, 0) >= %s)
                on conflict (appel_id) do nothing""", (pause, config.IA_CONVERSATION_MIN_S))
@@ -178,7 +180,7 @@ def passage() -> dict:
     with db.proprio() as c:
         attente = c.execute(
             """select t.id, t.appel_id, t.hotel_id, t.essais, t.cree_le < now() - make_interval(hours => %s) vieux,
-                      a.uid, a.connexion_id
+                      t.cree_le < now() - interval '2 days' perime, a.uid, a.connexion_id
                from traitements_audio t join appels a on a.id = t.appel_id join hotels h on h.id = t.hotel_id
                where h.transcription and (t.statut = 'attendu'
                      or (t.statut = 'erreur' and t.essais < %s and t.maj_le < now() - interval '15 minutes'))
@@ -213,6 +215,9 @@ def passage() -> dict:
                     couvert = complete or (plus_ancien is not None and plus_ancien <= t["uid"])
                     if couvert and t["vieux"]:
                         _maj(t, "absent", erreur="Aucun enregistrement sur le PBX pour cet appel.")
+                        res["absents"] += 1
+                    elif t["perime"]:          # appel ancien analysé sur demande : enregistrement trop ancien ou effacé
+                        _maj(t, "absent", erreur="Enregistrement introuvable sur le PBX (trop ancien ou effacé).")
                         res["absents"] += 1
                     continue
                 if minutes_du_jour() >= config.IA_MAX_MINUTES_JOUR:
@@ -263,3 +268,42 @@ def consommation(hotel_id) -> dict:
     return {**r, "minutes": round(r["secondes"] / 60), "cout": float(r["cout"]) + float(analyses["cout"]),
             "analyses_ia": analyses["n"], "cout_analyses": float(analyses["cout"]),
             "derniere_erreur": derniere["erreur"] if derniere else None}
+
+
+# ----------------------------------------------------------------- appels passés et enregistrements manquants
+SQL_PASSES = """from appels a join hotels h on h.id = a.hotel_id
+                where a.hotel_id = %s and a.connexion_id is not null
+                  and a.debut >= (now() at time zone h.fuseau) - make_interval(days => %s)
+                  and not exists (select 1 from traitements_audio t where t.appel_id = a.id)
+                  and exists (select 1 from etapes e where e.appel_id = a.id and e.decroche_humain
+                              and coalesce(e.conversation_s, 0) >= %s)"""
+
+
+def estimer_passe(c, hotel_id, jours: int) -> dict:
+    """Appels décrochés des N derniers jours pas encore analysés : nombre et heures de conversation."""
+    r = c.execute("select count(*) n, coalesce(sum((select sum(coalesce(e.conversation_s, 0)) from etapes e "
+                  "where e.appel_id = a.id and e.decroche_humain)), 0) s " + SQL_PASSES,
+                  (hotel_id, jours, config.IA_CONVERSATION_MIN_S)).fetchone()
+    return {"appels": r["n"], "heures": float(r["s"]) / 3600}
+
+
+def analyser_passe(c, hotel_id, jours: int) -> int:
+    """Met en file d'analyse les appels passés (demande explicite, après estimation). Renvoie leur nombre."""
+    return c.execute("insert into traitements_audio (hotel_id, appel_id, duree_s, statut, maj_le) "
+                     "select a.hotel_id, a.id, a.duree_s, 'attendu', now() " + SQL_PASSES +
+                     " on conflict (appel_id) do nothing", (hotel_id, jours, config.IA_CONVERSATION_MIN_S)).rowcount
+
+
+def etat_enregistrements(c, hotel_id) -> dict | None:
+    """Les enregistrements arrivent-ils ? Sur 7 jours : aucun trouvé alors que 3 appels ou plus en attendaient
+    → « aucun » ; plus d'appels sans enregistrement qu'avec → « partiel ». None si rien à signaler."""
+    r = c.execute("select count(*) filter (where t.statut = 'traite') traites, "
+                  "count(*) filter (where t.statut = 'absent' and coalesce(t.erreur, '') not like 'Enregistrement introuvable%%') absents "
+                  "from traitements_audio t join hotels h on h.id = t.hotel_id "
+                  "where t.hotel_id = %s and h.transcription and t.cree_le > now() - interval '7 days'",
+                  (hotel_id,)).fetchone()
+    if r["absents"] >= 3 and r["traites"] == 0:
+        return {"niveau": "aucun", **r}
+    if r["absents"] >= 3 and r["absents"] > r["traites"]:
+        return {"niveau": "partiel", **r}
+    return None

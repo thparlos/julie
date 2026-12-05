@@ -228,6 +228,9 @@ def collecter(cx: dict) -> dict:
         if not cx["hotel_id"] and not numeros and not postes:
             return res                                   # PBX mutualisé sans attribution : rien à prendre
         frontiere, nouvelle = cx["frontiere"], None
+        # Premier passage : seulement les 30 derniers jours. Plus loin, c'est l'import de l'historique (historique.py).
+        limite = None if frontiere else (time.strftime("%Y%m%d%H%M%S",
+                                                       time.localtime(time.time() - config.HISTORIQUE_JOURS * 86400)))
         for page in range(1, MAX_PAGES + 1):
             corps = c.requete("/openapi/v2.0/cdr/list", page=page, page_size=PAGE, sort_by="time", order_by="desc")
             rows = [r for r in corps.get("data", []) if r.get("uid")]
@@ -238,7 +241,7 @@ def collecter(cx: dict) -> dict:
                 connus = {r["uid"] for r in conn.execute(
                     "select uid from appels where connexion_id = %s and uid = any(%s)", (cx["id"], uids))}
             for row in rows:
-                if row["uid"] in connus or (frontiere and row["uid"] <= frontiere):
+                if row["uid"] in connus or (frontiere and row["uid"] <= frontiere) or (limite and row["uid"] < limite):
                     continue
                 detail = c.requete("/openapi/v2.0/cdr/detail", uid=row["uid"]).get("data")
                 hotel_id = hotel_de_l_appel(cx, row, detail, numeros, postes)
@@ -248,7 +251,8 @@ def collecter(cx: dict) -> dict:
                 with db.proprio() as conn:
                     enregistrer_appel(conn, cx, hotel_id, row, detail)
                 res["nouveaux"] += 1
-            if (frontiere and any(u <= frontiere for u in uids)) or len(rows) < PAGE:
+            if (frontiere and any(u <= frontiere for u in uids)) or (limite and any(u < limite for u in uids)) \
+                    or len(rows) < PAGE:
                 break
         if nouvelle and (frontiere is None or nouvelle > frontiere):
             with db.proprio() as conn:
@@ -316,6 +320,11 @@ def boucle(arret: threading.Event):
             tour()
         except Exception:                                # noqa: BLE001
             log.exception("Tour de collecte en échec")
+        try:
+            import historique
+            historique.avancer()
+        except Exception:                                # noqa: BLE001
+            log.exception("Import de l'historique en échec")
         try:
             import audio
             r = audio.passage()

@@ -1,0 +1,30 @@
+{# Import de l'historique : progression, ou formulaire pour remonter plus loin. Variables : hist, HIST_CHOIX, retour. #}
+<div class="carte" id="historique">
+  <div class="carte-tete"><h2>Historique des appels</h2>
+    {% if hist and hist.en_cours %}<span class="badge info">Import en cours</span>{% elif hist %}<span class="badge ok">À jour</span>{% endif %}</div>
+  {% if hist and hist.en_cours %}
+    <p class="discret">Récupération des {{ hist.libelle }} en arrière-plan, par lots, pour ne pas surcharger le standard. Vous pouvez fermer cette page.</p>
+    <div class="jauge" role="progressbar" aria-valuenow="{{ hist.pct }}" aria-valuemin="0" aria-valuemax="100" aria-label="Progression de l'import"><i id="hist-barre" style="width:{{ hist.pct }}%;background:var(--accent)"></i></div>
+    <p class="discret" id="hist-texte">{{ hist.pct }} % · {{ hist.importes }} appel(s) importé(s){% if hist.jusqu %} · jusqu'au {{ hist.jusqu.strftime('%d/%m/%Y') }}{% endif %}{% if hist.erreur %} · nouvel essai au prochain passage ({{ hist.erreur[:120] }}){% endif %}</p>
+    <script>
+    (function () {
+      var t = setInterval(function () {
+        fetch("/h/{{ h.id }}/historique.json").then(function (r) { return r.json(); }).then(function (d) {
+          document.getElementById("hist-barre").style.width = (d.en_cours ? d.pct : 100) + "%";
+          document.getElementById("hist-texte").textContent = (d.en_cours ? d.pct + " %" : "Terminé") + " · " + d.importes + " appel(s) importé(s)" + (d.jusqu ? " · jusqu'au " + d.jusqu : "");
+          if (!d.en_cours) clearInterval(t);
+        });
+      }, 15000);
+    })();
+    </script>
+  {% else %}
+    {% if hist %}<p class="discret">Dernier import : {{ hist.libelle }}, {{ hist.importes }} appel(s) récupéré(s){% if hist.jusqu %} jusqu'au {{ hist.jusqu.strftime('%d/%m/%Y') }}{% endif %}.{% if hist.incomplet %} Le standard n'avait pas gardé d'appels plus anciens.{% endif %}</p>
+    {% else %}<p class="discret">CallPlot a récupéré les 30 derniers jours au moment de la connexion.</p>{% endif %}
+    <form method="post" action="/h/{{ h.id }}/historique" class="ligne">
+      <input type="hidden" name="retour" value="{{ retour }}">
+      <label class="champ pousse">Remonter jusqu'à<select name="jours">{% for j, lib in HIST_CHOIX.items() %}<option value="{{ j }}"{% if j == 365 %} selected{% endif %}>{{ lib }}</option>{% endfor %}</select></label>
+      <button class="btn2">Récupérer l'historique</button>
+    </form>
+    <p class="discret petit-txt">Gratuit : les anciens appels alimentent les statistiques. Leurs enregistrements ne sont pas transcrits, sauf si vous le demandez dans Réglages. CallPlot ne peut récupérer que ce que le standard a gardé (Yeastar conserve par défaut jusqu'à 200 000 appels).</p>
+  {% endif %}
+</div>

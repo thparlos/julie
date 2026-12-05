@@ -1,0 +1,17 @@
+{# Guide pas à pas : activer l'enregistrement des appels dans Yeastar P-Series. Variable « ouvert » pour le déplier. #}
+<details class="carte guide-yeastar" id="enregistrement"{% if ouvert %} open{% endif %}>
+  <summary style="cursor:pointer"><strong>Guide : activer l'enregistrement des appels dans Yeastar P-Series</strong> <span class="discret">5 minutes, à faire par l'organisation ou son prestataire</span></summary>
+  <p class="discret">L'analyse des conversations a besoin de l'enregistrement de chaque appel décroché. CallPlot le récupère, le transcrit puis l'oublie : l'audio n'est jamais conservé. Sans enregistrement, les statistiques d'appels fonctionnent quand même.</p>
+  <ol class="pas-a-pas">
+    <li><strong>Connectez-vous à l'interface web du standard</strong> avec un compte administrateur (l'adresse en xxx.yeastarcloud.com ou xxx.ras.yeastar.com).</li>
+    <li><strong>Ouvrez Fonctions d'appel → Enregistrement → Périmètre d'enregistrement</strong> <span class="discret">(en anglais : Call Features → Recording → Recording Scope)</span>.</li>
+    <li><strong>Enregistrer les postes</strong> <span class="discret">(Record Extensions)</span> : faites passer les postes qui décrochent (accueil, réception, services) de la colonne « Disponibles » à « Sélectionnés ». Avec l'icône crayon, cochez les types d'appels <strong>Entrant</strong> et <strong>Sortant</strong> (Interne est facultatif). Cochez aussi « Continuer l'enregistrement après un transfert ».</li>
+    <li><strong>Enregistrer les lignes</strong> <span class="discret">(Record Trunks, facultatif)</span> : sélectionnez les lignes entrantes pour enregistrer aussi les appels qui ne passent pas par un poste suivi.</li>
+    <li><strong>Enregistrer les files d'attente</strong> <span class="discret">(Record Queues)</span> si vos appels passent par une file.</li>
+    <li>Cliquez sur <strong>Enregistrer et appliquer</strong> <span class="discret">(Save and Apply)</span>.</li>
+    <li><strong>Prévenez les appelants</strong> : dans le même menu, section <strong>Tonalités d'enregistrement</strong> <span class="discret">(Recording Tones)</span>, choisissez une annonce pour « Appel entrant enregistré », par exemple « Cet appel peut être enregistré pour améliorer notre accueil ». C'est une obligation d'information (RGPD).</li>
+    <li><strong>Vérifiez la place disponible</strong> : en Cloud Edition, la capacité d'enregistrement est un forfait de minutes ; en Appliance, l'espace disque. Le nettoyage automatique se règle dans Système → Stockage → Nettoyage automatique. CallPlot récupère chaque enregistrement dans les heures qui suivent l'appel : quelques jours de conservation suffisent.</li>
+  </ol>
+  <p class="discret"><strong>Ensuite :</strong> passez un appel test et décrochez. Sous 15 minutes, il apparaît comme « analysé » dans Réglages. Dans Intégrations, « Tester la connexion » doit afficher <em>Enregistrements des appels : OK</em> ; sinon, vérifiez que l'application API créée pour CallPlot a bien accès aux enregistrements.</p>
+  <p class="discret petit-txt">Documentation Yeastar : <a href="https://help.yeastar.com/en/p-series-cloud-edition/administrator-guide/set-up-call-recording.html" target="_blank" rel="noopener">enregistrement des appels</a> · <a href="https://help.yeastar.com/en/p-series-software-edition/administrator-guide/set-up-recording-prompts.html" target="_blank" rel="noopener">annonces d'enregistrement</a></p>
+</details>

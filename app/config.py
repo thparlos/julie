@@ -23,6 +23,9 @@ SMTP_MOT_DE_PASSE = os.getenv("JULIE_SMTP_MOT_DE_PASSE", "")
 EXPEDITEUR = os.getenv("JULIE_EXPEDITEUR", "CallPlot <noreply@example.invalid>")
 
 COLLECTE_INTERVALLE = int(os.getenv("JULIE_COLLECTE_INTERVALLE", "300"))
+HISTORIQUE_JOURS = int(os.getenv("JULIE_HISTORIQUE_JOURS", "30"))       # premier passage : 30 derniers jours
+IMPORT_SECONDES = float(os.getenv("JULIE_IMPORT_SECONDES", "120"))      # temps d'import d'historique par tour
+IMPORT_PAUSE_S = float(os.getenv("JULIE_IMPORT_PAUSE_S", "0.5"))        # pause entre deux pages Yeastar
 COLLECTE_ACTIVE = os.getenv("JULIE_COLLECTE", "1") == "1"
 COOKIE_SECURISE = URL.startswith("https://")
 STATS_INTERVALLE = int(os.getenv("JULIE_STATS_INTERVALLE", "600"))   # pré-calcul du tableau de bord

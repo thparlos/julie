@@ -26,6 +26,7 @@ import audio
 import collecte
 import comptes_rendus as cr
 import support
+import historique
 import admin
 import config
 import db
@@ -720,15 +721,34 @@ def contexte_hotel(moi, hid, libre=False):
                           "and a.statut = 'actif' limit 1", (hid, moi["id"])).fetchone()
             retour_presta = r and r["prestataire_id"]
     bloque = abo["bloque"] and concerne
+    with db.proprio() as c:
+        enreg = audio.etat_enregistrements(c, hid) if h["transcription"] else None
+        if enreg:      # une notification par semaine au plus, pour l'organisation et son prestataire (rôle Intégration)
+            notif.pour_organisation(
+                c, hid, "Les enregistrements des appels ne sont pas transmis par votre standard" if enreg["niveau"] == "aucun"
+                else "Une partie des appels n'a pas d'enregistrement",
+                "L'analyse des conversations en a besoin : activez l'enregistrement dans Yeastar (guide pas à pas).",
+                f"/h/{hid}/standard#enregistrement" if "administration" in roles else f"/h/{hid}/integration?etape=5#enregistrement",
+                cle=f"enreg-{enreg['niveau']}-{hid}-{datetime.now().strftime('%G-%V')}",
+                roles=("administration", "integration"))
     if bloque and not libre:
         raise Redirection(f"/h/{hid}/abonnement" if admin else f"/h/{hid}/export")
     abo["lien"] = f"/h/{hid}/abonnement" if admin else None
     if concerne:
         notifier_abonnement(h, abo)
-    return {"h": h, "roles": roles, "retour_presta": retour_presta,
+    alertes = alertes_abonnement(h, abo, admin) if concerne else []
+    if enreg:
+        alertes.append({"classe": "ko" if enreg["niveau"] == "aucun" else "att", "texte":
+                        ("<strong>Les enregistrements des appels ne sont pas transmis par votre standard.</strong> "
+                         f"{enreg['absents']} appel(s) décroché(s) cette semaine, aucun enregistrement trouvé : "
+                         "l'analyse des conversations ne peut pas fonctionner.") if enreg["niveau"] == "aucun" else
+                        (f"<strong>{enreg['absents']} appel(s) sans enregistrement cette semaine</strong> "
+                         f"(contre {enreg['traites']} analysé(s)). Certains postes ou lignes ne sont sans doute pas "
+                         "enregistrés dans Yeastar."),
+                        "lien": f"/h/{hid}/standard#enregistrement" if admin else None, "bouton": "Voir le guide"})
+    return {"h": h, "roles": roles, "retour_presta": retour_presta, "enreg": enreg,
             "roles_libelle": ", ".join(NOMS_ROLES[r] for r in ROLES if r in roles),
-            "abo": abo if concerne else None, "bloque": bloque,
-            "alertes": alertes_abonnement(h, abo, admin) if concerne else []}
+            "abo": abo if concerne else None, "bloque": bloque, "alertes": alertes}
 
 
 def notifier_abonnement(h, abo):
@@ -822,8 +842,41 @@ def ensemble(request: Request, hid: str, onglet: str = ""):
     if onglet in ANCIENS_ONGLETS:            # anciennes adresses /h/<id>?onglet=…
         raise Redirection(f"/h/{hid}/tableau/{ANCIENS_ONGLETS[onglet]}")
     moi, ctx = pilotage(request, hid)
+    mer = mise_en_route(hid, ctx["h"]) if "administration" in ctx["roles"] else None
     return page(request, "ensemble.html", moi=moi, **ctx, **etat_connexion(hid), periodes=stats.PERIODES,
-                appels=indicateurs.appels(moi["id"], hid, 8), cartes_ids=CARTES_ENSEMBLE, menu="ensemble")
+                appels=indicateurs.appels(moi["id"], hid, 8), cartes_ids=CARTES_ENSEMBLE, menu="ensemble", mer=mer)
+
+
+def mise_en_route(hid, h) -> dict:
+    """Checklist « Mise en route » de la vue d'ensemble : ce qui reste à faire pour bien utiliser CallPlot."""
+    with db.proprio() as c:
+        cx = connexion_de_l_hotel(c, hid)
+        tels = c.execute("select p.numero, s.nom from postes p left join services s on s.id = p.service_id "
+                         "where p.hotel_id = %s and p.valable_au is null", (hid,)).fetchall()
+        appels = c.execute("select count(*) n from appels where hotel_id = %s", (hid,)).fetchone()["n"]
+        analyses = c.execute("select count(*) n from traitements_audio where hotel_id = %s and statut = 'traite'",
+                             (hid,)).fetchone()["n"]
+        equipe = c.execute("select (select count(*) from membres_hotel where hotel_id = %s) + (select count(*) from "
+                           "invitations where hotel_id = %s and cible <> 'prestataire') n", (hid, hid)).fetchone()["n"]
+    techniques = sum(tel.nom_technique(t["nom"], t["numero"]) for t in tels)
+    etapes = [
+        {"fait": bool(cx and cx["connecte_le"]), "titre": "Connecter le standard", "lien": f"/h/{hid}/standard",
+         "texte": "Vous-même ou votre prestataire, en 4 étapes."},
+        {"fait": bool(tels) and not techniques, "titre": "Donner un nom parlant aux téléphones", "lien": f"/h/{hid}/telephones",
+         "texte": f"{techniques} téléphone(s) ont encore un nom technique." if techniques else
+                  "« Réception » se lit mieux que « 1001 » dans les statistiques."},
+        {"fait": appels > 0, "titre": "Recevoir un premier appel", "lien": f"/h/{hid}/journal",
+         "texte": "Appelez votre numéro : l'appel apparaît dans le journal sous 5 minutes."},
+        {"fait": equipe > 1, "titre": "Inviter l'équipe", "lien": f"/h/{hid}/membres",
+         "texte": "Administration pour gérer, Consultation pour suivre les statistiques."},
+    ]
+    if h["transcription"]:
+        etapes.append({"fait": analyses > 0, "titre": "Recevoir une première conversation analysée",
+                       "lien": f"/h/{hid}/standard#enregistrement",
+                       "texte": "Il faut que l'enregistrement des appels soit activé dans Yeastar (guide pas à pas)."})
+    faites = sum(e["fait"] for e in etapes)
+    return {"etapes": etapes, "faites": faites, "total": len(etapes), "fini": faites == len(etapes),
+            "analyse_proposee": not h["transcription"]}
 
 
 @app.get("/h/{hid}/tableau/{vue}", response_class=HTMLResponse)
@@ -1559,9 +1612,78 @@ def reglages(request: Request, hid: str, enregistre: int = 0, erreur: str = "", 
         services_hotel(c, hid)
         services = c.execute("select id, nom, objectif_decroche from services where hotel_id = %s order by nom",
                              (hid,)).fetchall()
+        passes = {j: audio.estimer_passe(c, hid, j) for j in (7, 30, 90)} if r["transcription"] else {}
+        hist = historique.etat(c, hid)
+        restant = max(0.0, ctx["abo"]["plafond_h"] - ctx["abo"]["utilisees"]) if ctx.get("abo") else 0.0
     return page(request, "reglages.html", moi=moi, **ctx, r=r, services=services, enregistre=enregistre,
                 erreur=erreur, info=info, menu="reglages", ia_active=config.IA_ACTIVE, conso=audio.consommation(hid),
-                prix_minute=config.IA_PRIX_MINUTE)
+                prix_minute=config.IA_PRIX_MINUTE, passes=passes, restant_h=restant, hist=hist)
+
+
+@app.post("/h/{hid}/reglages/analyser-passe")
+def analyser_passe(request: Request, hid: str, jours: int = Form(...), confirmer: str = Form("")):
+    """Analyse d'appels passés, sur demande explicite : l'estimation est affichée avant, la confirmation est cochée."""
+    moi = connecte(request)
+    ctx = contexte_hotel(moi, hid)
+    exiger(moi, hid, "administration")
+    if jours not in (7, 30, 90):
+        raise HTTPException(400, "Période inconnue.")
+    if confirmer != "oui":
+        raise Redirection(f"/h/{hid}/reglages?erreur=" + quote("Cochez la case pour confirmer l'analyse.") + "#passe")
+    if not ctx["h"]["transcription"]:
+        raise Redirection(f"/h/{hid}/reglages?erreur=" + quote("Activez d'abord l'analyse des conversations.") + "#analyse")
+    with db.proprio() as c:
+        n = audio.analyser_passe(c, hid, jours)
+    collecte.reveiller()
+    raise Redirection(f"/h/{hid}/reglages?info=" + quote(
+        f"{n} appel(s) des {jours} derniers jours mis en analyse. Ils sont traités au fil des passages (toutes les "
+        f"5 minutes) et décomptés de votre forfait.") + "#passe")
+
+
+@app.post("/h/{hid}/historique")
+def importer_historique(request: Request, hid: str, jours: int = Form(...), retour: str = Form("")):
+    """Récupérer l'historique du journal des appels (30 jours à 12 mois), en arrière-plan."""
+    moi = connecte(request)
+    exiger(moi, hid, "integration")
+    if jours not in historique.CHOIX:
+        raise HTTPException(400, "Période inconnue.")
+    with db.proprio() as c:
+        cx = connexion_de_l_hotel(c, hid)
+        if not cx or not cx["connecte_le"]:
+            raise HTTPException(400, "Connectez d'abord le standard.")
+        historique.demander(c, hid, cx["id"], jours, moi["id"])
+    collecte.reveiller()
+    retour = retour if retour.startswith(f"/h/{hid}/") else f"/h/{hid}/standard"
+    raise Redirection(retour + ("&" if "?" in retour else "?") + "info=" + quote(
+        f"Import de l'historique lancé ({historique.CHOIX[jours]}). Il se fait en arrière-plan : vous pouvez fermer "
+        f"cette page.") + "#historique")
+
+
+@app.get("/h/{hid}/historique.json")
+def historique_json(request: Request, hid: str):
+    moi = connecte(request)
+    exiger(moi, hid, "integration")
+    with db.proprio() as c:
+        e = historique.etat(c, hid)
+    if not e:
+        return JSONResponse({"en_cours": False})
+    return JSONResponse({"en_cours": e["en_cours"], "pct": e["pct"], "importes": e["importes"],
+                         "jusqu": e["jusqu"].strftime("%d/%m/%Y") if e["jusqu"] else None,
+                         "erreur": e["erreur"]}, headers={"Cache-Control": "no-store"})
+
+
+@app.post("/h/{hid}/integration/analyse")
+def integration_analyse(request: Request, hid: str, activer: str = Form("0"), cx: str = Form("")):
+    """Étape « Analyse des conversations » de l'intégration : un choix explicite de l'organisation (RGPD)."""
+    moi = connecte(request)
+    exiger(moi, hid, "administration")
+    oui = activer == "1"
+    with db.proprio() as c:
+        c.execute("update hotels set transcription_depuis = case when %s and not transcription then now() "
+                  "else transcription_depuis end, transcription = %s where id = %s", (oui, oui, hid))
+    raise Redirection(f"/h/{hid}/integration?etape=5" + (f"&cx={quote(cx)}" if cx else "") + "&info=" + quote(
+        "Analyse des conversations activée : pensez à activer l'enregistrement dans Yeastar (guide ci-dessous)."
+        if oui else "Analyse des conversations désactivée.") + "#analyse")
 
 
 @app.post("/h/{hid}/reglages")
@@ -1689,8 +1811,10 @@ def standard(request: Request, hid: str, envoye: int = 0, test: int = 0, info: s
             controles = collecte.client(cx).verifier()
         except yeastar.ErreurYeastar as e:
             controles = [{"nom": "Connexion à l'API", "ok": False, "detail": str(e), "technique": e.technique}]
+    with db.proprio() as c:
+        hist = historique.etat(c, hid)
     return page(request, "standard.html", moi=moi, **ctx, cx=cx, envoye=envoye, sante=sante, controles=controles,
-                info=info, systemes=systemes_hotel(hid),
+                info=info, systemes=systemes_hotel(hid), hist=hist, HIST_CHOIX=historique.CHOIX,
                 conso=audio.consommation(hid) if sante else None, menu="standard")
 
 
@@ -1788,6 +1912,10 @@ def integration(request: Request, hid: str, etape: int = 1, cx: int | None = Non
             donnees["controles"] = collecte.client(connexion_).verifier()
         except yeastar.ErreurYeastar as e:
             donnees["controles"] = [{"nom": "Connexion à l'API", "ok": False, "detail": str(e), "technique": e.technique}]
+    if etape in (4, 5):
+        with db.proprio() as c:
+            donnees["hist"] = historique.etat(c, hid)
+        donnees["HIST_CHOIX"] = historique.CHOIX
     if etape == 4:
         donnees.update(liste_postes(hid, connexion_))
     if etape == 5:          # récapitulatif après l'enregistrement des associations
@@ -1929,6 +2057,9 @@ async def enregistrer_postes(request: Request, hid: str):
                   "where a.id = e.appel_id and a.hotel_id = %s and p.connexion_id = a.connexion_id "
                   "and p.hotel_id = a.hotel_id and p.numero = e.vers_numero and p.valable_au is null", (hid,))
         tel.appliquer_noms(c, hid, noms)
+        jours = int(form.get("historique") or 30)
+        if (premiere or form.get("historique")) and jours in historique.CHOIX and (postes or numeros):
+            historique.demander(c, hid, cx["id"], jours, moi["id"])
     collecte.reveiller()
     h = hotel(hid)
     with db.proprio() as c:
@@ -2186,6 +2317,7 @@ def prestataire(request: Request, pid: str, envoye: int = 0, erreur: str = "", i
                 h["etat"] = ("Connecté · noms à vérifier", "att")
             else:
                 h["etat"] = ("Connecté", "ok")
+            h["enreg"] = audio.etat_enregistrements(c, h["id"]) if h["statut"] == "actif" and h["connecte_le"] else None
     return page(request, "prestataire.html", moi=moi, p=p, hotels=hotels, envoye=envoye, erreur=erreur, info=info,
                 NOMS_ROLES=NOMS_ROLES, menu="clients")
 

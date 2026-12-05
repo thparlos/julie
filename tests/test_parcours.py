@@ -696,6 +696,59 @@ with TestClient(main.app) as app:
     ok(nj == 5, "chaque action est journalisée")
     ok("Usage abusif" in pre.get(f"/admin/organisations/{hc}").text, "journal sur la fiche de l'organisation")
     main.config.ADMINS = set()
+    # Historique : import au choix en arrière-plan, anciens appels jamais transcrits sans demande, aides
+    import historique, audio as _audio
+    from datetime import datetime as _dt, timedelta as _tdl
+    vieux_uid = (_dt.now() - _tdl(days=60)).strftime("%Y%m%d%H%M%S") + ".9"
+    tres_vieux = (_dt.now() - _tdl(days=500)).strftime("%Y%m%d%H%M%S") + ".9"
+    _req = FauxClient.requete
+    def _req_hist(self, chemin, **p):
+        if "cdr/list" in chemin:
+            return {"data": [{"uid": vieux_uid, "call_from_number": "0633333333", "call_to_number": "201", "call_type": "Inbound", "dids": [{"number": "0493000010"}], "call_duration": 90},
+                             {"uid": tres_vieux, "call_from_number": "0633333333", "call_to_number": "201", "call_type": "Inbound", "dids": [{"number": "0493000010"}], "call_duration": 90}]}
+        if "cdr/detail" in chemin and p.get("uid") in (vieux_uid, tres_vieux):
+            return {"data": {"timeline": [{"leg": 1, "call_from_number": "0633333333", "call_to": "X<201>", "status": "ANSWERED", "talk_duration": 80, "ring_duration": 4}]}}
+        return _req(self, chemin, **p)
+    FauxClient.requete = _req_hist
+    with db.proprio() as c:
+        c.execute("update hotels set transcription = true, transcription_depuis = now() where id = %s", (hid,))
+        cxh = main.connexion_de_l_hotel(c, hid)
+    r = dir_.get(f"/h/{hid}/standard"); ok("Historique des appels" in r.text and "Périmètre d'enregistrement" in r.text, "Intégrations : historique et guide d'enregistrement Yeastar")
+    r = dir_.post(f"/h/{hid}/historique", data={"jours": "180"}); ok("historique lancé (6 derniers mois)" in r.text and "Import en cours" in r.text, "import de l'historique lancé, progression affichée")
+    ok(dir_.get(f"/h/{hid}/historique.json").json()["en_cours"] is True, "progression en JSON")
+    historique.avancer(5)
+    with db.proprio() as c:
+        imp = c.execute("select * from imports_historique where hotel_id = %s order by id desc limit 1", (hid,)).fetchone()
+        a_vieux = c.execute("select id from appels where uid = %s", (vieux_uid,)).fetchone()
+        a_tres = c.execute("select id from appels where uid = %s", (tres_vieux,)).fetchone()
+    ok(imp["termine_le"] and imp["importes"] == 1 and a_vieux and not a_tres, "historique de 6 mois importé, rien au-delà")
+    ok(dir_.get(f"/h/{hid}/historique.json").json()["en_cours"] is False, "import terminé")
+    _audio.preparer()
+    with db.proprio() as c:
+        ok(not c.execute("select 1 from traitements_audio where appel_id = %s", (a_vieux["id"],)).fetchone(), "un appel ancien n'est pas transcrit automatiquement")
+        est = _audio.estimer_passe(c, hid, 90)
+    ok(est["appels"] >= 1 and est["heures"] > 0, "estimation des appels passés à analyser")
+    r = dir_.get(f"/h/{hid}/reglages"); ok("Analyser des appels passés" in r.text and "90 derniers jours" in r.text and "Il vous reste environ" in r.text, "Réglages : analyse des appels passés avec estimation")
+    r = dir_.post(f"/h/{hid}/reglages/analyser-passe", data={"jours": "90"}); ok("Cochez la case" in r.text, "analyse du passé : confirmation obligatoire")
+    r = dir_.post(f"/h/{hid}/reglages/analyser-passe", data={"jours": "90", "confirmer": "oui"})
+    with db.proprio() as c:
+        ok(c.execute("select statut from traitements_audio where appel_id = %s", (a_vieux["id"],)).fetchone()["statut"] == "attendu" and "mis en analyse" in r.text, "analyse du passé lancée sur demande")
+    FauxClient.requete = _req
+    # Enregistrements non transmis : alerte et notification (une par semaine)
+    with db.proprio() as c:
+        ids = [c.execute("insert into appels (hotel_id, connexion_id, uid, debut) values (%s, %s, %s, now()) returning id", (hid, cxh["id"], f"20991231000{k}.1")).fetchone()["id"] for k in range(3)]
+        for i_, aid in enumerate(ids):
+            c.execute("insert into traitements_audio (hotel_id, appel_id, statut, erreur, maj_le) values (%s, %s, 'absent', 'Aucun enregistrement sur le PBX pour cet appel.', now())", (hid, aid))
+        c.execute("update traitements_audio set statut = 'absent', erreur = 'Aucun enregistrement sur le PBX pour cet appel.' where appel_id = %s", (a_vieux["id"],))
+    r = dir_.get(f"/h/{hid}"); ok(len(ids) >= 2 and "ne sont pas transmis par votre standard" in r.text and "Voir le guide" in r.text, "alerte : enregistrements non transmis")
+    dir_.get(f"/h/{hid}/journal")
+    with db.proprio() as c:
+        nn = c.execute("select count(*) n from notifications where utilisateur_id = %s and titre like 'Les enregistrements des appels ne sont pas transmis%%'", (claire,)).fetchone()["n"]
+    ok(nn == 1, "notification enregistrements non transmis, une seule fois")
+    # Étape « Analyse des conversations » de l'intégration et mise en route
+    r = dir_.post(f"/h/{hid}/integration/analyse", data={"activer": "0"}); ok("Analyse des conversations désactivée" in r.text and not main.hotel(hid)["transcription"], "intégration : analyse désactivable")
+    r = dir_.post(f"/h/{hid}/integration/analyse", data={"activer": "1"}); ok("Analyse des conversations activée" in r.text and main.hotel(hid)["transcription"] and "Périmètre d'enregistrement" in r.text, "intégration : analyse activée avec le guide Yeastar")
+    r = dir_.get(f"/h/{hid}"); ok("Mise en route" in r.text and "première conversation analysée" in r.text, "vue d'ensemble : mise en route")
 # Jeton Yeastar : un seul, réutilisé (même après redémarrage), libéré à la fin ; erreurs lisibles
 import httpx
 appels_y = {"get_token": 0, "del_token": 0, "liste": 0}

@@ -314,3 +314,8 @@ summary.btn3::-webkit-details-marker{display:none}
 .systeme.bientot{background:var(--fond)}.systeme.bientot strong{color:var(--gris)}
 .systeme .prevenu{color:var(--ok);font-weight:600}
 .systeme form{margin-top:auto}.systeme .btn{margin-top:auto}
+/* Guides pas à pas (aides dans l'interface) */
+.pas-a-pas{margin:10px 0;padding-left:22px;display:flex;flex-direction:column;gap:8px;line-height:1.5}
+.pas-a-pas li::marker{font-weight:700;color:var(--accent)}
+.guide-yeastar summary{list-style:revert}
+.mise-en-route .etape a{font-weight:600}

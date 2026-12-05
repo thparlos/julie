@@ -26,6 +26,10 @@ Sans SMTP configuré, les e-mails sont seulement écrits dans le journal (`journ
 
 Vérification de l'adresse obligatoire : après l'inscription, la personne ne voit que la page « Vérifiez votre e-mail » tant qu'elle n'a pas cliqué sur le lien (valable 48 h, renvoi limité à un par minute, adresse modifiable). L'essai gratuit démarre à la vérification. Une personne qui s'inscrit depuis une invitation reçue à la même adresse est vérifiée d'office. Les comptes qui existaient avant cette mise à jour sont considérés comme vérifiés.
 
+## Historique des appels et aides
+
+À la connexion, CallPlot récupère les 30 derniers jours. Depuis l'étape « Téléphones » de l'intégration ou la page Intégrations, on peut remonter jusqu'à 3, 6 ou 12 mois : l'import se fait en arrière-plan, par lots (`JULIE_IMPORT_SECONDES`, 120 s par tour ; `JULIE_IMPORT_PAUSE_S`, 0,5 s entre deux pages), avec une barre de progression. Pour un standard mutualisé, seuls les appels des numéros et postes de l'organisation sont importés. Les anciens appels ne sont jamais transcrits automatiquement : Réglages → « Analyser des appels passés » (7, 30 ou 90 jours) affiche une estimation des heures avant confirmation. Si l'analyse est activée mais que les enregistrements n'arrivent pas, une alerte et une notification (client et prestataire) renvoient au guide pas à pas d'activation de l'enregistrement dans Yeastar.
+
 ## Back office
 
 Réservé aux adresses de `JULIE_ADMINS` (réglées par `bash serveur/configurer-support.sh`), sur **/admin** (lien « Back office CallPlot » dans le menu du compte) : tableau de bord, organisations (recherche, fiche détaillée), prestataires, standards, support, intégrations demandées et journal. Actions manuelles confirmées et journalisées : prolonger un essai, activer ou changer une formule (sans paiement enregistré), suspendre ou réactiver un compte, renvoyer l'e-mail de vérification. Un compte suspendu n'a plus accès qu'à l'export et au support.
