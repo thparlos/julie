@@ -1,0 +1,32 @@
+<div class="entete"><div class="t"><h1>Mon profil</h1><p class="question">Vos informations personnelles et vos paramètres de connexion.</p></div></div>
+{% if info %}<div class="alerte ok">{{ info }}</div>{% endif %}
+{% if erreur %}<div class="alerte ko">{{ erreur }}</div>{% endif %}
+<div class="grille2">
+  <div class="carte">
+    <h2>Identité</h2>
+    <form method="post" action="/compte/nom" class="pile" style="gap:12px">
+      <label class="champ">Nom<input type="text" name="nom" value="{{ moi.nom or '' }}" required autocomplete="name"></label>
+      <div><button class="btn2 petit">Enregistrer le nom</button></div>
+    </form>
+    <dl class="def">
+      <dt>E-mail</dt><dd>{{ moi.email }}<br>{% if moi.email_verifie_le %}<span class="badge ok">Confirmé</span>{% else %}<span class="badge att">Pas encore confirmé</span>{% endif %}</dd>
+    </dl>
+    {% if not moi.email_verifie_le %}<form method="post" action="/compte/confirmer-email"><button class="btn3 petit">Renvoyer l'e-mail de confirmation</button></form>{% endif %}
+  </div>
+  <div class="carte">
+    <h2>Connexion et sécurité</h2>
+    <form method="post" action="/compte/mot-de-passe" class="pile" style="gap:12px">
+      <label class="champ">{{ 'Nouveau mot de passe' if moi.a_mdp else 'Choisir un mot de passe' }} (10 caractères minimum)<input type="password" name="mot_de_passe" minlength="10" required autocomplete="new-password"></label>
+      <div><button class="btn2 petit">Changer le mot de passe</button></div>
+    </form>
+    <p class="discret">Vous pouvez aussi vous connecter sans mot de passe, avec un lien reçu par e-mail, depuis la page de connexion.</p>
+  </div>
+</div>
+<div class="carte plat">
+  <div style="padding:16px 20px"><h2>Mes accès</h2></div>
+  <div class="tableau"><table class="stack"><thead><tr><th>Espace</th><th>Type</th><th>Mes rôles</th></tr></thead><tbody>
+  {% for o in mes_orgs %}<tr><td><a href="/h/{{ o.id }}">{{ o.nom }}</a></td><td>Organisation</td><td>{{ o.roles }}</td></tr>{% endfor %}
+  {% for p in mes_prestas %}<tr><td><a href="/p/{{ p.id }}">{{ p.nom }}</a></td><td>Entreprise prestataire</td><td>Membre</td></tr>{% endfor %}
+  {% if not mes_orgs and not mes_prestas %}<tr><td colspan="3" class="discret">Aucun espace pour l'instant.</td></tr>{% endif %}
+  </tbody></table></div>
+</div>

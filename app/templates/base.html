@@ -35,8 +35,7 @@
       <div class="sep"></div>
       <a href="/compte">Mon profil</a>
       {% for e in prestas %}<a href="{{ e.lien }}">Espace prestataire · {{ e.nom }}</a>{% endfor %}
-      {% if orgs and prestas and p is defined and p %}<a href="/h/{{ orgs[0].lien.split('/')[2] }}">Retour à mon organisation</a>{% endif %}
-      <a href="/espaces">Invitations et espaces</a><a href="/support">Aide et support</a>
+      {% if invitation_en_attente %}<a href="/espaces"><strong>Invitation à traiter</strong></a>{% endif %}<a href="/support">Aide et support</a>
       <div class="sep"></div>
       <form method="post" action="/deconnexion"><button class="item" style="display:flex;padding:10px 12px;border:0;background:none;width:100%;cursor:pointer;font-size:14px">Se déconnecter</button></form>
     </div>
