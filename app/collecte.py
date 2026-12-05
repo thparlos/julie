@@ -310,7 +310,7 @@ def precalculer():
 
 
 def boucle(arret: threading.Event):
-    dernier_calcul = 0.0
+    dernier_calcul = derniere_conservation = 0.0
     while not arret.is_set():
         try:
             tour()
@@ -331,6 +331,15 @@ def boucle(arret: threading.Event):
                 log.info("Comptes rendus automatiques : %s envoyé(s)", n)
         except Exception:                                # noqa: BLE001
             log.exception("Comptes rendus automatiques en échec")
+        if time.time() - derniere_conservation >= 3600:      # rappels et suppressions des données, une fois par heure
+            try:
+                import conservation
+                r = conservation.passage()
+                if any(r.values()):
+                    log.info("Conservation des données : %s", r)
+            except Exception:                                # noqa: BLE001
+                log.exception("Conservation des données en échec")
+            derniere_conservation = time.time()
         if time.time() - dernier_calcul >= config.STATS_INTERVALLE - 5:
             precalculer()
             dernier_calcul = time.time()

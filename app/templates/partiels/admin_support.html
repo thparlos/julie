@@ -1,0 +1,15 @@
+<div class="entete"><div class="t"><h1>Support · administration CallPlot</h1><p class="question">Toutes les demandes. Répondez et changez le statut : la personne est prévenue (notification et e-mail).</p></div></div>
+<div class="ligne" style="margin-bottom:12px">
+  <a class="{{ 'btn2' if statut == 'ouvertes' else 'btn3' }} petit" href="?statut=ouvertes">À traiter ({{ (compte.en_attente or 0) + (compte.en_cours or 0) }})</a>
+  {% for k, v in S.STATUTS.items() %}<a class="{{ 'btn2' if statut == k else 'btn3' }} petit" href="?statut={{ k }}">{{ v[0] }} ({{ compte[k] or 0 }})</a>{% endfor %}
+  <a class="{{ 'btn2' if statut == 'tout' else 'btn3' }} petit" href="?statut=tout">Toutes</a>
+</div>
+<div class="carte" style="padding:0"><div class="tableau"><table class="stack">
+  <thead><tr><th>Demande</th><th>De</th><th>Statut</th><th>Dernière activité</th></tr></thead><tbody>
+  {% for d in demandes %}<tr>
+    <td><a href="/admin/support/{{ d.id }}"><strong>{{ d.objet }}</strong></a><br><span class="discret">{{ S.reference(d) }} · {{ S.CATEGORIES.get(d.categorie, '') }} · {{ S.synthese(d, 110) }}</span></td>
+    <td class="discret">{{ d.email }}{% if d.organisation %}<br>{{ d.organisation }}{% endif %}</td>
+    <td><span class="badge {{ S.STATUTS[d.statut][1] }}">{{ S.STATUTS[d.statut][0] }}</span></td>
+    <td class="discret">{{ d.maj_le.strftime('%d/%m/%Y à %H:%M') }}</td></tr>
+  {% else %}<tr><td colspan="4" class="discret" style="padding:16px 20px">Aucune demande.</td></tr>{% endfor %}
+  </tbody></table></div></div>

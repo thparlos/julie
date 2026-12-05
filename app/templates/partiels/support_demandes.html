@@ -1,0 +1,18 @@
+<div class="entete"><div class="t"><h1>Mes demandes</h1><p class="question">Vos demandes au support CallPlot et leur suivi.</p></div><a class="btn" href="/support#ecrire">Nouvelle demande</a></div>
+<div class="ligne" style="margin-bottom:12px">
+  <a class="{{ 'btn2' if not statut else 'btn3' }} petit" href="/support/demandes">Toutes</a>
+  {% for k, v in S.STATUTS.items() %}<a class="{{ 'btn2' if statut == k else 'btn3' }} petit" href="?statut={{ k }}">{{ v[0] }}</a>{% endfor %}
+</div>
+{% if demandes %}
+<div class="carte" style="padding:0"><div class="tableau"><table class="stack">
+  <thead><tr><th>Demande</th><th>Statut</th><th>Dernière activité</th></tr></thead><tbody>
+  {% for d in demandes %}<tr>
+    <td><a href="/support/demandes/{{ d.id }}"><strong>{{ d.objet }}</strong></a><br><span class="discret">{{ S.reference(d) }} · {{ S.CATEGORIES.get(d.categorie, '') }} · {{ S.synthese(d, 110) }}</span></td>
+    <td><span class="badge {{ S.STATUTS[d.statut][1] }}">{{ S.STATUTS[d.statut][0] }}</span></td>
+    <td class="discret">{{ d.maj_le.strftime('%d/%m/%Y à %H:%M') }}<br>créée le {{ d.cree_le.strftime('%d/%m/%Y') }}</td></tr>{% endfor %}
+  </tbody></table></div></div>
+{% else %}
+<div class="carte"><div class="vide"><div class="rond">✉</div><h2>Aucune demande{% if statut %} avec ce statut{% endif %}</h2>
+  <p class="discret">Écrivez-nous depuis la page Support : chaque demande est suivie ici, avec sa référence et sa réponse.</p>
+  <a class="btn" href="/support#ecrire">Écrire au support</a></div></div>
+{% endif %}

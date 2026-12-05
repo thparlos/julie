@@ -25,6 +25,7 @@ import abonnement
 import audio
 import collecte
 import comptes_rendus as cr
+import support
 import config
 import db
 import emails
@@ -1126,7 +1127,7 @@ def souscrire(request: Request, hid: str, formule: str = Form(...)):
     h = hotel(hid)
     with db.proprio() as c:
         c.execute("update hotels set abonnement = 'actif', formule = %s, abonne_le = coalesce(abonne_le, now()), "
-                  "termine_le = null where id = %s", (formule, hid))
+                  "termine_le = null, rappel_j30_le = null, rappel_j7_le = null where id = %s", (formule, hid))
         c.execute("insert into paiements_simules (hotel_id, formule, montant, paye_par) values (%s, %s, %s, %s)",
                   (hid, formule, round(f["prix"] * 1.2, 2), moi["id"]))
     with db.proprio() as c:
@@ -1173,13 +1174,118 @@ def abonnement_test(request: Request, hid: str, action: str = Form(...)):
 
 
 # ----------------------------------------------------------------- pages générales
-@app.get("/support", response_class=HTMLResponse)
-def support(request: Request):
-    moi = utilisateur(request)
+def page_cadre(request, moi, partiel, titre_page, menu, **kw):
+    """Une page générale dans le cadre de la personne : son organisation, son espace prestataire, ou sans menu."""
     ctx = cadre_organisation(request, moi) if moi else {}
     pctx = cadre_prestataire(moi) if moi and not ctx else {}
-    return page(request, "support.html" if ctx else ("support_presta.html" if pctx else "support_seul.html"), moi=moi,
-                **ctx, **pctx, menu="support")
+    gabarit = "cadre_org.html" if ctx else ("cadre_presta.html" if pctx else "cadre_seul.html")
+    return page(request, gabarit, moi=moi, **ctx, **pctx, partiel=partiel, titre_page=titre_page, menu=menu, **kw)
+
+
+@app.get("/support", response_class=HTMLResponse)
+def support_page(request: Request, info: str = "", erreur: str = ""):
+    moi = utilisateur(request)
+    ouvertes = 0
+    if moi:
+        with db.proprio() as c:
+            ouvertes = c.execute("select count(*) n from demandes_support where auteur = %s and statut <> 'resolue'",
+                                 (moi["id"],)).fetchone()["n"]
+    return page_cadre(request, moi, "partiels/support.html", "Aide et support", "support", info=info, erreur=erreur,
+                      categories=support.CATEGORIES, ouvertes=ouvertes)
+
+
+@app.post("/support/demandes")
+def creer_demande(request: Request, categorie: str = Form("question"), objet: str = Form(""), description: str = Form("")):
+    moi = connecte(request)
+    objet, description = objet.strip()[:150], description.strip()[:5000]
+    if len(objet) < 3 or len(description) < 10:
+        raise Redirection("/support?erreur=" + quote("Indiquez un objet et décrivez votre demande en quelques mots."))
+    ctx = cadre_organisation(request, moi)
+    with db.proprio() as c:
+        d = support.creer(c, moi, ctx["h"]["id"] if ctx else None, categorie, objet, description)
+    raise Redirection(f"/support/demandes/{d['id']}?info=" + quote(
+        f"Demande {support.reference(d)} envoyée. Nous vous répondons sous un jour ouvré ; vous serez prévenu ici."))
+
+
+@app.get("/support/demandes", response_class=HTMLResponse)
+def mes_demandes(request: Request, statut: str = ""):
+    moi = connecte(request)
+    with db.proprio() as c:
+        demandes = c.execute("select * from demandes_support where auteur = %s"
+                             + (" and statut = %s" if statut in support.STATUTS else "") + " order by maj_le desc",
+                             (moi["id"], statut) if statut in support.STATUTS else (moi["id"],)).fetchall()
+    return page_cadre(request, moi, "partiels/support_demandes.html", "Mes demandes", "support", demandes=demandes,
+                      statut=statut, S=support)
+
+
+def _demande(c, did):
+    d = c.execute("select d.*, h.nom organisation from demandes_support d left join hotels h on h.id = d.hotel_id "
+                  "where d.id = %s", (did,)).fetchone()
+    if not d:
+        raise HTTPException(404, "Demande introuvable.")
+    return d
+
+
+@app.get("/support/demandes/{did}", response_class=HTMLResponse)
+def voir_demande(request: Request, did: int, info: str = ""):
+    moi = connecte(request)
+    with db.proprio() as c:
+        d = _demande(c, did)
+    if str(d["auteur"]) != str(moi["id"]):
+        raise HTTPException(404, "Demande introuvable.")
+    return page_cadre(request, moi, "partiels/support_demande.html", f"Demande {support.reference(d)}", "support",
+                      d=d, info=info, S=support, admin=False)
+
+
+@app.post("/support/demandes/{did}/message")
+def message_demande(request: Request, did: int, texte: str = Form("")):
+    moi = connecte(request)
+    texte = texte.strip()[:5000]
+    with db.proprio() as c:
+        d = _demande(c, did)
+        if str(d["auteur"]) != str(moi["id"]):
+            raise HTTPException(404, "Demande introuvable.")
+        if texte:
+            support.ajouter(c, d, "client", moi["nom"] or moi["email"], texte, None)
+    raise Redirection(f"/support/demandes/{did}?info=" + quote("Message envoyé au support."))
+
+
+def exiger_admin_callplot(request):
+    moi = connecte(request)
+    if moi["email"].lower() not in config.ADMINS:
+        raise HTTPException(404, "Cette page n'existe pas.")
+    return moi
+
+
+@app.get("/admin/support", response_class=HTMLResponse)
+def admin_support(request: Request, statut: str = "ouvertes"):
+    moi = exiger_admin_callplot(request)
+    where = {"ouvertes": "where d.statut <> 'resolue'", "tout": ""}.get(statut, "where d.statut = %s")
+    with db.proprio() as c:
+        demandes = c.execute("select d.*, h.nom organisation from demandes_support d left join hotels h on h.id = d.hotel_id "
+                             f"{where} order by d.statut = 'resolue', d.maj_le desc limit 300",
+                             (statut,) if "%s" in where else ()).fetchall()
+        compte = {r["statut"]: r["n"] for r in c.execute("select statut, count(*) n from demandes_support group by statut")}
+    return page(request, "cadre_seul.html", moi=moi, partiel="partiels/admin_support.html", titre_page="Support · administration",
+                demandes=demandes, statut=statut, compte=compte, S=support)
+
+
+@app.get("/admin/support/{did}", response_class=HTMLResponse)
+def admin_demande(request: Request, did: int, info: str = ""):
+    moi = exiger_admin_callplot(request)
+    with db.proprio() as c:
+        d = _demande(c, did)
+    return page(request, "cadre_seul.html", moi=moi, partiel="partiels/support_demande.html",
+                titre_page=f"Demande {support.reference(d)}", d=d, info=info, S=support, admin=True)
+
+
+@app.post("/admin/support/{did}")
+def admin_repondre(request: Request, did: int, texte: str = Form(""), statut: str = Form("")):
+    moi = exiger_admin_callplot(request)
+    with db.proprio() as c:
+        d = _demande(c, did)
+        support.ajouter(c, d, "support", "Support CallPlot", texte.strip()[:5000] or None, statut)
+    raise Redirection(f"/admin/support/{did}?info=" + quote("Enregistré : la personne est prévenue."))
 
 
 @app.get("/mentions", response_class=HTMLResponse)
