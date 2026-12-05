@@ -130,6 +130,8 @@ with TestClient(main.app) as app:
              f"/h/{hid}/export", "/support", "/mentions"]
     for p in pages:
         r = dir_.get(p); ok(r.status_code == 200 and "Julie" not in r.text, f"page {p}")
+    r = dir_.get("/compte"); ok("Mes accès" in r.text and "Ki Space" in r.text and "Vue d&#39;ensemble" in r.text and "Administration, Consultation" in r.text, "Mon profil dans le cadre de l'organisation")
+    dir_.post("/compte/nom", data={"nom": "Claire Dupont"}); ok("Claire Dupont" in dir_.get("/compte").text, "nom modifié depuis Mon profil")
     ok(dir_.get("/").url.path == f"/h/{hid}", "connexion : arrivée directe sur le tableau de bord de l'organisation")
     ok(dir_.get("/espaces").status_code == 200, "liste des espaces toujours accessible")
     r = dir_.get(f"/h/{hid}"); ok("Vos organisations" not in r.text and "style.css?v=" in r.text, "une seule organisation : pas de sélecteur, CSS versionné")

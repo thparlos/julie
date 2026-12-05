@@ -398,20 +398,60 @@ def deconnexion():
     return r
 
 
+def profil(request, moi, **extra):
+    """Mon profil : affiché dans le cadre de la dernière organisation ouverte, avec son menu latéral."""
+    with db.web(moi["id"]) as c:
+        orgs = c.execute("select id, nom from hotels order by nom").fetchall()
+        prestas = c.execute("select id, nom from prestataires order by nom").fetchall()
+    for o in orgs:
+        o["roles"] = ", ".join(NOMS_ROLES[r] for r in ROLES if r in db.roles(moi["id"], o["id"]))
+    ids = [str(o["id"]) for o in orgs]
+    derniere = request.cookies.get("callplot_org")
+    hid = derniere if derniere in ids else (ids[0] if ids else None)
+    ctx = contexte_hotel(moi, hid, libre=True) if hid else {}
+    return page(request, "compte.html" if hid else "compte_seul.html", moi=moi, **ctx, mes_orgs=orgs, mes_prestas=prestas,
+                menu="profil", **extra)
+
+
 @app.get("/compte", response_class=HTMLResponse)
-def compte(request: Request):
-    return page(request, "compte.html", moi=connecte(request))
+def compte(request: Request, info: str = ""):
+    return profil(request, connecte(request), info=info)
+
+
+@app.post("/compte/nom")
+def changer_nom(request: Request, nom: str = Form(...)):
+    moi = connecte(request)
+    if not nom.strip():
+        return profil(request, moi, erreur="Indiquez votre nom.")
+    with db.proprio() as c:
+        c.execute("update utilisateurs set nom = %s where id = %s", (nom.strip()[:120], moi["id"]))
+    raise Redirection("/compte?info=" + quote("Nom enregistré."))
+
+
+@app.post("/compte/confirmer-email")
+def renvoyer_confirmation(request: Request):
+    moi = connecte(request)
+    ip = request.client.host if request.client else "?"
+    if not moi["email_verifie_le"] and securite.limiteur_emails.autorise(f"{ip}|{moi['email']}"):
+        with db.proprio() as c:
+            jeton, empreinte = securite.nouveau_jeton()
+            c.execute("insert into jetons_connexion (jeton_hash, utilisateur_id, usage, expire_le) "
+                      "values (%s, %s, 'verification', now() + interval '3 days')", (empreinte, moi["id"]))
+        emails.envoyer(moi["email"], "Confirmez votre adresse e-mail CallPlot",
+                       f"Bonjour,\n\nConfirmez votre adresse en cliquant sur ce lien :\n{config.URL}/lien/{jeton}\n",
+                       bouton="Confirmer mon adresse")
+    raise Redirection("/compte?info=" + quote("E-mail de confirmation envoyé."))
 
 
 @app.post("/compte/mot-de-passe")
 def changer_mdp(request: Request, mot_de_passe: str = Form(...)):
     moi = connecte(request)
     if len(mot_de_passe) < 10:
-        return page(request, "compte.html", moi=moi, erreur="Au moins 10 caractères.")
+        return profil(request, moi, erreur="Le mot de passe doit faire au moins 10 caractères.")
     with db.proprio() as c:
         c.execute("update utilisateurs set mot_de_passe_hash = %s where id = %s",
                   (securite.hacher_mot_de_passe(mot_de_passe), moi["id"]))
-    return page(request, "compte.html", moi=moi, info="Mot de passe enregistré.")
+    raise Redirection("/compte?info=" + quote("Mot de passe enregistré."))
 
 
 # ----------------------------------------------------------------- espaces
