@@ -219,8 +219,8 @@ const INVITS = [{email: "accueil@kispace-hotel.fr", role: "Consultation", fact: 
 const PRESTAS = [{nom: "TelSud Solutions", contact: "support@telsud.fr", depuis: "Octobre 2026", role: "Intégration"}];
 const FORMULES = [
   {id: "essentiel", nom: "Essentiel", prix: 49, h: 30, sup: .6, pour: "Petites structures, une ou deux lignes"},
-  {id: "pro", nom: "Pro", prix: 99, h: 100, sup: .45, pour: "Structures avec plusieurs services"},
-  {id: "grand", nom: "Grand volume", prix: 199, h: 300, sup: .3, pour: "Organisations à fort trafic d'appels"},
+  {id: "pro", nom: "Pro", prix: 99, h: 100, sup: .5, pour: "Structures avec plusieurs services"},
+  {id: "grand", nom: "Grand volume", prix: 199, h: 300, sup: .4, pour: "Organisations à fort trafic d'appels"},
 ];
 const FACTURES = [
   {num: "F-2026-0112", date: "1 déc. 2026", montant: 118.8, statut: "due"},
@@ -1105,7 +1105,7 @@ function panneauDemo() {
     <div><strong style="font-size:12.5px">Choix retenus</strong><ol>
       <li>Un membre en Consultation peut lancer une analyse avec Julie.</li><li>Inscription libre avec vérification du SIRET (Sirene) et validation par e-mail ; adresse non professionnelle signalée, pas bloquée.</li>
       <li>Essai de 14 jours sans carte, 5 h d'analyse, statut visible en permanence dans l'en-tête.</li><li>Fin d'essai ou d'abonnement : seuls Paiement et Export restent ouverts ; le paiement rétablit tout.</li>
-      <li>Export CSV sur les pages de pilotage, et pendant 90 jours après la fin. Données supprimées à 90 jours, factures gardées 10 ans.</li><li>Plateforme neutre : chaque client nomme ses services et associe ses téléphones (noms des postes saisis par le prestataire).</li><li>Au-delà du forfait : 0,60 €, 0,45 € ou 0,30 € HT par heure selon la formule, dépassement automatique avec un plafond mensuel ; au plafond, l'analyse se met en pause.</li></ol></div>
+      <li>Export CSV sur les pages de pilotage, et pendant 90 jours après la fin. Données supprimées à 90 jours, factures gardées 10 ans.</li><li>Plateforme neutre : chaque client nomme ses services et associe ses téléphones (noms des postes saisis par le prestataire).</li><li>Au-delà du forfait : 0,60 €, 0,50 € ou 0,40 € HT par heure selon la formule, dépassement automatique avec un plafond mensuel ; au plafond, l'analyse se met en pause.</li></ol></div>
   </div>` : ""}`;
 }
 
