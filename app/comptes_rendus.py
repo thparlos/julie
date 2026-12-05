@@ -11,16 +11,23 @@ from collections import Counter, defaultdict
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
+import analyste
 import config
 import db
+import ia
 import emails
 import notifications
 import stats
 
 log = logging.getLogger("julie.comptes_rendus")
 
-FREQUENCES = {"hebdo": "Chaque semaine (lundi 7 h)",
-              "mensuel": "Chaque mois (le 1er à 7 h)"}
+FREQUENCES = {"hebdo": "Chaque semaine", "mensuel": "Chaque mois", "quotidien": "Chaque jour", "unique": "Une seule fois"}
+JOURS = ["lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi", "dimanche"]
+COUVERTURES = {"auto": "La période écoulée depuis l'envoi précédent", "hier": "La veille",
+               "semaine": "La semaine dernière (lundi à dimanche)", "mois": "Le mois dernier",
+               "7j": "Les 7 derniers jours", "30j": "Les 30 derniers jours"}
+MODELES = {"complet": "Compte rendu complet (modèle prêt à l'emploi)",
+           "personnalise": "Analyse personnalisée : décrivez ce que vous voulez recevoir"}
 PERIODES_IMMEDIATES = {"semaine": "La semaine dernière (lundi à dimanche)", "mois": "Le mois dernier",
                        "7j": "Les 7 derniers jours", "30j": "Les 30 derniers jours"}
 HEURE_ENVOI = 7          # heure locale de l'envoi automatique
@@ -42,6 +49,8 @@ def periode(genre: str, fuseau: str, ref: datetime | None = None):
         fin = minuit - timedelta(days=minuit.weekday())
         debut = fin - timedelta(days=7)
         return debut, fin, f"semaine du {debut:%d/%m} au {(fin - timedelta(days=1)):%d/%m/%Y}"
+    if genre == "hier":
+        return minuit - timedelta(days=1), minuit, f"journée du {(minuit - timedelta(days=1)):%d/%m/%Y}"
     if genre in ("mois", "mensuel"):
         fin = minuit.replace(day=1)
         debut = (fin - timedelta(days=1)).replace(day=1)
@@ -51,16 +60,45 @@ def periode(genre: str, fuseau: str, ref: datetime | None = None):
     return debut, minuit, f"du {debut:%d/%m} au {(minuit - timedelta(days=1)):%d/%m/%Y}"
 
 
-def prochaine_echeance(frequence: str, fuseau: str, apres: datetime | None = None) -> datetime:
-    """Prochain envoi, en heure locale : lundi 7 h (hebdo) ou le 1er du mois 7 h (mensuel)."""
+def prochaine_echeance(frequence: str, fuseau: str, apres: datetime | None = None, jour: int | None = None,
+                       heure: int = HEURE_ENVOI, minute: int = 0, date_unique: datetime | None = None) -> datetime:
+    """Prochain envoi en heure locale. hebdo : `jour` 0 (lundi) à 6 ; mensuel : `jour` 1 à 28 ; unique : `date_unique`."""
     m = apres or maintenant_local(fuseau)
+    base = m.replace(hour=heure, minute=minute, second=0)
+    if frequence == "unique":
+        return date_unique or m
+    if frequence == "quotidien":
+        return base if base > m else base + timedelta(days=1)
     if frequence == "hebdo":
-        d = (m - timedelta(days=m.weekday())).replace(hour=HEURE_ENVOI, minute=0, second=0)
+        j = 0 if jour is None else int(jour) % 7
+        d = base + timedelta(days=(j - m.weekday()) % 7)
         return d if d > m else d + timedelta(days=7)
-    d = m.replace(day=1, hour=HEURE_ENVOI, minute=0, second=0)
+    j = min(max(int(jour or 1), 1), 28)
+    d = base.replace(day=j)
     if d > m:
         return d
-    return (d + timedelta(days=32)).replace(day=1)
+    return (d.replace(day=1) + timedelta(days=32)).replace(day=j)
+
+
+def periode_couverte(couverture: str, frequence: str, fuseau: str, ref: datetime | None = None):
+    """Période analysée par un envoi programmé. « auto » : la veille, les 7 jours ou le mois écoulés."""
+    if couverture in ("hier", "semaine", "mois", "7j", "30j"):
+        return periode(couverture, fuseau, ref)
+    return periode({"quotidien": "hier", "hebdo": "7j", "mensuel": "mois"}.get(frequence, "7j"), fuseau, ref)
+
+
+def libelle_programme(p) -> str:
+    h = f"{p['heure']} h{p['minute']:02d}" if p.get("minute") else f"{p['heure']} h"
+    if p["frequence"] == "quotidien":
+        return f"Chaque jour à {h}"
+    if p["frequence"] == "hebdo":
+        return f"Chaque {JOURS[(p.get('jour') or 0) % 7]} à {h}"
+    if p["frequence"] == "mensuel":
+        return f"Le {p.get('jour') or 1} de chaque mois à {h}"
+    if not p.get("prochain"):
+        return "Une seule fois"
+    d = p["prochain"].astimezone(ZoneInfo("Europe/Paris")) if p["prochain"].tzinfo else p["prochain"]
+    return f"Une seule fois, le {d:%d/%m/%Y} à {d.hour} h" + (f"{d:%M}" if d.minute else "")
 
 
 def adresses(texte: str) -> list[str]:
@@ -88,7 +126,7 @@ def _duree(s):
     return f"{s // 60} min {s % 60:02d} s" if s >= 60 else f"{s} s"
 
 
-def construire(c, hotel_id, debut, fin, libelle) -> dict:
+def construire(c, hotel_id, debut, fin, libelle, cibles=None) -> dict:
     """Le contenu complet d'un compte rendu (JSON) pour la période [début, fin[ en heure locale."""
     h = c.execute("select nom from hotels where id = %s", (hotel_id,)).fetchone()
     r = stats.reglages(c, hotel_id)
@@ -96,7 +134,11 @@ def construire(c, hotel_id, debut, fin, libelle) -> dict:
     duree = fin - debut
     A = stats.charger(c, hotel_id, debut, fin, types)
     B = stats.charger(c, hotel_id, debut - duree, debut, types)
-    sortants = len(stats.charger(c, hotel_id, debut, fin, ["Outbound"]))
+    S = stats.charger(c, hotel_id, debut, fin, ["Outbound"])
+    if cibles:      # téléphones ou groupes ciblés : les appels qui sont passés par l'un d'eux
+        garde = lambda L: [a for a in L if any(stats.groupe(e) in cibles for e in a["legs"])]
+        A, B, S = garde(A), garde(B), garde(S)
+    sortants = len(S)
 
     def chiffres(L):
         dec = [a for a in L if stats.decroche(a)]
@@ -182,7 +224,12 @@ def construire(c, hotel_id, debut, fin, libelle) -> dict:
     if not pts:
         pts.append("Rien d'inquiétant sur la période : les indicateurs sont dans vos objectifs.")
 
-    return {"organisation": h["nom"], "periode": libelle, "debut": debut.isoformat(), "fin": fin.isoformat(),
+    synth = [{"date": a["debut"].strftime("%d/%m %H:%M") if a["debut"] else None,
+              "telephones": " → ".join(dict.fromkeys(g for g in (stats.groupe(e) for e in a["legs"]) if g)) or None,
+              "resume": syn[a["id"]]["resume"], "issue": syn[a["id"]]["issue"], "langue": syn[a["id"]]["langue"],
+              "sujets": [{"sujet": x["sujet"], "repondu": x["repondu"]} for x in syn[a["id"]]["sujets"]]}
+             for a in A if a["id"] in syn]
+    return {"organisation": h["nom"], "periode": libelle, "cibles": list(cibles or []), "_syntheses": synth, "debut": debut.isoformat(), "fin": fin.isoformat(),
             "genere_le": maintenant_local(r["fuseau"]).strftime("%d/%m/%Y à %H:%M"), "objectif": r["objectif_decroche"],
             "test": r["test"], "tuiles": tuiles, "telephones": telephones, "transferts": transferts,
             "creneaux": creneaux, "conversations": conversations, "points": pts}
@@ -245,12 +292,46 @@ def pdf(cr: dict) -> bytes:
     p.cell(W, 10, "CallPlot", new_x="LMARGIN", new_y="NEXT")
     p.set_text_color(17, 24, 39)
     p.set_font("Helvetica", "B", 15)
-    p.multi_cell(W, 8, _latin(f"Compte rendu · {cr['organisation']}"), new_x="LMARGIN", new_y="NEXT")
+    p.multi_cell(W, 8, _latin(f"{'Analyse' if cr.get('analyse') else 'Compte rendu'} · {cr['organisation']}"),
+                 new_x="LMARGIN", new_y="NEXT")
     p.set_font("Helvetica", "", 10)
     p.set_text_color(*gris)
-    p.cell(W, 6, _latin(f"Période : {cr['periode']} · généré le {cr['genere_le']}"), new_x="LMARGIN", new_y="NEXT")
+    p.cell(W, 6, _latin(f"Période : {cr['periode']} · généré le {cr['genere_le']}"
+                        + (f" · téléphones : {', '.join(cr['cibles'])}" if cr.get("cibles") and not cr.get("analyse") else "")),
+           new_x="LMARGIN", new_y="NEXT")
     p.set_text_color(17, 24, 39)
 
+    an = cr.get("analyse")
+    if an:
+        p.set_font("Helvetica", "I", 9)
+        p.set_text_color(*gris)
+        p.multi_cell(W, 5, _latin(f"Votre demande : « {cr.get('demande', '')} »"
+                                  + (f" · téléphones : {', '.join(cr['cibles'])}" if cr.get("cibles") else "")),
+                     new_x="LMARGIN", new_y="NEXT")
+        p.set_text_color(17, 24, 39)
+        titre(an["titre"])
+        texte(an["resume"], style="B")
+        for sct in an["sections"]:
+            p.ln(1)
+            p.set_font("Helvetica", "B", 11)
+            p.multi_cell(W, 6, _latin(sct["titre"]), new_x="LMARGIN", new_y="NEXT")
+            if sct["texte"]:
+                texte(sct["texte"])
+            for pt in sct["points"]:
+                texte(f"- {pt}")
+        if an["recommandations"]:
+            p.ln(1)
+            p.set_font("Helvetica", "B", 11)
+            p.cell(W, 6, "Recommandations", new_x="LMARGIN", new_y="NEXT")
+            for r_ in an["recommandations"]:
+                texte(f"- {r_}")
+        p.ln(3)
+        p.set_font("Helvetica", "B", 14)
+        p.set_text_color(*vert)
+        p.cell(W, 8, _latin("Chiffres de la période"), new_x="LMARGIN", new_y="NEXT")
+        p.set_text_color(17, 24, 39)
+    elif cr.get("demande"):
+        texte(f"L'analyse demandée n'a pas pu être rédigée ({cr.get('analyse_erreur')}). Voici le compte rendu complet.", style="I")
     titre("Points d'attention")
     for pt in cr["points"]:
         texte(f"- {pt}")
@@ -332,11 +413,27 @@ def nom_fichier(doc) -> str:
 
 
 # ----------------------------------------------------------------- génération, envoi, échéances
-def generer(c, hotel_id, debut, fin, libelle, cree_par=None, programme_id=None) -> dict:
-    cr = construire(c, hotel_id, debut, fin, libelle)
-    return c.execute("insert into documents (hotel_id, genre, titre, debut, fin, contenu, programme_id, cree_par) "
-                     "values (%s, 'compte_rendu', %s, %s, %s, %s, %s, %s) returning *",
-                     (hotel_id, f"Compte rendu · {libelle}", debut, fin, json.dumps(cr), programme_id, cree_par)).fetchone()
+def generer(c, hotel_id, debut, fin, libelle, cree_par=None, programme_id=None, modele="complet",
+            demande=None, cibles=None, http=None) -> dict:
+    """Calcule le document et le range. modele « personnalise » : l'analyste IA répond à `demande` à partir
+    des chiffres calculés ; s'il est indisponible, le compte rendu complet part quand même, avec la raison."""
+    cr = construire(c, hotel_id, debut, fin, libelle, cibles)
+    syntheses = cr.pop("_syntheses", [])
+    cout, titre = 0.0, f"Compte rendu · {libelle}"
+    if modele == "personnalise" and (demande or "").strip():
+        cr["demande"] = demande.strip()[:2000]
+        try:
+            a = analyste.analyser(cr["demande"], analyste.donnees_pour_ia(cr, syntheses), http=http)
+            cout = a.pop("cout", 0.0)
+            cr["analyse"] = a
+            titre = f"{a['titre']} · {libelle}"
+        except ia.ErreurIA as e:
+            cr["analyse_erreur"] = str(e)
+            cr["points"].insert(0, f"L'analyse demandée n'a pas pu être rédigée ({e}). Voici le compte rendu complet.")
+            titre = f"Analyse · {libelle}"
+    return c.execute("insert into documents (hotel_id, genre, titre, debut, fin, contenu, programme_id, cree_par, "
+                     "cout_euros) values (%s, 'compte_rendu', %s, %s, %s, %s, %s, %s, %s) returning *",
+                     (hotel_id, titre[:200], debut, fin, json.dumps(cr), programme_id, cree_par, cout)).fetchone()
 
 
 def envoyer(c, doc, destinataires: list[str], par: str | None = None) -> dict:
@@ -351,9 +448,11 @@ def envoyer(c, doc, destinataires: list[str], par: str | None = None) -> dict:
     for a in destinataires:
         statuts[a] = emails.envoyer_suivi(
                        a, f"{doc['titre']} · {cr['organisation']}",
-                       f"Bonjour,\n\nVoici le compte rendu CallPlot de {cr['organisation']} pour la période : {cr['periode']}."
-                       f"\n\n{resume}\n\nPoints d'attention :\n" + "\n".join(f"• {x}" for x in cr["points"][:4]) +
-                       f"\n\nLe compte rendu complet est joint en PDF. Vous pouvez aussi le consulter en ligne :\n"
+                       f"Bonjour,\n\nVoici {'l’analyse' if cr.get('analyse') else 'le compte rendu'} CallPlot de "
+                       f"{cr['organisation']} pour la période : {cr['periode']}."
+                       + (f"\n\n{cr['analyse']['titre']}\n{cr['analyse']['resume']}" if cr.get("analyse") else "")
+                       + f"\n\n{resume}\n\nPoints d'attention :\n" + "\n".join(f"• {x}" for x in cr["points"][:4]) +
+                       f"\n\nLe document complet est joint en PDF. Vous pouvez aussi le consulter en ligne :\n"
                        f"{config.URL}/h/{doc['hotel_id']}/documents/{doc['id']}\n"
                        + (f"\nEnvoyé par {par}.\n" if par else ""),
                        bouton="Voir le compte rendu", pieces=[fichier])
@@ -373,12 +472,13 @@ def echeances() -> int:
             erreur = None
             try:
                 ref = maintenant_local(p["fuseau"])
-                debut, fin, libelle = periode(p["frequence"], p["fuseau"], ref)
-                doc = generer(c, p["hotel_id"], debut, fin, libelle, programme_id=p["id"])
+                debut, fin, libelle = periode_couverte(p["couverture"], p["frequence"], p["fuseau"], ref)
+                doc = generer(c, p["hotel_id"], debut, fin, libelle, programme_id=p["id"], modele=p["modele"],
+                              demande=p["demande"], cibles=list(p["cibles"] or []))
                 statuts = envoyer(c, doc, list(p["destinataires"]))
                 ko = [a for a, e in statuts.items() if e]
                 notifications.pour_organisation(
-                    c, p["hotel_id"], f"Compte rendu {'non envoyé' if ko else 'envoyé'} : {libelle}",
+                    c, p["hotel_id"], f"Analyse automatique {'non envoyée' if ko else 'envoyée'} : {libelle}",
                     (f"« {p['nom']} » : envoi en échec pour {', '.join(ko)}. Le PDF reste disponible dans l'historique."
                      if ko else f"« {p['nom']} » envoyé à {len(p['destinataires'])} destinataire(s)."),
                     f"/h/{p['hotel_id']}/documents/{doc['id']}")
@@ -387,7 +487,11 @@ def echeances() -> int:
             except Exception as e:               # noqa: BLE001 — un compte rendu en échec n'arrête pas les autres
                 log.exception("Compte rendu programmé %s en échec", p["id"])
                 erreur = f"Compte rendu non généré : {e}"[:300]
-            prochain = prochaine_echeance(p["frequence"], p["fuseau"], maintenant_local(p["fuseau"]))
-            c.execute("update comptes_rendus_programmes set dernier_envoi = now(), prochain = %s, derniere_erreur = %s "
-                      "where id = %s", (prochain.replace(tzinfo=ZoneInfo(p["fuseau"] or "Europe/Paris")), erreur, p["id"]))
+            prochain = prochaine_echeance(p["frequence"], p["fuseau"], maintenant_local(p["fuseau"]), p["jour"],
+                                          p["heure"], p["minute"])
+            if p["frequence"] == "unique":      # on garde la date prévue, affichée dans la liste
+                prochain = p["prochain"].astimezone(ZoneInfo(p["fuseau"] or "Europe/Paris")).replace(tzinfo=None)
+            c.execute("update comptes_rendus_programmes set dernier_envoi = now(), prochain = %s, derniere_erreur = %s, "
+                      "actif = actif and frequence <> 'unique' where id = %s",
+                      (prochain.replace(tzinfo=ZoneInfo(p["fuseau"] or "Europe/Paris")), erreur, p["id"]))
     return n

@@ -817,7 +817,9 @@ def rapports(request: Request, hid: str, vue: str = "analyse", q: str = "", info
                 "select p.*, u.nom auteur, (select count(*) from documents d where d.programme_id = p.id) envoyes "
                 "from comptes_rendus_programmes p left join utilisateurs u on u.id = p.cree_par "
                 "where p.hotel_id = %s order by p.cree_le", (hid,)).fetchall()
-            donnees["frequences"], donnees["periodes_cr"] = cr.FREQUENCES, cr.PERIODES_IMMEDIATES
+            donnees.update(frequences=cr.FREQUENCES, periodes_cr=cr.PERIODES_IMMEDIATES, couvertures=cr.COUVERTURES,
+                           modeles=cr.MODELES, jours=cr.JOURS, telephones_cibles=services_hotel(c, hid),
+                           libelle_programme=cr.libelle_programme, ia_active=config.IA_ACTIVE)
             donnees["docs"] = c.execute(sql_docs + "and d.genre = 'compte_rendu' order by d.cree_le desc limit 100",
                                         (hid,)).fetchall()
         elif vue == "historique":
@@ -852,22 +854,56 @@ def _periode_cr(f, fuseau):
     return cr.periode(genre, fuseau)
 
 
+def _demande_analyse(f, hid):
+    """Modèle, demande écrite et téléphones ciblés d'un formulaire d'analyse."""
+    modele = "personnalise" if f.get("modele") == "personnalise" else "complet"
+    demande = str(f.get("demande") or "").strip()[:2000]
+    if modele == "personnalise" and len(demande) < 10:
+        raise Redirection(f"/h/{hid}/rapports/automatiques?erreur=" + quote(
+            "Décrivez l'analyse que vous voulez recevoir (au moins une phrase), ou choisissez le compte rendu complet."))
+    with db.proprio() as c:
+        connus = set(services_hotel(c, hid))
+    cibles = [x for x in f.getlist("cibles") if x in connus][:30]
+    return modele, (demande if modele == "personnalise" else None), cibles
+
+
 @app.post("/h/{hid}/comptes-rendus/programmes")
 async def programmer_compte_rendu(request: Request, hid: str):
     moi, ctx = pilotage(request, hid)
     f = await request.form()
     frequence = str(f.get("frequence") or "")
     dest = cr.adresses(str(f.get("destinataires") or ""))
+    retour = f"/h/{hid}/rapports/automatiques?erreur="
     if frequence not in cr.FREQUENCES or not dest:
-        raise Redirection(f"/h/{hid}/rapports/automatiques?erreur=" + quote("Choisissez une fréquence et au moins une adresse e-mail valide."))
-    nom = str(f.get("nom") or "").strip()[:80] or ("Compte rendu hebdomadaire" if frequence == "hebdo" else "Compte rendu mensuel")
+        raise Redirection(retour + quote("Choisissez une fréquence et au moins une adresse e-mail valide."))
+    modele, demande, cibles = _demande_analyse(f, hid)
+    m = re.fullmatch(r"(\d{1,2}):(\d{2})", str(f.get("heure") or "07:00"))
+    heure, minute = (int(m.group(1)) % 24, int(m.group(2)) % 60) if m else (7, 0)
+    jour = None
+    if frequence == "hebdo":
+        jour = int(f.get("jour_semaine") or 0) % 7
+    elif frequence == "mensuel":
+        jour = min(max(int(f.get("jour_mois") or 1), 1), 28)
     fuseau = ctx["h"].get("fuseau") or "Europe/Paris"
-    prochain = cr.prochaine_echeance(frequence, fuseau).replace(tzinfo=ZoneInfo(fuseau))
+    date_unique = None
+    if frequence == "unique":
+        try:
+            date_unique = datetime.fromisoformat(str(f.get("date_unique")))
+        except ValueError:
+            raise Redirection(retour + quote("Choisissez la date et l'heure de l'envoi."))
+        heure, minute = date_unique.hour, date_unique.minute
+    couverture = str(f.get("couverture") or "auto")
+    couverture = couverture if couverture in cr.COUVERTURES else "auto"
+    nom = str(f.get("nom") or "").strip()[:80] or ("Compte rendu complet" if modele == "complet" else "Analyse personnalisée")
+    prochain = cr.prochaine_echeance(frequence, fuseau, None, jour, heure, minute, date_unique).replace(tzinfo=ZoneInfo(fuseau))
     with db.proprio() as c:
-        c.execute("insert into comptes_rendus_programmes (hotel_id, nom, frequence, destinataires, cree_par, prochain) "
-                  "values (%s, %s, %s, %s, %s, %s)", (hid, nom, frequence, dest, moi["id"], prochain))
+        c.execute("insert into comptes_rendus_programmes (hotel_id, nom, frequence, destinataires, cree_par, prochain, "
+                  "modele, demande, jour, heure, minute, couverture, cibles) "
+                  "values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
+                  (hid, nom, frequence, dest, moi["id"], prochain, modele, demande, jour, heure, minute, couverture, cibles))
     raise Redirection(f"/h/{hid}/rapports/automatiques?info=" + quote(
-        f"« {nom} » programmé : premier envoi le {prochain:%d/%m/%Y à %H h}."))
+        f"« {nom} » programmé : premier envoi le {prochain:%d/%m/%Y} à {prochain.hour} h"
+        + (f"{prochain:%M}" if prochain.minute else "") + "."))
 
 
 @app.post("/h/{hid}/comptes-rendus/programmes/{pid}/{action}")
@@ -894,14 +930,17 @@ async def compte_rendu_maintenant(request: Request, hid: str):
     if not per:
         raise Redirection(f"/h/{hid}/rapports/automatiques?erreur=" + quote("Période invalide : la fin doit suivre le début."))
     dest = cr.adresses(str(f.get("destinataires") or ""))
+    modele, demande, cibles = _demande_analyse(f, hid)
     with db.proprio() as c:
-        doc = cr.generer(c, hid, *per, cree_par=moi["id"])
+        doc = cr.generer(c, hid, *per, cree_par=moi["id"], modele=modele, demande=demande, cibles=cibles)
         statuts = cr.envoyer(c, doc, dest, par=moi["nom"] or moi["email"]) if dest else {}
-    msg = "Compte rendu généré."
+    msg = "Analyse générée." if modele == "personnalise" else "Compte rendu généré."
+    if doc["contenu"].get("analyse_erreur"):
+        msg = f"L'analyse demandée n'a pas pu être rédigée : {doc['contenu']['analyse_erreur']} Le compte rendu complet a été généré à la place."
     if dest:
         ko = [a for a, e in statuts.items() if e]
-        msg = (f"Compte rendu généré. Envoi en échec pour {', '.join(ko)} : {statuts[ko[0]]}" if ko
-               else f"Compte rendu généré et envoyé à {', '.join(dest)}.")
+        msg = (f"{msg} Envoi en échec pour {', '.join(ko)} : {statuts[ko[0]]}" if ko
+               else f"{msg} Envoyé à {', '.join(dest)}.")
     raise Redirection(f"/h/{hid}/documents/{doc['id']}?info=" + quote(msg))
 
 
