@@ -72,6 +72,7 @@ def _version_statique() -> str:
 tpl.env.globals["V"] = _version_statique()
 tpl.env.globals.update(NOMS_ROLES=NOMS_ROLES, duree=indicateurs.duree, TYPES_ACTIVITE=TYPES_ACTIVITE,
                        FORMULES=abonnement.FORMULES, euros=abonnement.euros, date_fr=abonnement.date_fr)
+tpl.env.filters["technique"] = tel.nom_technique
 tpl.env.filters["roles_fr"] = lambda rs: ", ".join(NOMS_ROLES.get(r, r) for r in (rs or []))
 
 
@@ -1019,6 +1020,8 @@ def integration(request: Request, hid: str, etape: int = 1, cx: int | None = Non
                 "select p.numero, p.nom_yeastar, s.nom service from postes p left join services s on s.id = p.service_id "
                 "where p.hotel_id = %s and p.connexion_id = %s and p.valable_au is null order by s.nom nulls last, p.numero",
                 (hid, connexion_["id"])).fetchall()
+            for a in donnees["associations"]:
+                a["technique"] = tel.nom_technique(a["service"], a["numero"])
             donnees["nb_numeros"] = c.execute("select count(*) n from numeros where hotel_id = %s and connexion_id = %s",
                                               (hid, connexion_["id"])).fetchone()["n"]
             donnees["derniere"] = c.execute("select fin, erreur from collectes where connexion_id = %s "
@@ -1150,14 +1153,25 @@ async def enregistrer_postes(request: Request, hid: str):
     collecte.reveiller()
     h = hotel(hid)
     if "consultation" not in db.roles(moi["id"], hid) or premiere:
+        with db.proprio() as c:
+            tels = c.execute("select p.numero, s.nom from postes p left join services s on s.id = p.service_id "
+                             "where p.hotel_id = %s and p.connexion_id = %s and p.valable_au is null order by p.numero",
+                             (hid, cx["id"])).fetchall()
+        liste = "\n".join(f"  • Poste {t['numero']} → {t['nom'] or '(sans nom)'}"
+                           + ("  (à renommer)" if tel.nom_technique(t["nom"], t["numero"]) else "") for t in tels) or "  (aucun téléphone)"
+        a_revoir = sum(tel.nom_technique(t["nom"], t["numero"]) for t in tels)
         for adresse in emails_admins(hid):
             if adresse != moi["email"]:
                 emails.envoyer(adresse, f"Le standard de {h['nom']} est connecté à CallPlot",
                                f"Bonjour,\n\n{moi['nom'] or moi['email']} a terminé la connexion de votre standard. "
-                               f"Il reste une étape de votre côté : vérifier à quel service correspond chaque "
-                               f"téléphone.\n{config.URL}/h/{hid}/integration?etape=4\n\n"
+                               f"Voici sous quel nom chaque téléphone apparaîtra dans vos statistiques et comptes rendus :\n\n"
+                               f"{liste}\n\n"
+                               + (f"{a_revoir} téléphone(s) ont encore un nom technique (marqués « à renommer ») : "
+                                  f"donnez-leur un nom parlant, comme « Réception ».\n" if a_revoir else
+                                  "Si un nom ne vous convient pas, vous pouvez le changer à tout moment.\n")
+                               + f"{config.URL}/h/{hid}/telephones\n\n"
                                f"Vos appels apparaissent ensuite dans CallPlot au fil de l'eau.",
-                               bouton="Associer mes téléphones")
+                               bouton="Vérifier les noms des téléphones")
     raise Redirection(f"/h/{hid}/integration?etape=5&cx={cx['id']}" + ("&change=1" if changement else ""))
 
 

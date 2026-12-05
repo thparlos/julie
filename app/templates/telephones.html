@@ -14,7 +14,7 @@
   <div class="tableau"><table class="stack"><thead><tr><th>Poste</th><th>Nom dans le standard</th><th>Nom affiché dans CallPlot</th></tr></thead><tbody>
   {% for p in postes %}
     <tr><td><strong>{{ p.numero }}</strong></td><td class="discret">{{ p.nom_yeastar or '—' }}</td>
-      <td><input type="text" name="nom_{{ p.id }}" value="{{ p.service or p.defaut }}" placeholder="{{ p.defaut }}" list="noms" aria-label="Nom affiché du poste {{ p.numero }}"></td></tr>
+      <td><input type="text" name="nom_{{ p.id }}" value="{{ p.service or p.defaut }}" placeholder="{{ p.defaut }}" list="noms" aria-label="Nom affiché du poste {{ p.numero }}">{% if (p.service or p.defaut)|technique(p.numero) %} <span class="badge att">Nom technique, à renommer</span>{% endif %}</td></tr>
   {% endfor %}
   </tbody></table></div>
   <div style="padding:14px 20px" class="ligne"><button class="btn">Enregistrer les noms</button>

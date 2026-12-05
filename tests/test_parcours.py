@@ -72,6 +72,16 @@ with TestClient(main.app) as app:
     r = pre.post(f"/h/{hid}/integration/postes", data={"cx": cx, "poste_201": "on", "poste_230": "on",
                  "service_201": "Réception", "service_230": "Spa", "numero_0493000010": "on"})
     ok("Standard connecté" in r.text and "Retour à mes clients" in r.text and "Réception" in r.text and any("est connecté" in m[1] for m in mails), "intégration terminée : récapitulatif des associations, directrice prévenue")
+    m = next(m for m in reversed(mails) if "est connecté" in m[1])
+    ok("Poste 201 → Réception" in m[2] and "Poste 230 → Spa" in m[2] and f"/h/{hid}/telephones" in m[2] and "à renommer" not in m[2], "e-mail au client : liste poste → nom et lien pour corriger")
+    ok("Réception" in dir_.get(f"/h/{hid}/telephones").text, "le client voit les noms saisis par le prestataire")
+    r = pre.post(f"/h/{hid}/integration/postes", data={"cx": cx, "poste_201": "on", "poste_230": "on",
+                 "service_201": "Réception", "service_230": "230/SIP", "numero_0493000010": "on"})
+    ok("1 téléphone(s) ont encore un nom technique" in r.text and "le client sache" in r.text, "prestataire alerté d'un nom technique")
+    m = next(m for m in reversed(mails) if "est connecté" in m[1])
+    ok("Poste 230 → 230/SIP  (à renommer)" in m[2], "e-mail : nom technique signalé au client")
+    pre.post(f"/h/{hid}/integration/postes", data={"cx": cx, "poste_201": "on", "poste_230": "on",
+             "service_201": "Réception", "service_230": "Spa", "numero_0493000010": "on"})
     # 5. Collecte : seuls les appels de l'hôtel sont importés
     with db.proprio() as c: cxrow = c.execute("select * from pbx_connexions where id=%s", (cx,)).fetchone()
     res = collecte.collecter(cxrow); ok(res["nouveaux"] == 2 and res["ignores"] == 1, f"collecte filtrée {res}")
