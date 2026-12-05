@@ -7,8 +7,15 @@
   {% for k, v in [('abo', 'Mon abonnement'), ('formules', 'Formules'), ('factures', 'Paiements')] %}
   <a href="?vue={{ k }}" class="{{ 'actif' if vue == k }}"{% if vue == k %} aria-current="page"{% endif %}>{{ v }}</a>{% endfor %}
 </nav>
+{% if abo.statut == 'suspendu' %}
+  <div class="alerte ko"><strong>Compte suspendu par CallPlot depuis le {{ abo.suspendu }}.</strong> L'accès à l'espace est fermé, sauf l'export. Écrivez au <a href="/support">support</a> pour le rouvrir.</div>
+{% endif %}
 {% if vue == 'abo' %}
-  {% if abo.statut == 'termine' %}
+  {% if abo.statut == 'suspendu' %}
+  <div class="carte"><div class="carte-tete"><h2>Compte suspendu</h2><span class="badge ko">Accès suspendu</span></div>
+    <p>Vos données sont conservées. L'export reste disponible.</p>
+    <div class="ligne"><a class="btn" href="/support">Écrire au support</a><a class="btn2" href="/h/{{ h.id }}/export">Exporter mes données</a></div></div>
+  {% elif abo.statut == 'termine' %}
   <div class="carte"><div class="carte-tete"><h2>{{ abo.libelle }} le {{ abo.termine }}</h2><span class="badge ko">Accès suspendu</span></div>
     <p>L'accès à l'espace est suspendu, sauf cette page et l'export. <strong>Souscrire une formule rouvre tout immédiatement</strong>, avec l'historique intact.</p>
     <dl class="def"><dt>Vos données</dt><dd>Conservées jusqu'au <strong>{{ abo.suppression }}</strong> (90 jours), puis supprimées. Un e-mail vous prévient 30 jours et 7 jours avant.</dd>

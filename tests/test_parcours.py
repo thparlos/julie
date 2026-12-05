@@ -659,6 +659,43 @@ with TestClient(main.app) as app:
     ok(r["suppressions"] and not any(reste.values()) and h_["donnees_supprimees_le"] and fact == 1 and jr["details"]["factures_gardees"] == 1, f"suppression à J+90 : données supprimées, factures gardées, journalisée {reste}")
     ok(any(m[0] == "dir@dunes.test" and "supprimées" in m[1] for m in mails[n0:]), "e-mail de confirmation de suppression")
     ok(conservation.passage()["suppressions"] == [], "une seule suppression")
+    # Back office : réservé aux administrateurs CallPlot, vues d'ensemble, actions confirmées et journalisées
+    ok(pre.get("/admin").status_code == 404 and dir_.get("/admin/organisations").status_code == 404, "back office réservé")
+    main.config.ADMINS = {"marc@presta.test"}
+    ok("Back office CallPlot" in pre.get("/support").text and "Back office CallPlot" not in dir_.get("/support").text, "lien Back office dans le menu, pour l'admin seulement")
+    r = pre.get("/admin"); ok(r.status_code == 200 and all(x in r.text for x in ("Comptes payants", "Essais en cours", "Coût IA du mois", "Impayés", "Dernières organisations")), "back office : tableau de bord")
+    r = pre.get("/admin/organisations?q=Ki"); ok("Ki Space" in r.text and "Cabinet Martin" not in r.text, "organisations : recherche")
+    r = pre.get(f"/admin/organisations/{hid}"); ok(r.status_code == 200 and "claire@hotel.test" in r.text and "Standard" in r.text and "Presta SAS" in r.text, "fiche organisation : membres, standard, prestataire")
+    ok(pre.get("/admin/organisations/inconnue").status_code == 404, "fiche inconnue : 404")
+    ok("Presta SAS" in pre.get("/admin/prestataires").text, "prestataires et leurs clients")
+    ok(pre.get("/admin/standards").status_code == 200 and "Erreurs 24 h" in pre.get("/admin/standards").text, "standards : état et synchronisation")
+    ok(pre.get("/admin/integrations").status_code == 200, "intégrations demandées")
+    with db.proprio() as c: c.execute("update hotels set abonnement = 'essai', essai_fin = now() - interval '1 day', suspendu_le = null where id = %s", (hc,))
+    ok(anonyme.get(f"/h/{hc}", follow_redirects=False).status_code == 303, "essai terminé : accès fermé")
+    r = pre.post(f"/admin/organisations/{hc}/action", data={"action": "prolonger_essai", "jours": "7"}); ok("Cochez la case" in r.text, "action sans confirmation refusée")
+    r = pre.post(f"/admin/organisations/{hc}/action", data={"action": "prolonger_essai", "jours": "7", "confirmer": "oui"})
+    with db.proprio() as c: fin = c.execute("select essai_fin > now() + interval '6 days' ok from hotels where id = %s", (hc,)).fetchone()["ok"]
+    ok("Essai prolongé de 7 jour" in r.text and fin and anonyme.get(f"/h/{hc}", follow_redirects=False).status_code == 200, "essai prolongé : accès rouvert")
+    pre.post(f"/admin/organisations/{hc}/action", data={"action": "formule", "formule": "essentiel", "motif": "virement reçu", "confirmer": "oui"})
+    ok(main.hotel(hc)["abonnement"] == "actif" and main.hotel(hc)["formule"] == "essentiel", "formule activée à la main")
+    r = pre.post(f"/admin/organisations/{hc}/action", data={"action": "suspendre", "confirmer": "oui"}); ok("motif" in r.text, "suspension sans motif refusée")
+    pre.post(f"/admin/organisations/{hc}/action", data={"action": "suspendre", "motif": "Usage abusif", "confirmer": "oui"})
+    r = anonyme.get(f"/h/{hc}"); ok(r.url.path == f"/h/{hc}/abonnement" and "Compte suspendu" in r.text, "compte suspendu : seule la page abonnement s'ouvre")
+    ok(anonyme.post(f"/h/{hc}/abonnement/souscrire", data={"formule": "pro"}).status_code == 403, "compte suspendu : pas de réouverture par souscription")
+    ok(anonyme.get(f"/h/{hc}/export").status_code == 200, "compte suspendu : export possible")
+    pre.post(f"/admin/organisations/{hc}/action", data={"action": "reactiver", "confirmer": "oui"})
+    ok(anonyme.get(f"/h/{hc}", follow_redirects=False).status_code == 200, "compte réactivé")
+    TestClient(main.app).post("/lien-magique", data={"email": "nouveau@inscrit.test"})
+    with db.proprio() as c: nid = c.execute("select id from utilisateurs where email = 'nouveau@inscrit.test'").fetchone()["id"]
+    ok("nouveau@inscrit.test" in pre.get("/admin").text, "tableau de bord : comptes non vérifiés")
+    n0 = len(mails); r = pre.post(f"/admin/utilisateurs/{nid}/verification", data={"retour": "/admin"})
+    ok("renvoyé à nouveau@inscrit.test" in r.text and mails[-1][0] == "nouveau@inscrit.test" and "48 heures" in mails[-1][2], "renvoi de l'e-mail de vérification")
+    r = pre.get("/admin/journal")
+    ok(all(x in r.text for x in ("Essai prolongé", "Formule activée", "Compte suspendu", "Compte réactivé", "E-mail de vérification renvoyé", "Données supprimées (90 jours)", "Usage abusif")), "journal : actions et suppressions automatiques")
+    with db.proprio() as c: nj = c.execute("select count(*) n from journal_admin where par_email = 'marc@presta.test'").fetchone()["n"]
+    ok(nj == 5, "chaque action est journalisée")
+    ok("Usage abusif" in pre.get(f"/admin/organisations/{hc}").text, "journal sur la fiche de l'organisation")
+    main.config.ADMINS = set()
 # Jeton Yeastar : un seul, réutilisé (même après redémarrage), libéré à la fin ; erreurs lisibles
 import httpx
 appels_y = {"get_token": 0, "del_token": 0, "liste": 0}

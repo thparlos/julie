@@ -1,0 +1,11 @@
+<div class="tableau"><table class="stack">
+  <thead><tr><th>Organisation</th><th>Statut</th><th>Fin</th><th>Analyse</th><th>Coût IA (mois)</th><th>Standard</th></tr></thead><tbody>
+  {% for o in liste_orgs %}<tr>
+    <td><a href="/admin/organisations/{{ o.id }}"><strong>{{ o.nom }}</strong></a><br><span class="discret petit-txt">{% if o.cree_par_email %}{{ o.cree_par_email }} · {% endif %}créée le {{ o.cree_le.strftime('%d/%m/%Y') }}</span></td>
+    <td><span class="badge {{ o.statut_classe }}">{{ o.statut_libelle }}</span>{% if o.formule_nom %}<br><span class="discret petit-txt">{{ o.formule_nom }}</span>{% endif %}</td>
+    <td class="discret">{{ o.fin.strftime('%d/%m/%Y') if o.fin else '—' }}</td>
+    <td class="discret">{{ '%.1f'|format(o.etat.utilisees)|replace('.', ',') }} h / {{ '%.0f'|format(o.etat.quota) }} h</td>
+    <td class="discret">{{ euros(o.cout_mois) }}</td>
+    <td><span class="badge {{ o.standard.classe }}">{{ o.standard.libelle }}</span></td></tr>
+  {% else %}<tr><td colspan="6" class="discret" style="padding:16px 20px">Aucune organisation.</td></tr>{% endfor %}
+</tbody></table></div>

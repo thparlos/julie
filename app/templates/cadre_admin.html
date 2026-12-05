@@ -1,0 +1,23 @@
+{% extends "base.html" %}
+{% block titre %}{{ titre_page }}{% endblock %}
+{% block burger %}<button class="burger" type="button" aria-label="Ouvrir le menu" onclick="document.querySelector('nav.menu').classList.toggle('ouvert')">☰</button>{% endblock %}
+{% macro lien(url, cle, texte, pastille=0) %}<a href="{{ url }}" class="{{ 'actif' if menu == cle }}"{% if menu == cle %} aria-current="page"{% endif %}>{{ texte }}{% if pastille %}<span class="pastille-menu">{{ pastille if pastille < 100 else '99+' }}</span>{% endif %}</a>{% endmacro %}
+{% block corps %}
+<div class="cadre">
+<nav class="menu" aria-label="Menu du back office">
+  <div class="titre">Back office CallPlot</div>
+  {{ lien('/admin', 'tableau', 'Tableau de bord') }}
+  {{ lien('/admin/organisations', 'organisations', 'Organisations') }}
+  {{ lien('/admin/prestataires', 'prestataires', 'Prestataires') }}
+  {{ lien('/admin/standards', 'standards', 'Standards') }}
+  <div class="titre">Suivi</div>
+  {{ lien('/admin/support', 'support', 'Support', a_traiter) }}
+  {{ lien('/admin/integrations', 'interets', 'Intégrations demandées') }}
+  {{ lien('/admin/journal', 'journal', 'Journal') }}
+  <div class="bas">Réservé à l'équipe CallPlot. Chaque action manuelle est inscrite dans le journal.</div>
+</nav>
+<main class="page" id="contenu"><div class="contenu">
+{% include partiel %}
+</div></main>
+</div>
+{% endblock %}

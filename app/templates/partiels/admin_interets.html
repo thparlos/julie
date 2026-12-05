@@ -1,0 +1,9 @@
+<div class="entete"><div class="t"><h1>Intégrations demandées</h1><p class="question">Les organisations qui ont cliqué sur « Être prévenu » pour un système pas encore disponible.</p></div></div>
+<div class="tuiles" style="margin-bottom:16px">
+  {% for s in SYSTEMES if not s.dispo %}<div class="tuile"><span class="lib">{{ s.nom }}</span><span class="val">{{ (par.get(s.cle) or [])|length }}</span><span class="evo">demande(s)</span></div>{% endfor %}
+</div>
+{% for s in SYSTEMES if par.get(s.cle) %}
+<div class="carte"><div class="carte-tete"><h2>{{ s.nom }}</h2><span class="discret">{{ par[s.cle]|length }}</span></div>
+  {% for r in par[s.cle] %}<div style="border-top:1px solid var(--bord);padding:6px 0"><a href="/admin/organisations/{{ r.hotel_id }}">{{ r.organisation }}</a> <span class="discret">· {{ r.email or '' }} · {{ r.demande_le.strftime('%d/%m/%Y') }}</span></div>{% endfor %}
+</div>
+{% else %}<div class="carte"><p class="discret">Aucune demande pour l'instant.</p></div>{% endfor %}

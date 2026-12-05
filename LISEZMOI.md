@@ -26,6 +26,10 @@ Sans SMTP configuré, les e-mails sont seulement écrits dans le journal (`journ
 
 Vérification de l'adresse obligatoire : après l'inscription, la personne ne voit que la page « Vérifiez votre e-mail » tant qu'elle n'a pas cliqué sur le lien (valable 48 h, renvoi limité à un par minute, adresse modifiable). L'essai gratuit démarre à la vérification. Une personne qui s'inscrit depuis une invitation reçue à la même adresse est vérifiée d'office. Les comptes qui existaient avant cette mise à jour sont considérés comme vérifiés.
 
+## Back office
+
+Réservé aux adresses de `JULIE_ADMINS` (réglées par `bash serveur/configurer-support.sh`), sur **/admin** (lien « Back office CallPlot » dans le menu du compte) : tableau de bord, organisations (recherche, fiche détaillée), prestataires, standards, support, intégrations demandées et journal. Actions manuelles confirmées et journalisées : prolonger un essai, activer ou changer une formule (sans paiement enregistré), suspendre ou réactiver un compte, renvoyer l'e-mail de vérification. Un compte suspendu n'a plus accès qu'à l'export et au support.
+
 ## Analyse des conversations (transcriptions)
 
 Pour chaque appel décroché, Julie récupère l'enregistrement sur le PBX Yeastar, le transcrit (Whisper) puis en écrit
