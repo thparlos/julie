@@ -16,18 +16,18 @@
   <div><button class="btn2">Enregistrer la fiche</button></div>
 </form>
 <div class="carte">
-  <h2>Services et téléphones</h2>
-  <p class="discret">Les services de l'organisation (Réception, Comptabilité, Petite enfance…) et le nom parlant de chaque téléphone se gèrent avec l'intégration du standard.</p>
-  <div><a class="btn2" href="/h/{{ h.id }}/telephones">Téléphones et services</a></div>
+  <h2>Noms des téléphones</h2>
+  <p class="discret">Par défaut, chaque téléphone apparaît sous son nom dans le standard. Pour le renommer ou regrouper plusieurs postes, voyez l'intégration du standard.</p>
+  <div><a class="btn2" href="/h/{{ h.id }}/telephones">Téléphones</a></div>
 </div>
 </div>
 <form method="post" class="carte" id="analyse">
   <h2>Objectif de taux de décroché</h2>
-  <p class="discret">Affiché sur la page Transferts. Un service sans objectif propre reprend l'objectif global.</p>
+  <p class="discret">Affiché sur la page Transferts. Un téléphone sans objectif propre reprend l'objectif global.</p>
   <label class="champ">Objectif global (%)<input type="text" inputmode="numeric" name="objectif_decroche" value="{{ r.objectif_decroche }}" style="max-width:120px"></label>
   {% if services %}
   <div class="tableau"><table>
-    <thead><tr><th>Service</th><th>Objectif du service (%)</th></tr></thead>
+    <thead><tr><th>Téléphone ou groupe</th><th>Objectif (%)</th></tr></thead>
     <tbody>{% for s in services %}
       <tr><td><strong>{{ s.nom }}</strong></td>
         <td><input type="text" inputmode="numeric" name="service_{{ s.id }}" value="{{ s.objectif_decroche or '' }}" placeholder="{{ r.objectif_decroche }} (global)" aria-label="Objectif {{ s.nom }}" style="max-width:160px"></td></tr>

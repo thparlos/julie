@@ -14,7 +14,7 @@
       <div class="tuile"><span class="lib">Dernière récupération réussie</span><span class="val" style="font-size:20px">{{ sante.ok_le.strftime('%d/%m %H:%M') if sante.ok_le else '—' }}</span><span class="evo">toutes les 5 minutes</span></div>
       <div class="tuile"><span class="lib">Appels récupérés</span><span class="val" style="font-size:20px">{{ sante.appels }}</span><span class="evo">{{ sante.appels_24h }} ces dernières 24 h</span></div>
       <div class="tuile"><span class="lib">Dernier appel</span><span class="val" style="font-size:20px">{{ sante.dernier_appel.strftime('%d/%m %H:%M') if sante.dernier_appel else '—' }}</span><span class="evo">{{ 'reçu par le standard' if sante.dernier_appel else 'aucun pour l’instant' }}</span></div>
-      <div class="tuile"><span class="lib">Téléphones associés</span><span class="val" style="font-size:20px">{{ sante.postes - sante.sans_service }} / {{ sante.postes }}</span><span class="evo">{{ sante.services - (1 if sante.sans_service else 0) }} service(s){% if sante.sans_service %} · {{ sante.sans_service }} sans service{% endif %}</span></div>
+      <div class="tuile"><span class="lib">Téléphones suivis</span><span class="val" style="font-size:20px">{{ sante.postes - sante.sans_service }} / {{ sante.postes }}</span><span class="evo">{{ sante.services - (1 if sante.sans_service else 0) }} nom(s) affiché(s){% if sante.sans_service %} · {{ sante.sans_service }} sans nom{% endif %}</span></div>
       <div class="tuile"><span class="lib">Enregistrements analysés</span><span class="val" style="font-size:20px">{% if h.transcription %}{{ conso.traites }}{% else %}—{% endif %}</span><span class="evo">{% if not h.transcription %}analyse désactivée{% elif conso.absents %}{{ conso.absents }} sans enregistrement ce mois-ci{% else %}ce mois-ci{% endif %}</span></div>
     </div>
     {% if controles %}
@@ -25,7 +25,7 @@
     {% endif %}
     <div class="ligne">
       <a class="btn2" href="?test=1">Tester la connexion maintenant</a>
-      <a class="btn2" href="/h/{{ h.id }}/telephones">Téléphones et services</a>
+      <a class="btn2" href="/h/{{ h.id }}/telephones">Renommer ou regrouper les téléphones</a>
       <a class="btn3" href="/h/{{ h.id }}/journal">Voir le journal d'appels</a>
     </div>
     {% if sante.archives %}<p class="discret">{{ sante.archives }} ancien(s) standard(s) archivé(s) : leur historique d'appels reste dans le tableau de bord.</p>{% endif %}

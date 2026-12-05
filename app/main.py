@@ -29,6 +29,7 @@ import emails
 import indicateurs
 import securite
 import stats
+import telephones as tel
 import yeastar
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(levelname)s %(message)s")
@@ -38,16 +39,6 @@ ROLES = ("administration", "consultation", "integration")
 NOMS_ROLES = {"administration": "Administration", "consultation": "Consultation", "integration": "Intégration"}
 TYPES_ACTIVITE = {"hotellerie": "Hôtellerie", "comptabilite": "Cabinet comptable", "collectivite": "Mairie ou collectivité",
                   "sante": "Santé", "commerce": "Commerce ou services", "autre": "Autre activité"}
-# Services proposés au départ selon l'activité ; chaque organisation les renomme ensuite librement.
-SERVICES_PAR_ACTIVITE = {"hotellerie": ["Réception", "Réservations", "Spa", "Restaurant"],
-                         "comptabilite": ["Accueil", "Comptabilité", "Social", "Juridique"],
-                         "collectivite": ["Accueil", "État civil", "Petite enfance", "Urbanisme"],
-                         "sante": ["Accueil", "Secrétariat", "Consultations"],
-                         "commerce": ["Accueil", "Commercial", "Service client"],
-                         "autre": ["Accueil", "Commercial", "Support"]}
-EXEMPLE_SERVICE = {"hotellerie": "Réception", "comptabilite": "Comptabilité", "collectivite": "Petite enfance",
-                   "sante": "Secrétariat", "commerce": "Service client", "autre": "Accueil"}
-SERVICES_DEFAUT = SERVICES_PAR_ACTIVITE["hotellerie"]
 DOMAINES_PERSO = {"gmail.com", "yahoo.fr", "yahoo.com", "hotmail.fr", "hotmail.com", "outlook.fr", "outlook.com",
                   "live.fr", "live.com", "orange.fr", "wanadoo.fr", "free.fr", "sfr.fr", "laposte.net", "icloud.com",
                   "gmx.fr", "gmx.com", "aol.com", "bbox.fr", "neuf.fr", "protonmail.com", "proton.me"}
@@ -199,13 +190,8 @@ def creer_invitation(c, *, sens, cible, hotel_id, email, roles, invite_par, pres
 
 
 def services_hotel(c, hotel_id) -> list[str]:
-    noms = [r["nom"] for r in c.execute("select nom from services where hotel_id = %s order by id", (hotel_id,))]
-    if not noms:
-        t = c.execute("select type_activite from hotels where id = %s", (hotel_id,)).fetchone()
-        noms = list(SERVICES_PAR_ACTIVITE.get(t["type_activite"] if t else "", SERVICES_DEFAUT))
-        for n in noms:
-            c.execute("insert into services (hotel_id, nom) values (%s, %s) on conflict do nothing", (hotel_id, n))
-    return noms
+    """Noms affichés existants (aucun n'est créé d'avance : par défaut, chaque téléphone garde son nom Yeastar)."""
+    return [r["nom"] for r in c.execute("select nom from services where hotel_id = %s order by nom", (hotel_id,))]
 
 
 def siret_valide(siret: str) -> bool:
@@ -882,27 +868,6 @@ def enregistrer_organisation(request: Request, hid: str, nom: str = Form(...), t
     raise Redirection(f"/h/{hid}/reglages?info=" + quote("Fiche de l'organisation enregistrée."))
 
 
-@app.post("/h/{hid}/services")
-async def enregistrer_services(request: Request, hid: str):
-    """Renommer ou ajouter des services : chaque organisation choisit ses propres mots."""
-    moi = connecte(request)
-    exiger(moi, hid, "administration")
-    f = await request.form()
-    with db.proprio() as c:
-        existants = {str(r["id"]): r["nom"] for r in c.execute("select id, nom from services where hotel_id = %s", (hid,))}
-        noms = set(existants.values())
-        for sid, ancien in existants.items():
-            nouveau = str(f.get(f"nom_{sid}", ancien)).strip()[:60]
-            if nouveau and nouveau != ancien and nouveau not in noms:
-                c.execute("update services set nom = %s where id = %s and hotel_id = %s", (nouveau, sid, hid))
-                noms.discard(ancien); noms.add(nouveau)
-        n = str(f.get("nouveau") or "").strip()[:60]
-        if n and n not in noms:
-            c.execute("insert into services (hotel_id, nom) values (%s, %s)", (hid, n))
-        c.execute("delete from stats_cache where hotel_id = %s", (hid,))
-    raise Redirection(f"/h/{hid}/telephones?info=" + quote("Services enregistrés."))
-
-
 def exiger_telephones(moi, hid):
     ctx = contexte_hotel(moi, hid)
     if not {"administration", "integration"} & set(ctx["roles"]):
@@ -916,14 +881,15 @@ def telephones(request: Request, hid: str, info: str = ""):
     moi = connecte(request)
     ctx = exiger_telephones(moi, hid)
     with db.proprio() as c:
-        services_hotel(c, hid)
-        services = c.execute("select id, nom from services where hotel_id = %s order by id", (hid,)).fetchall()
+        services = services_hotel(c, hid)
         cx = connexion_de_l_hotel(c, hid)
-        postes = c.execute("select p.id, p.numero, p.nom_yeastar, p.libelle, p.service_id from postes p "
+        postes = c.execute("select p.id, p.numero, p.nom_yeastar, s.nom service from postes p "
+                           "left join services s on s.id = p.service_id "
                            "where p.hotel_id = %s and p.connexion_id = %s and p.valable_au is null "
                            "order by length(p.numero), p.numero", (hid, cx["id"] if cx else 0)).fetchall()
+    for p in postes:
+        p["defaut"] = tel.nom_par_defaut(p["numero"], p["nom_yeastar"])
     return page(request, "telephones.html", moi=moi, **ctx, services=services, postes=postes, cx=cx, info=info,
-                exemple_service=EXEMPLE_SERVICE.get(ctx["h"]["type_activite"], "Accueil"),
                 menu="telephones")
 
 
@@ -933,18 +899,13 @@ async def enregistrer_telephones(request: Request, hid: str):
     exiger_telephones(moi, hid)
     f = await request.form()
     with db.proprio() as c:
-        sids = {str(r["id"]) for r in c.execute("select id from services where hotel_id = %s", (hid,))}
-        for p in c.execute("select id from postes where hotel_id = %s and valable_au is null", (hid,)).fetchall():
-            k = str(p["id"])
-            if f"libelle_{k}" in f:
-                sv = str(f.get(f"service_{k}") or "")
-                c.execute("update postes set libelle = %s, service_id = %s where id = %s and hotel_id = %s",
-                          (str(f[f"libelle_{k}"]).strip()[:60] or None, int(sv) if sv in sids else None, p["id"], hid))
-        # les étapes déjà importées suivent la nouvelle correspondance téléphone → service
-        c.execute("update etapes e set service_id = p.service_id from postes p, appels a "
-                  "where a.id = e.appel_id and a.hotel_id = %s and e.poste_id = p.id and p.valable_au is null", (hid,))
-        c.execute("delete from stats_cache where hotel_id = %s", (hid,))
-    raise Redirection(f"/h/{hid}/telephones?info=" + quote("Téléphones enregistrés."))
+        noms = {}
+        for p in c.execute("select id, numero, nom_yeastar from postes where hotel_id = %s and valable_au is null",
+                           (hid,)).fetchall():
+            if f"nom_{p['id']}" in f:     # champ vidé : retour au nom du standard
+                noms[p["id"]] = str(f[f"nom_{p['id']}"]).strip() or tel.nom_par_defaut(p["numero"], p["nom_yeastar"])
+        tel.appliquer_noms(c, hid, noms)
+    raise Redirection(f"/h/{hid}/telephones?info=" + quote("Noms enregistrés."))
 
 
 @app.get("/h/{hid}/standard", response_class=HTMLResponse)
@@ -1052,7 +1013,6 @@ def integration(request: Request, hid: str, etape: int = 1, cx: int | None = Non
             donnees["controles"] = [{"nom": "Connexion à l'API", "ok": False, "detail": str(e), "aide": yeastar.aide(e.code)}]
     if etape == 4:
         donnees.update(liste_postes(hid, connexion_))
-        donnees["exemple_service"] = EXEMPLE_SERVICE.get(ctx["h"]["type_activite"], "Accueil")
     if etape == 5:          # récapitulatif après l'enregistrement des associations
         with db.proprio() as c:
             donnees["associations"] = c.execute(
@@ -1135,7 +1095,8 @@ def liste_postes(hid, cx):
         a = attribues.get(p["numero"])
         autre = a is not None and str(a["hotel_id"]) != str(hid)
         postes.append({**p, "pris": autre, "coche": (a is not None and not autre) or (not mutualise),
-                       "service": (a or {}).get("service") if not autre else None})
+                       "service": (a or {}).get("service") if not autre else None,
+                       "defaut": tel.nom_par_defaut(p["numero"], p.get("nom"))})
     numeros = []
     for n in sorted(set(pbx_numeros) | set(nums)):
         autre = n in nums and str(nums[n]) != str(hid)
@@ -1161,35 +1122,31 @@ async def enregistrer_postes(request: Request, hid: str):
                                                      (cx["id"], hid))}
         postes, numeros = [n for n in postes if n in siens], []
     with db.proprio() as c:
-        services_hotel(c, hid)
-        sid = {r["nom"]: r["id"] for r in c.execute("select id, nom from services where hotel_id = %s", (hid,))}
-        for k in [k for k in form if k.startswith("nouveau_service")]:
-            n = str(form[k]).strip()
-            if n and n not in sid:
-                sid[n] = c.execute("insert into services (hotel_id, nom) values (%s, %s) returning id", (hid, n)
-                                   ).fetchone()["id"]
         if mutualise:     # on retire ce qui n'est plus coché pour cet hôtel
             c.execute("delete from postes where connexion_id = %s and hotel_id = %s and not (numero = any(%s))",
                       (cx["id"], hid, postes))
             c.execute("delete from numeros where connexion_id = %s and hotel_id = %s and not (numero = any(%s))",
                       (cx["id"], hid, numeros))
         changement = archiver_ancien_standard(c, hid, cx["id"]) if postes or numeros else 0
+        noms = {}
         for num in postes:
-            service = sid.get(str(form.get(f"service_{num}") or ""))
-            c.execute("insert into postes (connexion_id, hotel_id, numero, nom_yeastar, service_id, detecte_le) "
-                      "values (%s, %s, %s, %s, %s, now()) on conflict (connexion_id, numero, valable_du) do update "
-                      "set service_id = excluded.service_id, nom_yeastar = coalesce(excluded.nom_yeastar, postes.nom_yeastar), valable_au = null "
-                      "where postes.hotel_id = excluded.hotel_id",
-                      (cx["id"], hid, num, form.get(f"nom_{num}") or None, service))
+            r = c.execute("insert into postes (connexion_id, hotel_id, numero, nom_yeastar, detecte_le) "
+                          "values (%s, %s, %s, %s, now()) on conflict (connexion_id, numero, valable_du) do update "
+                          "set nom_yeastar = coalesce(excluded.nom_yeastar, postes.nom_yeastar), valable_au = null "
+                          "where postes.hotel_id = excluded.hotel_id returning id, nom_yeastar",
+                          (cx["id"], hid, num, form.get(f"nom_{num}") or None)).fetchone()
+            if r:      # nom affiché choisi, sinon le nom du poste dans le standard
+                noms[r["id"]] = str(form.get(f"service_{num}") or "").strip() or tel.nom_par_defaut(num, r["nom_yeastar"])
         for num in numeros:
             c.execute("insert into numeros (connexion_id, hotel_id, numero) values (%s, %s, %s) on conflict do nothing",
                       (cx["id"], hid, num))
         premiere = cx["connecte_le"] is None
         c.execute("update pbx_connexions set connecte_le = coalesce(connecte_le, now()) where id = %s", (cx["id"],))
-        # Les étapes déjà importées suivent la nouvelle correspondance poste → service.
-        c.execute("update etapes e set poste_id = p.id, service_id = p.service_id from postes p, appels a "
+        # Les étapes déjà importées sont rattachées à leur téléphone, puis suivent son nom affiché.
+        c.execute("update etapes e set poste_id = p.id from postes p, appels a "
                   "where a.id = e.appel_id and a.hotel_id = %s and p.connexion_id = a.connexion_id "
                   "and p.hotel_id = a.hotel_id and p.numero = e.vers_numero and p.valable_au is null", (hid,))
+        tel.appliquer_noms(c, hid, noms)
     collecte.reveiller()
     h = hotel(hid)
     if "consultation" not in db.roles(moi["id"], hid) or premiere:
