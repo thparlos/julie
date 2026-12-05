@@ -27,6 +27,7 @@ import config
 import db
 import emails
 import indicateurs
+import notifications as notif
 import securite
 import stats
 import telephones as tel
@@ -142,6 +143,7 @@ def page(request, gabarit, **ctx):
         actif = (ctx.get("h") or ctx.get("p") or {}).get("id")
         ctx["mes_espaces"] = mes_espaces(ctx["moi"], actif)
         ctx["invitation_en_attente"] = invitation_en_attente(ctx["moi"])
+        ctx["notifs"] = notif.resume(ctx["moi"]["id"])
     r = tpl.TemplateResponse(request, gabarit, ctx)
     if ctx.get("h") and ctx.get("roles"):       # dernière organisation ouverte : on y revient à la connexion
         r.set_cookie("callplot_org", str(ctx["h"]["id"]), max_age=400 * 86400, httponly=True,
@@ -523,6 +525,29 @@ def nouveau_prestataire(request: Request, nom: str = Form(...)):
     raise Redirection(f"/p/{pid}")
 
 
+# ----------------------------------------------------------------- notifications
+@app.get("/notifications", response_class=HTMLResponse)
+def notifications_page(request: Request):
+    moi = connecte(request)
+    ctx = cadre_organisation(request, moi)
+    return page(request, "notifications.html" if ctx else "notifications_seul.html", moi=moi, **ctx,
+                liste=notif.toutes(moi["id"]))
+
+
+@app.post("/notifications/tout-lu")
+def notifications_tout_lu(request: Request, suite: str = Form("/notifications")):
+    moi = connecte(request)
+    notif.tout_lire(moi["id"])
+    raise Redirection(suite if suite.startswith("/") and not suite.startswith("//") else "/notifications")
+
+
+@app.get("/notifications/{nid}")
+def notification_ouvrir(request: Request, nid: int):
+    moi = connecte(request)
+    lien = notif.ouvrir(moi["id"], nid)
+    raise Redirection(lien if lien and lien.startswith("/") and not lien.startswith("//") else "/notifications")
+
+
 # ----------------------------------------------------------------- organisation
 def alertes_abonnement(h, abo, admin):
     hid, a = h["id"], []
@@ -568,9 +593,33 @@ def contexte_hotel(moi, hid, libre=False):
     if bloque and not libre:
         raise Redirection(f"/h/{hid}/abonnement" if admin else f"/h/{hid}/export")
     abo["lien"] = f"/h/{hid}/abonnement" if admin else None
+    if concerne:
+        notifier_abonnement(h, abo)
     return {"h": h, "roles": roles, "roles_libelle": ", ".join(NOMS_ROLES[r] for r in ROLES if r in roles),
             "abo": abo if concerne else None, "bloque": bloque,
             "alertes": alertes_abonnement(h, abo, admin) if concerne else []}
+
+
+def notifier_abonnement(h, abo):
+    """Les alertes d'abonnement deviennent aussi des notifications (une seule fois chacune) pour les administrateurs."""
+    hid, mois, n = h["id"], datetime.now().strftime("%Y-%m"), []
+    if abo["statut"] == "essai" and abo["jours"] <= 3:
+        n.append((f"essai-j3-{hid}", f"Votre essai gratuit se termine le {abo['fin']}",
+                  "Choisissez une formule pour garder l'accès à votre espace.", f"/h/{hid}/abonnement?vue=formules"))
+    if abo["statut"] == "termine":
+        n.append((f"essai-fin-{hid}-{h.get('termine_le') or ''}", "Votre accès est suspendu",
+                  "Choisissez une formule pour rouvrir votre espace. L'export reste disponible.", f"/h/{hid}/abonnement"))
+    elif h["transcription"] and abo["pause"]:
+        n.append((f"quota100-{hid}-{mois}", "Analyse des conversations en pause",
+                  "Votre forfait est entièrement utilisé : les nouveaux appels ne sont plus résumés.", f"/h/{hid}/abonnement"))
+    elif h["transcription"] and abo["quota"] and abo["pct"] >= 0.8:
+        n.append((f"quota80-{hid}-{mois}", f"{abo['pct']:.0%} de votre forfait d'analyse utilisé",
+                  "Au-delà de 100 %, " + ("l'analyse se met en pause." if abo["statut"] == "essai" else
+                                          "les heures sont facturées dans la limite de votre plafond."), f"/h/{hid}/abonnement"))
+    if n:
+        with db.proprio() as c:
+            for cle, titre, texte, lien in n:
+                notif.pour_organisation(c, hid, titre, texte, lien, cle=cle, roles=("administration",))
 
 
 def connexion_de_l_hotel(c, hid):
@@ -732,6 +781,10 @@ def souscrire(request: Request, hid: str, formule: str = Form(...)):
                   "termine_le = null where id = %s", (formule, hid))
         c.execute("insert into paiements_simules (hotel_id, formule, montant, paye_par) values (%s, %s, %s, %s)",
                   (hid, formule, round(f["prix"] * 1.2, 2), moi["id"]))
+    with db.proprio() as c:
+        notif.pour_organisation(c, hid, f"Formule {f['nom']} active · facture disponible",
+                                f"Paiement de {abonnement.euros(round(f['prix'] * 1.2, 2))} TTC (simulation).",
+                                f"/h/{hid}/abonnement?vue=factures", roles=("administration",))
     emails.envoyer(moi["email"], f"Votre formule CallPlot {f['nom']} est active",
                    f"Bonjour,\n\nMerci ! La formule {f['nom']} est active pour {h['nom']} : {f['heures']} h d'analyse "
                    f"par mois, {abonnement.euros(f['prix'])} HT par mois.\n\nCe paiement est une simulation : aucun "
@@ -905,7 +958,15 @@ async def enregistrer_telephones(request: Request, hid: str):
                            (hid,)).fetchall():
             if f"nom_{p['id']}" in f:     # champ vidé : retour au nom du standard
                 noms[p["id"]] = str(f[f"nom_{p['id']}"]).strip() or tel.nom_par_defaut(p["numero"], p["nom_yeastar"])
+        avant = {r["id"]: r["nom"] for r in c.execute(
+            "select p.id, s.nom from postes p left join services s on s.id = p.service_id where p.hotel_id = %s", (hid,))}
         tel.appliquer_noms(c, hid, noms)
+        changes = [pid for pid, nom in noms.items() if avant.get(pid) != nom]
+        if changes:
+            qui = moi["nom"] or moi["email"]
+            notif.pour_organisation(c, hid, f"{qui} a renommé {len(changes)} téléphone(s)",
+                                    "Vérifiez que les noms vous parlent : ce sont ceux de vos statistiques.",
+                                    f"/h/{hid}/telephones", sauf=moi["id"])
     raise Redirection(f"/h/{hid}/telephones?info=" + quote("Noms enregistrés."))
 
 
@@ -954,6 +1015,8 @@ def inviter_prestataire(request: Request, hid: str, email: str = Form(...)):
     with db.proprio() as c:
         lien_ = creer_invitation(c, sens="hotel_invite", cible="prestataire", hotel_id=hid, email=email,
                                  roles=["integration"], invite_par=moi["id"])
+        notif.pour_email(c, email, f"{h['nom']} vous invite à connecter son standard",
+                         "Acceptez l'invitation pour configurer la connexion.", "/espaces")
     emails.envoyer(email, f"{h['nom']} vous invite à connecter son standard téléphonique",
                    f"Bonjour,\n\n{moi['nom'] or moi['email']} ({h['nom']}) vous demande de connecter son PBX Yeastar "
                    f"à CallPlot. Vous aurez le rôle Intégration sur cette organisation : vous configurez la connexion et "
@@ -1152,6 +1215,15 @@ async def enregistrer_postes(request: Request, hid: str):
         tel.appliquer_noms(c, hid, noms)
     collecte.reveiller()
     h = hotel(hid)
+    with db.proprio() as c:
+        tels_ = c.execute("select p.numero, s.nom from postes p left join services s on s.id = p.service_id "
+                          "where p.hotel_id = %s and p.connexion_id = %s and p.valable_au is null", (hid, cx["id"])).fetchall()
+        techniques = sum(tel.nom_technique(t["nom"], t["numero"]) for t in tels_)
+        qui = moi["nom"] or moi["email"]
+        notif.pour_organisation(c, hid, f"{qui} a {'connecté votre standard' if premiere else 'mis à jour vos téléphones'}",
+                                f"{len(tels_)} téléphone(s) suivi(s)." + (f" {techniques} ont encore un nom technique : "
+                                f"renommez-les pour vous y retrouver." if techniques else ""),
+                                f"/h/{hid}/telephones", sauf=moi["id"])
     if "consultation" not in db.roles(moi["id"], hid) or premiere:
         with db.proprio() as c:
             tels = c.execute("select p.numero, s.nom from postes p left join services s on s.id = p.service_id "
@@ -1240,6 +1312,8 @@ async def inviter_personne(request: Request, hid: str):
     with db.proprio() as c:
         lien_ = creer_invitation(c, sens="hotel_invite", cible="personne", hotel_id=hid, email=email, roles=roles,
                                  invite_par=moi["id"])
+        notif.pour_email(c, email, f"Invitation à rejoindre {h['nom']}",
+                         f"Rôles proposés : {', '.join(NOMS_ROLES[r] for r in roles)}.", "/espaces")
     emails.envoyer(email, f"Invitation à rejoindre {h['nom']} sur CallPlot",
                    f"Bonjour,\n\n{moi['nom'] or moi['email']} vous invite sur l'espace de {h['nom']} dans CallPlot "
                    f"(rôles : {', '.join(NOMS_ROLES[r] for r in roles)}).\n\nAccepter (valable 7 jours) :\n{lien_}\n",
@@ -1296,6 +1370,8 @@ def proposer(request: Request, pid: str, nom_hotel: str = Form(...), email: str 
                   (hid, pid, roles))
         lien_ = creer_invitation(c, sens="prestataire_propose", cible="personne", hotel_id=hid, email=email,
                                  roles=list(ROLES), invite_par=moi["id"], prestataire_id=pid)
+        notif.pour_email(c, email, f"{p['nom']} vous propose CallPlot pour {nom_hotel.strip()}",
+                         "Rien n'est connecté tant que vous n'avez pas accepté.", "/espaces")
     acces = "connecter votre standard et consulter vos appels" if consultation else "connecter votre standard"
     emails.envoyer(email, f"{p['nom']} vous propose CallPlot pour {nom_hotel.strip()}",
                    f"Bonjour,\n\n{p['nom']}, votre prestataire téléphonique, vous propose CallPlot, l'analyse des appels "

@@ -1,0 +1,12 @@
+<div class="entete"><div class="t"><h1>Notifications</h1>
+  <p class="question">Ce qui s'est passé sur vos espaces : changements faits par votre prestataire, état du standard, abonnement, invitations. Les plus importantes vous sont aussi envoyées par e-mail.</p></div>
+  {% if liste|selectattr('lu_le', 'none')|list %}<form method="post" action="/notifications/tout-lu"><button class="btn3">Tout marquer comme lu</button></form>{% endif %}</div>
+<div class="carte" style="padding:0">
+  <div class="liste-notifs">
+  {% for n in liste %}
+    <a href="/notifications/{{ n.id }}" class="{{ '' if n.lu_le else 'non-lue' }}"><span class="point"></span><span><strong>{{ n.titre }}</strong>{% if n.texte %}<br><span class="discret">{{ n.texte }}</span>{% endif %}<br><span class="discret petit-txt">{% if n.organisation %}{{ n.organisation }} · {% endif %}{{ n.cree_le.strftime('%d/%m/%Y à %H:%M') }}</span></span></a>
+  {% else %}
+    <div class="vide"><div class="rond">🔔</div><p class="discret">Aucune notification pour l'instant.</p></div>
+  {% endfor %}
+  </div>
+</div>

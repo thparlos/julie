@@ -28,6 +28,22 @@
   {% if abo is defined and abo %}
     {% if abo.lien %}<a href="{{ abo.lien }}" style="text-decoration:none" title="Voir l'abonnement">{% endif %}<span class="badge {{ abo.classe }}" style="font-size:12.5px;padding:5px 12px">{{ abo.libelle }}</span>{% if abo.lien %}</a>{% endif %}
   {% endif %}
+  {% if notifs is defined and notifs %}
+  <details class="menu-det">
+    <summary class="icone-btn" aria-label="Notifications{% if notifs.non_lues %} ({{ notifs.non_lues }} non lues){% endif %}" title="Notifications">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg>
+      {% if notifs.non_lues %}<span class="pastille">{{ notifs.non_lues if notifs.non_lues < 10 else '9+' }}</span>{% endif %}
+    </summary>
+    <div class="deroulant notifs" style="top:46px">
+      <div class="notifs-tete"><strong>Notifications</strong>
+        {% if notifs.non_lues %}<form method="post" action="/notifications/tout-lu"><input type="hidden" name="suite" value="{{ request.url.path }}"><button class="lien-btn">Tout marquer comme lu</button></form>{% endif %}</div>
+      {% for n in notifs.dernieres %}
+      <a href="/notifications/{{ n.id }}" class="{{ '' if n.lu_le else 'non-lue' }}"><span class="point"></span><span><strong>{{ n.titre }}</strong>{% if n.texte %}<br><span class="discret">{{ n.texte }}</span>{% endif %}<br><span class="discret petit-txt">{% if n.organisation %}{{ n.organisation }} · {% endif %}{{ n.cree_le.strftime('%d/%m à %H:%M') }}</span></span></a>
+      {% else %}<div class="discret" style="padding:14px 12px">Aucune notification pour l'instant.</div>{% endfor %}
+      <div class="sep"></div><a href="/notifications" style="justify-content:center">Voir toutes les notifications</a>
+    </div>
+  </details>
+  {% endif %}
   <details class="menu-det">
     <summary class="icone-btn" aria-label="Menu personnel"><span class="avatar">{{ ((moi.nom or moi.email)[:1])|upper }}</span></summary>
     <div class="deroulant" style="width:280px;top:46px">

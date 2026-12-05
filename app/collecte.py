@@ -18,6 +18,7 @@ import time
 import config
 import db
 import securite
+import notifications
 import telephones
 import yeastar
 
@@ -225,6 +226,22 @@ def collecter(cx: dict) -> dict:
         res["erreur"] = str(e)[:500]
         log.warning("Collecte connexion %s : %s", cx["id"], e)
     with db.proprio() as conn:
+        precedente = conn.execute("select erreur from collectes where connexion_id = %s order by id desc limit 1",
+                                  (cx["id"],)).fetchone()
+        if res["erreur"] and (precedente is None or not precedente["erreur"]):     # passage en erreur : on prévient
+            for h in conn.execute("select id from hotels where id = %s union select hotel_id from postes "
+                                  "where connexion_id = %s and valable_au is null union select hotel_id from numeros "
+                                  "where connexion_id = %s", (cx["hotel_id"], cx["id"], cx["id"])).fetchall():
+                notifications.pour_organisation(
+                    conn, h["id"], "La connexion au standard ne répond plus",
+                    "Les nouveaux appels ne sont pas récupérés. Testez la connexion ou prévenez votre prestataire.",
+                    f"/h/{h['id']}/integration", roles=("administration", "integration"))
+        elif not res["erreur"] and precedente and precedente["erreur"]:
+            for h in conn.execute("select id from hotels where id = %s union select hotel_id from postes "
+                                  "where connexion_id = %s and valable_au is null", (cx["hotel_id"], cx["id"])).fetchall():
+                notifications.pour_organisation(conn, h["id"], "La connexion au standard fonctionne de nouveau",
+                                                "Les appels sont de nouveau récupérés.", f"/h/{h['id']}/integration",
+                                                roles=("administration", "integration"))
         conn.execute("insert into collectes (connexion_id, debut, fin, nouveaux, audios, erreur) "
                      "values (%s, to_timestamp(%s), now(), %s, 0, %s)",
                      (cx["id"], debut, res["nouveaux"], res["erreur"]))
