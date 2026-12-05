@@ -52,6 +52,7 @@
       <a href="/compte">Mon profil</a>
       {% for e in prestas %}<a href="{{ e.lien }}">Espace prestataire · {{ e.nom }}</a>{% endfor %}
       {% if invitation_en_attente %}<a href="/espaces"><strong>Invitation à traiter</strong></a>{% endif %}<a href="/support">Aide et support</a>
+      {% if est_admin %}<a href="/admin"><strong>Back office CallPlot</strong></a>{% endif %}
       <div class="sep"></div>
       <form method="post" action="/deconnexion"><button class="item" style="display:flex;padding:10px 12px;border:0;background:none;width:100%;cursor:pointer;font-size:14px">Se déconnecter</button></form>
     </div>

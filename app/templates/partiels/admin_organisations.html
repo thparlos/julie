@@ -1,0 +1,9 @@
+<div class="entete"><div class="t"><h1>Organisations</h1><p class="question">{{ liste_orgs|length }} organisation(s){% if q or statut %} trouvée(s){% endif %}.</p></div></div>
+<form method="get" class="ligne" style="margin-bottom:12px">
+  <input type="search" name="q" value="{{ q }}" placeholder="Nom, SIRET ou e-mail" class="pousse" aria-label="Rechercher une organisation">
+  <select name="statut" aria-label="Statut">
+    {% for k, v in [('', 'Tous les statuts'), ('essai', 'Essai en cours'), ('actif', 'Payant'), ('termine', 'Terminé'), ('essai_termine', 'Essai terminé'), ('suspendu', 'Suspendu')] %}<option value="{{ k }}"{% if statut == k %} selected{% endif %}>{{ v }}</option>{% endfor %}
+  </select>
+  <button class="btn2">Rechercher</button>
+</form>
+<div class="carte" style="padding:0">{% include "partiels/admin_table_orgs.html" %}</div>

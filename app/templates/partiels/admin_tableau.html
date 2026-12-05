@@ -1,0 +1,32 @@
+<div class="entete"><div class="t"><h1>Back office</h1><p class="question">Vue d'ensemble de CallPlot : clients, abonnements, coûts et points à surveiller.</p></div></div>
+{% if info %}<div class="alerte ok">{{ info }}</div>{% endif %}
+{% if erreur %}<div class="alerte ko">{{ erreur }}</div>{% endif %}
+<div class="tuiles" style="margin-bottom:16px">
+  <a class="tuile" href="/admin/organisations" style="text-decoration:none;color:inherit"><span class="lib">Organisations</span><span class="val">{{ t.organisations }}</span><span class="evo">{{ t.inscrits_7j }} compte(s) créé(s) en 7 jours</span></a>
+  <a class="tuile" href="/admin/prestataires" style="text-decoration:none;color:inherit"><span class="lib">Prestataires</span><span class="val">{{ t.prestataires }}</span><span class="evo">&nbsp;</span></a>
+  <a class="tuile" href="/admin/organisations?statut=essai" style="text-decoration:none;color:inherit"><span class="lib">Essais en cours</span><span class="val">{{ t.essais }}</span><span class="evo">{{ t.essais_bientot|length }} se termine(nt) sous 3 jours</span></a>
+  <a class="tuile" href="/admin/organisations?statut=actif" style="text-decoration:none;color:inherit"><span class="lib">Comptes payants</span><span class="val">{{ t.payants }}</span><span class="evo">{{ euros(t.revenu_mensuel) }} HT par mois</span></a>
+  <div class="tuile"><span class="lib">Impayés</span><span class="val">{{ t.impayes }}</span><span class="evo">Paiement pas encore branché</span></div>
+  <div class="tuile"><span class="lib">Coût IA du mois</span><span class="val">{{ euros(t.cout_ia) }}</span><span class="evo">Transcriptions et documents</span></div>
+</div>
+<div class="grille2">
+  <div class="carte"><div class="carte-tete"><h2>À surveiller</h2></div>
+    <ul class="puces">
+      <li><a href="/admin/support">{{ t.support_ouvert }} demande(s) de support à traiter</a></li>
+      <li><a href="/admin/standards">{{ t.standards_erreur }} organisation(s) avec un standard en erreur</a></li>
+      <li><a href="/admin/organisations?statut=essai_termine">{{ t.termines }} accès terminé(s)</a> · {{ t.suspendus }} suspendu(s)</li>
+      {% for o in t.essais_bientot %}<li>Essai de <a href="/admin/organisations/{{ o.id }}">{{ o.nom }}</a> : fin le {{ date_fr(o.essai_fin) }}</li>{% endfor %}
+    </ul>
+  </div>
+  <div class="carte"><div class="carte-tete"><h2>Comptes non vérifiés</h2><span class="discret">{{ t.non_verifies|length }}</span></div>
+    {% for u in t.non_verifies %}
+    <div class="ligne" style="justify-content:space-between;border-top:1px solid var(--bord);padding-top:8px">
+      <span>{{ u.email }}<br><span class="discret petit-txt">Inscrit le {{ u.cree_le.strftime('%d/%m/%Y à %H:%M') }}</span></span>
+      <form method="post" action="/admin/utilisateurs/{{ u.id }}/verification"><input type="hidden" name="retour" value="/admin"><button class="btn3 petit">Renvoyer l'e-mail</button></form>
+    </div>
+    {% else %}<p class="discret">Tous les comptes ont vérifié leur adresse.</p>{% endfor %}
+  </div>
+</div>
+<div class="carte" style="padding:0"><div class="carte-tete" style="padding:16px 20px 0"><h2>Dernières organisations</h2><a href="/admin/organisations">Tout voir</a></div>
+{% set liste_orgs = t.dernieres %}{% include "partiels/admin_table_orgs.html" %}
+</div>

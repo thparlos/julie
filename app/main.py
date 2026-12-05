@@ -26,6 +26,7 @@ import audio
 import collecte
 import comptes_rendus as cr
 import support
+import admin
 import config
 import db
 import emails
@@ -197,6 +198,7 @@ def page(request, gabarit, **ctx):
         ctx["mes_espaces"] = mes_espaces(ctx["moi"], actif)
         ctx["invitation_en_attente"] = invitation_en_attente(ctx["moi"])
         ctx["notifs"] = notif.resume(ctx["moi"]["id"])
+        ctx["est_admin"] = ctx["moi"]["email"].lower() in config.ADMINS
     r = tpl.TemplateResponse(request, gabarit, ctx)
     if ctx.get("h") and ctx.get("roles"):       # dernière organisation ouverte : on y revient à la connexion
         r.set_cookie("callplot_org", str(ctx["h"]["id"]), max_age=400 * 86400, httponly=True,
@@ -1206,6 +1208,8 @@ def souscrire(request: Request, hid: str, formule: str = Form(...)):
     if not f:
         raise HTTPException(400, "Formule inconnue.")
     h = hotel(hid)
+    if h.get("suspendu_le"):
+        raise HTTPException(403, "Ce compte est suspendu par CallPlot. Écrivez au support pour le rouvrir.")
     with db.proprio() as c:
         c.execute("update hotels set abonnement = 'actif', formule = %s, abonne_le = coalesce(abonne_le, now()), "
                   "termine_le = null, rappel_j30_le = null, rappel_j7_le = null where id = %s", (formule, hid))
@@ -1338,6 +1342,154 @@ def exiger_admin_callplot(request):
     return moi
 
 
+def page_admin(request, moi, partiel, titre_page, menu, **kw):
+    """Une page du back office, dans son cadre avec le menu d'administration."""
+    with db.proprio() as c:
+        a_traiter = c.execute("select count(*) n from demandes_support where statut <> 'resolue'").fetchone()["n"]
+    return page(request, "cadre_admin.html", moi=moi, partiel=partiel, titre_page=titre_page, menu=menu,
+                a_traiter=a_traiter, A=admin, euros=abonnement.euros, date_fr=abonnement.date_fr,
+                FORMULES=abonnement.FORMULES, NOMS_ROLES=NOMS_ROLES, SYSTEMES=SYSTEMES, **kw)
+
+
+@app.get("/admin", response_class=HTMLResponse)
+def admin_tableau(request: Request, info: str = ""):
+    moi = exiger_admin_callplot(request)
+    with db.proprio() as c:
+        t = admin.tableau(c)
+    return page_admin(request, moi, "partiels/admin_tableau.html", "Back office", "tableau", t=t, info=info)
+
+
+@app.get("/admin/organisations", response_class=HTMLResponse)
+def admin_organisations(request: Request, q: str = "", statut: str = ""):
+    moi = exiger_admin_callplot(request)
+    q = q.strip()[:100]
+    with db.proprio() as c:
+        orgs = admin.organisations(c, q, statut)
+    return page_admin(request, moi, "partiels/admin_organisations.html", "Organisations · back office", "organisations",
+                      liste_orgs=orgs, q=q, statut=statut)
+
+
+@app.get("/admin/organisations/{hid}", response_class=HTMLResponse)
+def admin_organisation(request: Request, hid: str, info: str = "", erreur: str = ""):
+    moi = exiger_admin_callplot(request)
+    if not re.fullmatch(r"[0-9a-f-]{36}", hid):
+        raise HTTPException(404, "Organisation introuvable.")
+    with db.proprio() as c:
+        o = admin.organisation(c, hid)
+    if not o:
+        raise HTTPException(404, "Organisation introuvable.")
+    return page_admin(request, moi, "partiels/admin_organisation.html", f"{o['nom']} · back office", "organisations",
+                      o=o, info=info, erreur=erreur)
+
+
+@app.post("/admin/organisations/{hid}/action")
+def admin_action(request: Request, hid: str, action: str = Form(...), confirmer: str = Form(""), jours: int = Form(0),
+                 formule: str = Form(""), motif: str = Form("")):
+    """Actions manuelles sur une organisation : chacune demande une confirmation et entre dans le journal."""
+    moi = exiger_admin_callplot(request)
+    h = hotel(hid)
+    retour = f"/admin/organisations/{hid}"
+    if confirmer != "oui":
+        raise Redirection(retour + "?erreur=" + quote("Cochez la case de confirmation pour valider l'action."))
+    motif = motif.strip()[:300]
+    with db.proprio() as c:
+        if action == "prolonger_essai":
+            if h["abonnement"] != "essai" or h.get("suspendu_le"):
+                raise Redirection(retour + "?erreur=" + quote("Seul un essai (en cours ou terminé) peut être prolongé."))
+            if not 1 <= jours <= 90:
+                raise Redirection(retour + "?erreur=" + quote("Indiquez entre 1 et 90 jours."))
+            fin = admin.prolonger_essai(c, h, jours)
+            admin.journaliser(c, moi, action, "organisation", hid, h["nom"], jours=jours, nouvelle_fin=abonnement.date_fr(fin), motif=motif)
+            notif.pour_organisation(c, hid, f"Votre essai gratuit est prolongé jusqu'au {abonnement.date_fr(fin)}",
+                                    "Prolongation offerte par l'équipe CallPlot.", f"/h/{hid}/abonnement",
+                                    roles=("administration",))
+            info = f"Essai prolongé de {jours} jour(s), jusqu'au {abonnement.date_fr(fin)}."
+        elif action == "formule":
+            f = abonnement.FORMULES.get(formule)
+            if not f:
+                raise Redirection(retour + "?erreur=" + quote("Choisissez une formule."))
+            avant = (abonnement.FORMULES.get(h["formule"], {}).get("nom") if h["abonnement"] == "actif"
+                     else {"essai": "Essai", "termine": "Terminé"}.get(h["abonnement"], h["abonnement"]))
+            admin.activer_formule(c, h, formule)
+            admin.journaliser(c, moi, action, "organisation", hid, h["nom"], **{"avant": avant, "après": f["nom"],
+                                                                              "motif": motif})
+            notif.pour_organisation(c, hid, f"Formule {f['nom']} active", "Activée par l'équipe CallPlot.",
+                                    f"/h/{hid}/abonnement", roles=("administration",))
+            info = f"Formule {f['nom']} active (sans paiement enregistré)."
+        elif action == "suspendre":
+            if h.get("suspendu_le"):
+                raise Redirection(retour + "?erreur=" + quote("Ce compte est déjà suspendu."))
+            if not motif:
+                raise Redirection(retour + "?erreur=" + quote("Indiquez le motif de la suspension."))
+            c.execute("update hotels set suspendu_le = now(), suspendu_motif = %s where id = %s", (motif, hid))
+            admin.journaliser(c, moi, action, "organisation", hid, h["nom"], motif=motif)
+            notif.pour_organisation(c, hid, "Votre compte CallPlot est suspendu",
+                                    "L'export reste disponible. Écrivez au support pour en savoir plus.", "/support",
+                                    roles=("administration",))
+            info = "Compte suspendu : seuls l'export et le support restent accessibles."
+        elif action == "reactiver":
+            if not h.get("suspendu_le"):
+                raise Redirection(retour + "?erreur=" + quote("Ce compte n'est pas suspendu."))
+            c.execute("update hotels set suspendu_le = null, suspendu_motif = null where id = %s", (hid,))
+            admin.journaliser(c, moi, action, "organisation", hid, h["nom"], motif=motif)
+            notif.pour_organisation(c, hid, "Votre compte CallPlot est réactivé", "Tout l'espace est de nouveau accessible.",
+                                    f"/h/{hid}", roles=("administration",))
+            info = "Compte réactivé."
+        else:
+            raise HTTPException(400, "Action inconnue.")
+    raise Redirection(retour + "?info=" + quote(info))
+
+
+@app.post("/admin/utilisateurs/{uid}/verification")
+def admin_renvoyer_verification(request: Request, uid: str, retour: str = Form("/admin")):
+    moi = exiger_admin_callplot(request)
+    retour = retour if retour.startswith("/admin") else "/admin"
+    sep = "&" if "?" in retour else "?"
+    with db.proprio() as c:
+        u = c.execute("select id, email, nom, email_verifie_le from utilisateurs where id = %s",
+                      (uid if re.fullmatch(r"[0-9a-f-]{36}", uid) else None,)).fetchone()
+        if not u:
+            raise HTTPException(404, "Compte introuvable.")
+        if u["email_verifie_le"]:
+            raise Redirection(retour + sep + "erreur=" + quote(f"{u['email']} est déjà vérifiée."))
+        envoyer_verification(c, u["id"], u["email"], u["nom"] or "")
+        admin.journaliser(c, moi, "renvoyer_verification", "utilisateur", u["id"], u["email"])
+    raise Redirection(retour + sep + "info=" + quote(f"E-mail de vérification renvoyé à {u['email']}."))
+
+
+@app.get("/admin/prestataires", response_class=HTMLResponse)
+def admin_prestataires(request: Request):
+    moi = exiger_admin_callplot(request)
+    with db.proprio() as c:
+        ps = admin.prestataires(c)
+    return page_admin(request, moi, "partiels/admin_prestataires.html", "Prestataires · back office", "prestataires", ps=ps)
+
+
+@app.get("/admin/standards", response_class=HTMLResponse)
+def admin_standards(request: Request):
+    moi = exiger_admin_callplot(request)
+    with db.proprio() as c:
+        cxs = admin.standards(c)
+    return page_admin(request, moi, "partiels/admin_standards.html", "Standards · back office", "standards", cxs=cxs)
+
+
+@app.get("/admin/integrations", response_class=HTMLResponse)
+def admin_interets(request: Request):
+    moi = exiger_admin_callplot(request)
+    with db.proprio() as c:
+        par = admin.interets(c)
+    return page_admin(request, moi, "partiels/admin_interets.html", "Intégrations demandées · back office", "interets",
+                      par=par)
+
+
+@app.get("/admin/journal", response_class=HTMLResponse)
+def admin_journal(request: Request):
+    moi = exiger_admin_callplot(request)
+    with db.proprio() as c:
+        lignes = admin.journal(c)
+    return page_admin(request, moi, "partiels/admin_journal.html", "Journal · back office", "journal", lignes=lignes)
+
+
 @app.get("/admin/support", response_class=HTMLResponse)
 def admin_support(request: Request, statut: str = "ouvertes"):
     moi = exiger_admin_callplot(request)
@@ -1347,8 +1499,8 @@ def admin_support(request: Request, statut: str = "ouvertes"):
                              f"{where} order by d.statut = 'resolue', d.maj_le desc limit 300",
                              (statut,) if "%s" in where else ()).fetchall()
         compte = {r["statut"]: r["n"] for r in c.execute("select statut, count(*) n from demandes_support group by statut")}
-    return page(request, "cadre_seul.html", moi=moi, partiel="partiels/admin_support.html", titre_page="Support · administration",
-                demandes=demandes, statut=statut, compte=compte, S=support)
+    return page_admin(request, moi, "partiels/admin_support.html", "Support · administration", "support",
+                      demandes=demandes, statut=statut, compte=compte, S=support)
 
 
 @app.get("/admin/support/{did}", response_class=HTMLResponse)
@@ -1356,8 +1508,8 @@ def admin_demande(request: Request, did: int, info: str = ""):
     moi = exiger_admin_callplot(request)
     with db.proprio() as c:
         d = _demande(c, did)
-    return page(request, "cadre_seul.html", moi=moi, partiel="partiels/support_demande.html",
-                titre_page=f"Demande {support.reference(d)}", d=d, info=info, S=support, admin=True)
+    return page_admin(request, moi, "partiels/support_demande.html", f"Demande {support.reference(d)}", "support",
+                      d=d, info=info, S=support, admin=True)
 
 
 @app.post("/admin/support/{did}")

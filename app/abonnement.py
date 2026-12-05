@@ -43,7 +43,10 @@ def etat(h, utilisees: float = 0.0) -> dict:
     now = datetime.now(timezone.utc)
     statut = h.get("abonnement") or "actif"
     termine = None
-    if statut == "essai":
+    if h.get("suspendu_le"):        # suspension manuelle par CallPlot (back office) : tout est fermé sauf l'export
+        e = {"statut": "suspendu", "classe": "ko", "bloque": True, "quota": 0.0, "plafond_h": 0.0, "formule": None,
+             "libelle": "Compte suspendu", "suspendu": date_fr(h["suspendu_le"]), "motif": h.get("suspendu_motif")}
+    elif statut == "essai":
         fin = h.get("essai_fin")
         if fin and fin > now:
             reste = fin - now
@@ -60,7 +63,7 @@ def etat(h, utilisees: float = 0.0) -> dict:
              "libelle": "Essai terminé" if statut == "essai" else "Abonnement terminé",
              "termine": date_fr(termine), "suppression": date_fr(termine + timedelta(days=CONSERVATION_JOURS)),
              "export_jusquau": termine + timedelta(days=CONSERVATION_JOURS)}
-    elif statut != "essai":
+    elif statut != "essai" and not h.get("suspendu_le"):
         f = FORMULES.get(h.get("formule") or "pro", FORMULES["pro"])
         plafond = float(h.get("plafond_euros") or 0) if h.get("depassement", True) else 0.0
         e = {"statut": "actif", "classe": "ok", "libelle": f["nom"], "bloque": False, "formule": f,
@@ -71,7 +74,7 @@ def etat(h, utilisees: float = 0.0) -> dict:
     if e["statut"] == "actif":
         hs = max(0.0, utilisees - e["quota"])
         e["hors_forfait"], e["cout_hors_forfait"] = hs, hs * e["formule"]["depassement"]
-    e["pause"] = e["statut"] != "termine" and utilisees >= e["plafond_h"]
+    e["pause"] = e["statut"] not in ("termine", "suspendu") and utilisees >= e["plafond_h"]
     return e
 
 

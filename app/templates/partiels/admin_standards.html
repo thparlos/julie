@@ -1,0 +1,11 @@
+<div class="entete"><div class="t"><h1>Standards</h1><p class="question">État de chaque connexion, dernière synchronisation et erreurs.</p></div></div>
+<div class="carte" style="padding:0"><div class="tableau"><table class="stack">
+  <thead><tr><th>Standard</th><th>État</th><th>Dernière synchro</th><th>Erreurs 24 h</th><th>Organisations</th></tr></thead><tbody>
+  {% for cx in cxs %}<tr>
+    <td><strong>{{ cx.hote }}</strong><br><span class="discret petit-txt">{{ ('Prestataire ' ~ cx.prestataire ~ ' (mutualisé)') if cx.prestataire else cx.organisation }}</span></td>
+    <td><span class="badge {{ cx.etat[1] }}">{{ cx.etat[0] }}</span>{% if cx.derniere and cx.derniere.erreur %}<br><span class="discret petit-txt">{{ cx.derniere.erreur[:160] }}</span>{% endif %}</td>
+    <td class="discret">{{ cx.derniere.fin.strftime('%d/%m à %H:%M') if cx.derniere and cx.derniere.fin else '—' }}{% if cx.derniere_ok and cx.derniere and cx.derniere.erreur %}<br><span class="petit-txt">Dernière réussie : {{ cx.derniere_ok.strftime('%d/%m à %H:%M') }}</span>{% endif %}</td>
+    <td class="discret">{{ cx.erreurs_24h }}</td>
+    <td>{% for h in cx.clients %}<a href="/admin/organisations/{{ h.id }}">{{ h.nom }}</a>{{ ', ' if not loop.last }}{% else %}<span class="discret">—</span>{% endfor %}</td></tr>
+  {% else %}<tr><td colspan="5" class="discret" style="padding:16px 20px">Aucun standard connecté.</td></tr>{% endfor %}
+</tbody></table></div></div>

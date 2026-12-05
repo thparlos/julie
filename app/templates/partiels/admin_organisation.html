@@ -1,0 +1,84 @@
+<p class="discret"><a href="/admin/organisations">← Organisations</a></p>
+<div class="entete"><div class="t"><h1>{{ o.nom }}</h1><p class="question">Créée le {{ o.cree_le.strftime('%d/%m/%Y') }} par {{ o.cree_par_email or '—' }}{% if o.siret %} · SIRET {{ o.siret }}{% endif %}</p></div>
+  <span class="badge {{ o.statut_classe }}" style="font-size:13px;padding:5px 12px">{{ o.statut_libelle }}</span></div>
+{% if info %}<div class="alerte ok">{{ info }}</div>{% endif %}
+{% if erreur %}<div class="alerte ko">{{ erreur }}</div>{% endif %}
+{% if o.suspendu_le %}<div class="alerte ko"><strong>Suspendu depuis le {{ date_fr(o.suspendu_le) }}.</strong> Motif : {{ o.suspendu_motif or '—' }}</div>{% endif %}
+<div class="grille2">
+  <div class="carte"><div class="carte-tete"><h2>Abonnement</h2></div>
+    <dl class="def">
+      <dt>Formule</dt><dd>{{ o.formule_nom or ('Essai gratuit' if o.abonnement == 'essai' else '—') }}</dd>
+      <dt>{{ "Fin de l'essai" if o.abonnement == 'essai' else 'Fin' }}</dt><dd>{{ date_fr(o.fin) if o.fin else '—' }}</dd>
+      <dt>Client depuis</dt><dd>{{ date_fr(o.abonne_le) if o.abonne_le else '—' }}</dd>
+      <dt>Analyse</dt><dd>{{ '%.1f'|format(o.etat.utilisees)|replace('.', ',') }} h utilisées sur {{ '%.0f'|format(o.etat.quota) }} h{% if not o.transcription %} · analyse désactivée{% endif %}</dd>
+      <dt>Coût IA du mois</dt><dd>{{ euros(o.cout_mois) }}</dd>
+      <dt>Appels (30 jours)</dt><dd>{{ o.appels_30j }}</dd>
+      {% if o.donnees_supprimees_le %}<dt>Données</dt><dd>Supprimées le {{ date_fr(o.donnees_supprimees_le) }}</dd>{% endif %}
+    </dl>
+  </div>
+  <div class="carte"><div class="carte-tete"><h2>Standard</h2><span class="badge {{ o.standard.classe }}">{{ o.standard.libelle }}</span></div>
+    {% set cx = o.standard.cx %}
+    {% if cx %}<dl class="def">
+      <dt>Adresse</dt><dd>{{ cx.hote }}</dd>
+      <dt>Géré par</dt><dd>{{ cx.prestataire ~ ' (mutualisé)' if cx.prestataire else 'L\'organisation' }}</dd>
+      <dt>Connecté le</dt><dd>{{ cx.connecte_le.strftime('%d/%m/%Y') if cx.connecte_le else '—' }}</dd>
+      <dt>Dernière synchro</dt><dd>{% set d = o.standard.derniere %}{{ d.fin.strftime('%d/%m/%Y à %H:%M') if d and d.fin else '—' }}{% if d and d.erreur %}<br><span class="discret">{{ d.erreur[:200] }}</span>{% endif %}</dd>
+    </dl>{% else %}<p class="discret">Aucun standard connecté.</p>{% endif %}
+    {% if o.interets %}<p class="discret">A demandé à être prévenu pour : {% for s in SYSTEMES if s.cle in o.interets %}{{ s.nom }}{{ ', ' if not loop.last }}{% endfor %}.</p>{% endif %}
+  </div>
+</div>
+<div class="grille2">
+  <div class="carte"><div class="carte-tete"><h2>Membres</h2><span class="discret">{{ o.membres_liste|length }}</span></div>
+    {% for u in o.membres_liste %}
+    <div class="ligne" style="justify-content:space-between;border-top:1px solid var(--bord);padding-top:8px">
+      <span>{{ u.nom or '' }} <span class="discret">{{ u.email }}</span><br><span class="discret petit-txt">{% for r in u.roles %}{{ NOMS_ROLES.get(r, r) }}{{ ', ' if not loop.last }}{% endfor %}</span></span>
+      {% if u.email_verifie_le %}<span class="badge ok">Vérifié</span>{% else %}
+      <form method="post" action="/admin/utilisateurs/{{ u.id }}/verification"><input type="hidden" name="retour" value="/admin/organisations/{{ o.id }}"><button class="btn3 petit">Renvoyer la vérification</button></form>{% endif %}
+    </div>{% else %}<p class="discret">Aucun membre.</p>{% endfor %}
+  </div>
+  <div class="carte"><div class="carte-tete"><h2>Prestataire</h2></div>
+    {% for p in o.prestataires %}<p>{{ p.nom }} <span class="badge {{ 'ok' if p.statut == 'actif' else 'att' }}">{{ {'actif': 'Actif', 'en_attente': 'En attente', 'refuse': 'Refusé', 'retire': 'Retiré'}.get(p.statut, p.statut) }}</span><br><span class="discret petit-txt">{% for r in p.roles %}{{ NOMS_ROLES.get(r, r) }}{{ ', ' if not loop.last }}{% endfor %}</span></p>
+    {% else %}<p class="discret">Aucun prestataire rattaché.</p>{% endfor %}
+    {% if o.paiements %}<h3 style="font-size:15px;margin-top:14px">Paiements (simulés)</h3>
+      {% for p in o.paiements %}<div class="discret">{{ p.paye_le.strftime('%d/%m/%Y') }} · {{ FORMULES.get(p.formule, {}).get('nom', p.formule) }} · {{ euros(p.montant) }}</div>{% endfor %}{% endif %}
+  </div>
+</div>
+<div class="carte" id="actions"><div class="carte-tete"><h2>Actions</h2><span class="discret">Chaque action demande une confirmation et entre dans le journal. Les administrateurs de l'organisation reçoivent une notification.</span></div>
+  <div class="grille2">
+    {% if o.abonnement == 'essai' and not o.suspendu_le %}
+    <form method="post" action="/admin/organisations/{{ o.id }}/action" class="pile">
+      <input type="hidden" name="action" value="prolonger_essai"><h3 style="font-size:15px;margin:0">Prolonger l'essai</h3>
+      <label class="champ">Nombre de jours<input type="number" name="jours" min="1" max="90" value="7" required></label>
+      <label class="champ">Motif (facultatif)<input type="text" name="motif" maxlength="300"></label>
+      <label class="ligne"><input type="checkbox" name="confirmer" value="oui" required> Je confirme</label>
+      <div><button class="btn2">Prolonger l'essai</button></div>
+    </form>{% endif %}
+    {% if not o.suspendu_le %}
+    <form method="post" action="/admin/organisations/{{ o.id }}/action" class="pile">
+      <input type="hidden" name="action" value="formule"><h3 style="font-size:15px;margin:0">{{ 'Changer de formule' if o.abonnement == 'actif' else 'Activer une formule' }}</h3>
+      <label class="champ">Formule<select name="formule">{% for k, f in FORMULES.items() %}<option value="{{ k }}"{% if o.abonnement == 'actif' and o.formule == k %} selected{% endif %}>{{ f.nom }} · {{ euros(f.prix) }} HT/mois</option>{% endfor %}</select></label>
+      <label class="champ">Motif (facultatif)<input type="text" name="motif" maxlength="300" placeholder="Ex. paiement reçu par virement"></label>
+      <label class="ligne"><input type="checkbox" name="confirmer" value="oui" required> Je confirme (aucun paiement n'est enregistré)</label>
+      <div><button class="btn2">Activer la formule</button></div>
+    </form>
+    <form method="post" action="/admin/organisations/{{ o.id }}/action" class="pile">
+      <input type="hidden" name="action" value="suspendre"><h3 style="font-size:15px;margin:0">Suspendre le compte</h3>
+      <p class="discret" style="margin:0">L'organisation ne peut plus accéder à son espace, sauf l'export. Ses données sont gardées.</p>
+      <label class="champ">Motif<input type="text" name="motif" maxlength="300" required></label>
+      <label class="ligne"><input type="checkbox" name="confirmer" value="oui" required> Je confirme la suspension</label>
+      <div><button class="btn-danger btn">Suspendre</button></div>
+    </form>
+    {% else %}
+    <form method="post" action="/admin/organisations/{{ o.id }}/action" class="pile">
+      <input type="hidden" name="action" value="reactiver"><h3 style="font-size:15px;margin:0">Réactiver le compte</h3>
+      <label class="champ">Motif (facultatif)<input type="text" name="motif" maxlength="300"></label>
+      <label class="ligne"><input type="checkbox" name="confirmer" value="oui" required> Je confirme la réactivation</label>
+      <div><button class="btn">Réactiver</button></div>
+    </form>{% endif %}
+  </div>
+</div>
+<div class="carte"><div class="carte-tete"><h2>Journal de cette organisation</h2></div>
+  {% for j in o.journal %}<div style="border-top:1px solid var(--bord);padding:8px 0"><strong>{{ A.LIBELLES_ACTIONS.get(j.action, j.action) }}</strong> <span class="discret">· {{ j.le.strftime('%d/%m/%Y à %H:%M') }} · {{ j.par_email }}</span>
+    {% if j.details %}<br><span class="discret petit-txt">{% for k, v in j.details.items() if v %}{{ k|replace('_', ' ') }} : {{ v }}{{ ' · ' if not loop.last }}{% endfor %}</span>{% endif %}</div>
+  {% else %}<p class="discret">Aucune action manuelle pour l'instant.</p>{% endfor %}
+</div>
