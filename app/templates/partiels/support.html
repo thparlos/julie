@@ -1,5 +1,7 @@
 
-<div class="entete"><div class="t"><h1>Aide et support</h1><p class="question">Les réponses aux questions fréquentes, et comment nous joindre.</p></div></div>
+<div class="entete"><div class="t"><h1>Aide et support</h1><p class="question">Les réponses aux questions fréquentes, et un formulaire pour nous écrire et suivre vos demandes.</p></div>
+  {% if moi %}<a class="btn2" href="/support/demandes">Mes demandes{% if ouvertes %} ({{ ouvertes }} en cours){% endif %}</a>{% endif %}</div>
+{% if info %}<div class="alerte ok">{{ info }}</div>{% endif %}{% if erreur %}<div class="alerte ko">{{ erreur }}</div>{% endif %}
 <div class="carte">
   <h2>Questions fréquentes</h2>
   <div>
@@ -12,8 +14,19 @@
   <details class="faq"><summary>Qui peut voir quoi dans mon espace ?</summary><p>Administration : tout, y compris l'équipe et le paiement. Consultation : le tableau de bord, le journal et les rapports. Intégration : uniquement la connexion du standard, sans accès aux appels.</p></details>
   </div>
 </div>
-<div class="carte">
+<div class="carte" id="ecrire">
   <h2>Nous écrire</h2>
-  <p class="discret">Décrivez votre question en quelques lignes, avec le nom de votre organisation. Réponse sous un jour ouvré.</p>
-  <div><a class="btn" href="mailto:support@callplot.io?subject=Question%20CallPlot">support@callplot.io</a></div>
+  {% if moi %}
+  <form method="post" action="/support/demandes" class="pile">
+    <div class="grille-form">
+      <label class="champ">Sujet<select name="categorie">{% for k, v in categories.items() %}<option value="{{ k }}">{{ v }}</option>{% endfor %}</select></label>
+      <label class="champ">Objet<input type="text" name="objet" maxlength="150" required placeholder="Ex. Le journal n'affiche plus les appels d'hier"></label>
+    </div>
+    <label class="champ">Votre demande<textarea name="description" rows="5" maxlength="5000" required minlength="10" placeholder="Décrivez ce que vous voulez faire ou ce qui se passe. N'indiquez ni mot de passe ni numéro de carte."></textarea></label>
+    <div class="ligne"><span class="discret pousse">Réponse sous un jour ouvré. Vous suivez votre demande dans « Mes demandes » et vous êtes prévenu à chaque réponse.</span><button class="btn">Envoyer ma demande</button></div>
+  </form>
+  {% else %}
+  <p class="discret">Connectez-vous pour envoyer une demande et la suivre, ou écrivez-nous directement. Réponse sous un jour ouvré.</p>
+  <div class="ligne"><a class="btn" href="/connexion?suite=/support">Se connecter</a><a class="btn2" href="mailto:support@callplot.io?subject=Question%20CallPlot">support@callplot.io</a></div>
+  {% endif %}
 </div>

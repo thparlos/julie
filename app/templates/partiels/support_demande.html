@@ -1,0 +1,22 @@
+<div class="entete"><div class="t"><h1>{{ d.objet }}</h1><p class="question">{{ S.reference(d) }} · {{ S.CATEGORIES.get(d.categorie, '') }} · créée le {{ d.cree_le.strftime('%d/%m/%Y à %H:%M') }}{% if admin %} · {{ d.email }}{% if d.organisation %} · {{ d.organisation }}{% endif %}{% endif %}</p></div>
+  <span class="badge {{ S.STATUTS[d.statut][1] }}" style="font-size:14px">{{ S.STATUTS[d.statut][0] }}</span></div>
+{% if info %}<div class="alerte ok">{{ info }}</div>{% endif %}
+<div class="carte">
+  <div class="bulles">
+  {% for e in d.echanges %}
+    <div class="msg {{ 'moi' if (e.de == 'client') != admin else 'assistant' }}"><span class="qui">{{ e.par }} · {{ e.le }}</span><p style="margin:0;white-space:pre-line">{{ e.texte }}</p></div>
+  {% endfor %}
+  </div>
+  {% if admin %}
+  <form method="post" action="/admin/support/{{ d.id }}" class="pile" style="margin-top:16px">
+    <label class="champ">Réponse (facultative)<textarea name="texte" rows="4" maxlength="5000" placeholder="Votre réponse, envoyée par e-mail et visible dans « Mes demandes »."></textarea></label>
+    <div class="ligne"><label class="champ" style="max-width:240px">Statut<select name="statut">{% for k, v in S.STATUTS.items() %}<option value="{{ k }}"{% if k == d.statut %} selected{% endif %}>{{ v[0] }}</option>{% endfor %}</select></label>
+      <span class="pousse"></span><a class="btn3" href="/admin/support">← Toutes les demandes</a><button class="btn">Enregistrer et prévenir</button></div>
+  </form>
+  {% else %}
+  <form method="post" action="/support/demandes/{{ d.id }}/message" class="pile" style="margin-top:16px">
+    <label class="champ">{{ 'Rouvrir la demande avec un message' if d.statut == 'resolue' else 'Ajouter un message' }}<textarea name="texte" rows="3" maxlength="5000" required></textarea></label>
+    <div class="ligne"><a class="btn3" href="/support/demandes">← Mes demandes</a><span class="pousse"></span><button class="btn2">Envoyer</button></div>
+  </form>
+  {% endif %}
+</div>

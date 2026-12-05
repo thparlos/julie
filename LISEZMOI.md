@@ -44,3 +44,16 @@ Passer à un serveur auto-hébergé plus tard : mettre dans `/etc/julie/julie.en
 
 Tests (PostgreSQL local sur le port 5499) : `python tests/test_parcours.py` puis, sur une base neuve,
 `python tests/test_transcriptions.py`.
+
+## Support et conservation des données
+
+- **Support** : les clients écrivent depuis la page Support ; chaque demande a une référence (S-00001) et un statut
+  (en attente, en cours, résolue), suivi dans « Mes demandes ». `bash serveur/configurer-support.sh` règle les
+  administrateurs CallPlot (`JULIE_ADMINS`), qui répondent et changent le statut sur `/admin/support`, et l'adresse qui
+  reçoit les nouvelles demandes (`JULIE_EMAIL_SUPPORT`). Le client est prévenu (cloche et e-mail) à chaque réponse.
+- **Conservation** : 90 jours après la fin d'un abonnement (ou d'un essai non suivi), les données de l'organisation sont
+  supprimées ; rappels à J-30 et J-7 (cloche et e-mail, avec l'export). L'organisation et ses factures sont gardées,
+  chaque suppression est journalisée (table `suppressions_donnees`). Le passage tourne une fois par heure avec la
+  collecte. Pour voir ce qui serait fait sans rien toucher :
+  `cd /opt/julie/app && sudo -u julie bash -c 'set -a; . /etc/julie/julie.env; /opt/julie/venv/bin/python conservation.py'`
+  (ajouter `--reel` après `conservation.py` pour l'exécuter vraiment).

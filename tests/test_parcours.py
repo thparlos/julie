@@ -562,6 +562,64 @@ with TestClient(main.app) as app:
     dir_.post(f"/h/{hid}/comptes-rendus/programmes/{prog['id']}/supprimer")
     with db.proprio() as c: ok(c.execute("select count(*) n from documents where programme_id is null and hotel_id = %s", (hid,)).fetchone()["n"] >= 2, "envoi supprimé, comptes rendus gardés")
     r = pre.get("/"); ok(r.url.path == f"/h/{hp}" and "Espace prestataire" not in r.text, "prestataire qui est aussi client : agit comme un client")
+    # Support : formulaire, demande suivie, réponses de l'administration CallPlot, notifications
+    import support as _support, conservation, urllib.parse as _up
+    main.config.EMAIL_SUPPORT = "support@callplot.test"
+    ok("Envoyer ma demande" in dir_.get("/support").text, "page Support : formulaire")
+    r = dir_.post("/support/demandes", data={"objet": "x", "description": "court"}, follow_redirects=False); ok("erreur=" in r.headers["location"], "demande incomplète refusée")
+    n0 = len(mails)
+    r = dir_.post("/support/demandes", data={"categorie": "probleme", "objet": "Le journal est vide", "description": "Depuis ce matin, le journal n'affiche plus les appels d'hier."}, follow_redirects=False)
+    did_s = int(r.headers["location"].split("/support/demandes/")[1].split("?")[0])
+    ok({m[0] for m in mails[n0:]} == {"support@callplot.test", "claire@hotel.test"} and any(f"S-{did_s:05d}" in m[1] for m in mails[n0:]), "demande envoyée : e-mail au support et accusé de réception avec la référence")
+    r = dir_.get("/support/demandes"); ok("Le journal est vide" in r.text and "En attente" in r.text and f"S-{did_s:05d}" in r.text, "Mes demandes : référence, synthèse, statut")
+    ok("Aucune demande avec ce statut" in dir_.get("/support/demandes?statut=resolue").text, "filtre par statut")
+    ok(pre.get(f"/support/demandes/{did_s}").status_code == 404, "la demande d'un autre n'est pas visible")
+    ok(pre.get("/admin/support").status_code == 404, "administration du support réservée")
+    main.config.ADMINS = {"marc@presta.test"}
+    ok("Le journal est vide" in pre.get("/admin/support").text, "administration : demandes à traiter")
+    n0 = len(mails); pre.post(f"/admin/support/{did_s}", data={"texte": "Nous regardons, la collecte a repris.", "statut": "en_cours"})
+    with db.proprio() as c:
+        nt = c.execute("select count(*) n from notifications where utilisateur_id = %s and titre like %s", (claire, f"Demande S-{did_s:05d} : en cours")).fetchone()["n"]
+    ok(nt == 1 and mails[-1][0] == "claire@hotel.test" and "la collecte a repris" in mails[-1][2], "réponse et changement de statut : notification et e-mail")
+    ok("Nous regardons" in dir_.get(f"/support/demandes/{did_s}").text and "En cours" in dir_.get(f"/support/demandes/{did_s}").text, "la réponse apparaît dans la demande")
+    pre.post(f"/admin/support/{did_s}", data={"statut": "resolue"})
+    dir_.post(f"/support/demandes/{did_s}/message", data={"texte": "C'est revenu, merci, mais une question encore."})
+    with db.proprio() as c: st = c.execute("select statut, jsonb_array_length(echanges) n from demandes_support where id = %s", (did_s,)).fetchone()
+    ok(st["statut"] == "en_attente" and st["n"] == 3 and mails[-1][0] == "support@callplot.test", "message du client sur une demande résolue : rouverte, support prévenu")
+    main.config.ADMINS = set(); main.config.EMAIL_SUPPORT = ""
+    # Conservation : rappels J-30 et J-7, puis suppression 90 jours après la fin (simulation d'abord), factures gardées
+    from datetime import datetime as _d, timedelta as _td, timezone as _tz
+    def _fin(jours):
+        with db.proprio() as c: c.execute("update hotels set abonnement = 'termine', termine_le = %s where id = %s", (_d.now(_tz.utc) - _td(days=jours), hd))
+    with db.proprio() as c:
+        c.execute("insert into paiements_simules (hotel_id, formule, montant) values (%s, 'essentiel', 58.80)", (hd,))
+        c.execute("insert into membres_hotel (hotel_id, user_id, roles) values (%s, %s, '{administration}') on conflict do nothing", (hd, dirdunes["id"]))
+    _fin(30); ok(conservation.passage()["rappels_j30"] == [], "rien avant J-30")
+    _fin(61)
+    ok("Hôtel des Dunes" in conservation.passage(simulation=True)["rappels_j30"], "simulation : rappel J-30 prévu")
+    with db.proprio() as c: ok(c.execute("select rappel_j30_le from hotels where id = %s", (hd,)).fetchone()["rappel_j30_le"] is None, "simulation : rien n'est envoyé")
+    n0 = len(mails); r = conservation.passage()
+    with db.proprio() as c: nr = c.execute("select count(*) n from notifications where utilisateur_id = %s and titre like 'Données de Hôtel des Dunes supprimées dans 30 jours'", (dirdunes["id"],)).fetchone()["n"]
+    ok("Hôtel des Dunes" in r["rappels_j30"] and nr == 1 and any(m[0] == "dir@dunes.test" and "/export" in m[2] for m in mails[n0:]), "rappel J-30 : notification et e-mail avec l'export")
+    ok("Hôtel des Dunes" not in conservation.passage()["rappels_j30"], "rappel J-30 envoyé une seule fois")
+    _fin(84); ok("Hôtel des Dunes" in conservation.passage()["rappels_j7"], "rappel J-7")
+    _fin(91)
+    with db.proprio() as c:
+        c.execute("insert into documents (hotel_id, genre, titre, contenu) values (%s, 'compte_rendu', 'test', '{}')", (hd,))
+    r = conservation.passage(simulation=True)
+    with db.proprio() as c:
+        encore = c.execute("select count(*) n from documents where hotel_id = %s", (hd,)).fetchone()["n"]
+        js = c.execute("select count(*) n from suppressions_donnees where hotel_id = %s and simulation", (hd,)).fetchone()["n"]
+    ok(r["suppressions"] and r["suppressions"][0]["details"]["documents"] == 1 and encore == 1 and js == 1, "simulation de suppression : comptée et journalisée, rien supprimé")
+    n0 = len(mails); r = conservation.passage()
+    with db.proprio() as c:
+        reste = {t: c.execute(f"select count(*) n from {t} where hotel_id = %s", (hd,)).fetchone()["n"] for t in ("documents", "membres_hotel", "pbx_connexions", "acces_prestataire")}
+        h_ = c.execute("select donnees_supprimees_le, nom from hotels where id = %s", (hd,)).fetchone()
+        fact = c.execute("select count(*) n from paiements_simules where hotel_id = %s", (hd,)).fetchone()["n"]
+        jr = c.execute("select details from suppressions_donnees where hotel_id = %s and not simulation", (hd,)).fetchone()
+    ok(r["suppressions"] and not any(reste.values()) and h_["donnees_supprimees_le"] and fact == 1 and jr["details"]["factures_gardees"] == 1, f"suppression à J+90 : données supprimées, factures gardées, journalisée {reste}")
+    ok(any(m[0] == "dir@dunes.test" and "supprimées" in m[1] for m in mails[n0:]), "e-mail de confirmation de suppression")
+    ok(conservation.passage()["suppressions"] == [], "une seule suppression")
 # Jeton Yeastar : un seul, réutilisé (même après redémarrage), libéré à la fin ; erreurs lisibles
 import httpx
 appels_y = {"get_token": 0, "del_token": 0, "liste": 0}
