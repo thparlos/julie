@@ -10,7 +10,7 @@ import logging
 mails = []
 import emails
 emails.envoyer = lambda to, sujet, texte, bouton=None, pieces=None: mails.append((to, sujet, texte, pieces))
-import yeastar, collecte
+import yeastar, collecte, httpx
 VraiClient = yeastar.Client
 
 class FauxClient:
@@ -370,12 +370,12 @@ with TestClient(main.app) as app:
     ok((d, f, lib) == (_dt(2026, 11, 1), _dt(2026, 12, 1), "novembre 2026"), "mois précédent")
     ok(cr.prochaine_echeance("hebdo", "Europe/Paris", _dt(2026, 12, 9, 10)) == _dt(2026, 12, 14, 7), "prochain envoi hebdo : lundi 7 h")
     ok(cr.prochaine_echeance("mensuel", "Europe/Paris", _dt(2026, 12, 1, 6)) == _dt(2026, 12, 1, 7), "prochain envoi mensuel : le 1er à 7 h")
-    ok("Comptes rendus automatiques" in dir_.get(f"/h/{hid}/rapports/automatiques").text, "page Comptes rendus automatiques")
-    dir_.post(f"/h/{hid}/comptes-rendus/programmes", data={"nom": "Point hebdo", "frequence": "hebdo", "destinataires": "direction@hotel.test, pas-une-adresse"})
+    ok("Analyses automatiques" in dir_.get(f"/h/{hid}/rapports/automatiques").text, "page Analyses automatiques")
+    dir_.post(f"/h/{hid}/comptes-rendus/programmes", data={"nom": "Point hebdo", "modele": "complet", "frequence": "hebdo", "jour_semaine": "0", "heure": "07:00", "destinataires": "direction@hotel.test, pas-une-adresse"})
     with db.proprio() as c: prog = c.execute("select * from comptes_rendus_programmes where hotel_id = %s", (hid,)).fetchone()
     ok(prog and list(prog["destinataires"]) == ["direction@hotel.test"] and prog["actif"], "envoi hebdo programmé, adresses invalides écartées")
     n0 = len(mails)
-    r = dir_.post(f"/h/{hid}/comptes-rendus/maintenant", data={"periode": "perso", "du": "2026-12-04T00:00", "au": "2026-12-05T00:00", "destinataires": "claire@hotel.test"}, follow_redirects=False)
+    r = dir_.post(f"/h/{hid}/comptes-rendus/maintenant", data={"modele": "complet", "periode": "perso", "du": "2026-12-04T00:00", "au": "2026-12-05T00:00", "destinataires": "claire@hotel.test"}, follow_redirects=False)
     ok(r.status_code == 303 and "/documents/" in r.headers["location"], "compte rendu ponctuel sur une période personnalisée")
     doc_url = r.headers["location"].split("?")[0]
     envoi = mails[n0:]
@@ -386,7 +386,14 @@ with TestClient(main.app) as app:
     r = dir_.get(doc_url + "/pdf"); ok(r.headers["content-type"] == "application/pdf" and r.content[:4] == b"%PDF", "téléchargement en PDF")
     dir_.post(doc_url + "/envoyer", data={"destinataires": "associe@hotel.test"})
     ok(mails[-1][0] == "associe@hotel.test" and mails[-1][3], "bouton Envoyer par e-mail")
-    ok("Envoyer par e-mail" in dir_.get(f"/h/{hid}/rapports/generes").text, "onglet Comptes rendus générés")
+    r = dir_.get(f"/h/{hid}/rapports/automatiques")
+    ok("Historique des analyses automatiques" in r.text and "Renvoyer par e-mail" in r.text and "Serveur d&#39;e-mail non configuré" in r.text, "historique des comptes rendus sous les envois automatiques, avec le résultat de l'envoi")
+    r = dir_.get(f"/h/{hid}/rapports/generes", follow_redirects=False); ok(r.status_code == 303 and "/rapports/automatiques" in r.headers["location"], "ancien onglet redirigé vers l'historique")
+    r = dir_.get(f"/h/{hid}/rapports/documents"); ok("Compte rendu" in r.text and "Type" in r.text and "PDF" in r.text, "Documents générés : tous les documents, avec filtres")
+    ok("Aucun document avec ces filtres" in dir_.get(f"/h/{hid}/rapports/documents", params={"genre": "document"}).text, "filtre par type")
+    ok("Compte rendu ·" in dir_.get(f"/h/{hid}/rapports/documents", params={"du": "2020-01-01", "au": "2099-01-01"}).text, "filtre par date")
+    ok("Aucune analyse pour l&#39;instant" in dir_.get(f"/h/{hid}/rapports/historique").text or "Aucune analyse pour l'instant" in dir_.get(f"/h/{hid}/rapports/historique").text, "historique des analyses")
+    with db.proprio() as c: ok(c.execute("select envois->-1->'statuts' s from documents where hotel_id = %s order by id limit 1", (hid,)).fetchone()["s"] is not None, "résultat de chaque envoi gardé")
     ok(pre.get(doc_url, follow_redirects=False).status_code in (303, 403), "le prestataire Intégration n'accède pas aux comptes rendus")
     with db.proprio() as c: c.execute("update comptes_rendus_programmes set prochain = now() - interval '1 minute' where id = %s", (prog["id"],))
     n0 = len(mails)
@@ -394,9 +401,52 @@ with TestClient(main.app) as app:
     with db.proprio() as c:
         p2 = c.execute("select prochain from comptes_rendus_programmes where id = %s", (prog["id"],)).fetchone()["prochain"]
         nb = c.execute("select count(*) n from documents where programme_id = %s", (prog["id"],)).fetchone()["n"]
-        nt = c.execute("select count(*) n from notifications where hotel_id = %s and titre like 'Compte rendu envoyé%%'", (hid,)).fetchone()["n"]
+        nt = c.execute("select count(*) n from notifications where hotel_id = %s and titre like 'Analyse automatique %%envoyée :%%'", (hid,)).fetchone()["n"]
     ok(nb == 1 and nt >= 1 and p2 > __import__("datetime").datetime.now(__import__("datetime").timezone.utc), "compte rendu rangé, notification, prochaine échéance planifiée")
     ok(cr.echeances() == 0, "pas de double envoi")
+    # Analyses automatiques : demande écrite, jour et heure, téléphones ciblés, générateur IA
+    ok(cr.prochaine_echeance("hebdo", "Europe/Paris", _dt(2026, 12, 9, 10), jour=1, heure=8) == _dt(2026, 12, 15, 8), "chaque mardi à 8 h")
+    ok(cr.prochaine_echeance("quotidien", "Europe/Paris", _dt(2026, 12, 9, 10), heure=8, minute=30) == _dt(2026, 12, 10, 8, 30), "chaque jour à 8 h 30")
+    ok(cr.prochaine_echeance("mensuel", "Europe/Paris", _dt(2026, 12, 20, 10), jour=15, heure=9) == _dt(2027, 1, 15, 9), "le 15 de chaque mois")
+    r = dir_.post(f"/h/{hid}/comptes-rendus/programmes", data={"modele": "personnalise", "demande": "court"}, follow_redirects=False)
+    ok("erreur=" in r.headers["location"], "analyse personnalisée sans demande refusée")
+    dir_.post(f"/h/{hid}/comptes-rendus/programmes", data={"nom": "Manqués accueil", "modele": "personnalise", "demande": "Analyse les appels manqués de la réception et propose des solutions.",
+              "frequence": "hebdo", "jour_semaine": "1", "heure": "08:00", "couverture": "7j", "cibles": ["Réception", "Inconnu"], "destinataires": "direction@hotel.test"})
+    with db.proprio() as c: pa = c.execute("select * from comptes_rendus_programmes where nom = 'Manqués accueil'").fetchone()
+    ok(pa and pa["modele"] == "personnalise" and list(pa["cibles"]) == ["Réception"] and pa["jour"] == 1 and pa["heure"] == 8 and pa["prochain"].astimezone(__import__("zoneinfo").ZoneInfo("Europe/Paris")).weekday() == 1, "analyse personnalisée programmée chaque mardi à 8 h, téléphone ciblé")
+    r = dir_.get(f"/h/{hid}/rapports/automatiques"); ok("Chaque mardi à 8 h" in r.text and "Analyse les appels manqués" in r.text, "analyse programmée affichée")
+    # IA absente : le compte rendu complet part quand même, avec la raison
+    r = dir_.post(f"/h/{hid}/comptes-rendus/maintenant", data={"modele": "personnalise", "demande": "Quels créneaux manquent de personnel ?", "periode": "perso", "du": "2026-12-04T00:00", "au": "2026-12-05T00:00"}, follow_redirects=False)
+    ok("pas+pu+%C3%AAtre+r%C3%A9dig%C3%A9e" in r.headers["location"] or "pas%20pu" in r.headers["location"], "sans clé IA : compte rendu complet à la place, raison affichée")
+    # Générateur IA simulé
+    import analyste, json as _json
+    vu = {}
+    def ia_sim(req):
+        vu["corps"] = _json.loads(req.content)
+        return httpx.Response(200, json={"choices": [{"message": {"content": _json.dumps({"titre": "Appels manqués à l'accueil",
+            "resume": "La réception a manqué 1 appel sur 1, rappeler le 0612345678.", "sections": [{"titre": "Quand", "texte": "Le vendredi matin.", "points": ["10 h-11 h"]}],
+            "recommandations": ["Renforcer l'accueil le vendredi matin."]})}}], "usage": {"prompt_tokens": 4000, "completion_tokens": 600}})
+    import config as _config
+    _config.IA_ACTIVE = True
+    try:
+        with db.proprio() as c:
+            d_ia = cr.generer(c, hid, _dt(2026, 12, 4), _dt(2026, 12, 5), "le 04/12", modele="personnalise",
+                              demande="Analyse les appels manqués.", cibles=["Spa"], http=httpx.Client(transport=httpx.MockTransport(ia_sim)))
+    finally:
+        _config.IA_ACTIVE = False
+    envoye = _json.dumps(vu["corps"], ensure_ascii=False)
+    ok(d_ia["contenu"]["analyse"]["titre"] == "Appels manqués à l'accueil" and "0612345678" not in _json.dumps(d_ia["contenu"]), "analyse rédigée par l'IA, numéros retirés")
+    interne = _json.loads(vu["corps"]["messages"][1]["content"])
+    ok(interne["demande"] == "Analyse les appels manqués." and "origine_empreinte" not in envoye and "0611111111" not in envoye and interne["donnees"]["telephones_cibles"] == ["Spa"], "l'IA reçoit la demande et des données anonymisées, ciblées")
+    ok(d_ia["contenu"]["tuiles"][0]["valeur"] == 1, "téléphone ciblé : seuls ses appels sont comptés")
+    ok(float(d_ia["cout_euros"]) > 0 and main.audio.consommation(hid)["cout_analyses"] > 0, "coût IA de l'analyse compté dans le suivi des coûts")
+    r = dir_.get(f"/h/{hid}/documents/{d_ia['id']}"); ok("Recommandations" in r.text and "Votre demande" in r.text, "analyse consultable en ligne")
+    ok(dir_.get(f"/h/{hid}/documents/{d_ia['id']}/pdf").content[:4] == b"%PDF", "analyse en PDF")
+    # Envoi unique : part une fois puis s'arrête
+    dir_.post(f"/h/{hid}/comptes-rendus/programmes", data={"nom": "Une fois", "modele": "complet", "frequence": "unique", "date_unique": "2026-12-01T08:00", "destinataires": "direction@hotel.test"})
+    with db.proprio() as c: c.execute("update comptes_rendus_programmes set actif = false where nom = 'Manqués accueil'")
+    ok(cr.echeances() == 1, "envoi unique à son heure")
+    with db.proprio() as c: ok(c.execute("select actif from comptes_rendus_programmes where nom = 'Une fois'").fetchone()["actif"] is False, "envoi unique terminé ensuite")
     dir_.post(f"/h/{hid}/comptes-rendus/programmes/{prog['id']}/supprimer")
     with db.proprio() as c: ok(c.execute("select count(*) n from documents where programme_id is null and hotel_id = %s", (hid,)).fetchone()["n"] >= 2, "envoi supprimé, comptes rendus gardés")
     r = pre.get("/"); ok(r.url.path == f"/h/{hp}" and "Espace prestataire" not in r.text, "prestataire qui est aussi client : agit comme un client")

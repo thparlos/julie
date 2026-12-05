@@ -18,8 +18,11 @@ echo "== Environnement Python"
 /opt/julie/venv/bin/pip install -q --upgrade pip
 /opt/julie/venv/bin/pip install -q -r /opt/julie/app/requirements.txt
 echo "== Migrations de la base"
-for f in /opt/julie/db/000[2-9]_*.sql; do
-  [ -e "$f" ] && psql "$JULIE_DB_PROPRIO" -v ON_ERROR_STOP=1 -q -f "$f"
+# Toutes les migrations après 0001 (créée à l'installation), dans l'ordre : 0002 … 0009, 0010, 0011…
+for f in $(ls /opt/julie/db/[0-9][0-9][0-9][0-9]_*.sql | sort); do
+  case "$(basename "$f")" in 0001_*) continue ;; esac
+  echo "   $(basename "$f")"
+  psql "$JULIE_DB_PROPRIO" -v ON_ERROR_STOP=1 -q -f "$f"
 done
 echo "== Service systemd"
 cat > /etc/systemd/system/julie.service <<FIN

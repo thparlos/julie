@@ -74,6 +74,18 @@ document.querySelectorAll('select[data-perso]').forEach(function (sel) {
     bloc.querySelectorAll('input').forEach(function (i) { i.required = p; }); };
   sel.addEventListener('change', maj); maj();
 });
+/* Analyses : la demande écrite n'apparaît que pour l'analyse personnalisée ; jours selon la fréquence */
+document.querySelectorAll('form.form-analyse').forEach(function (f) {
+  var maj = function () {
+    var m = f.querySelector('input[name=modele]:checked'), d = f.querySelector('.bloc-demande');
+    if (d && m) { d.hidden = m.value !== 'personnalise'; d.querySelector('textarea').required = m.value === 'personnalise'; }
+    var fr = f.querySelector('select[data-frequence]');
+    if (fr) f.querySelectorAll('[data-pour]').forEach(function (el) {
+      var ok = el.dataset.pour.split(' ').indexOf(fr.value) >= 0; el.hidden = !ok;
+      el.querySelectorAll('input,select').forEach(function (i) { i.required = ok && i.type === 'datetime-local'; }); });
+  };
+  f.addEventListener('change', maj); maj();
+});
 /* La période choisie suit la personne d'une page de pilotage à l'autre (même mémoire que le tableau de bord) */
 document.querySelectorAll('form[data-memo]').forEach(function (f) {
   var cle = 'callplot-periode';

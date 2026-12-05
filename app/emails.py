@@ -116,6 +116,20 @@ def envoyer(destinataire: str, sujet: str, texte: str, bouton: str | None = None
     threading.Thread(target=_envoyer_maintenant, args=(msg,), daemon=True, name="email").start()
 
 
+def envoyer_suivi(destinataire: str, sujet: str, texte: str, bouton: str | None = None, pieces=None) -> str | None:
+    """Envoi immédiat dont on garde le résultat (historique des comptes rendus) : None si parti, sinon la raison."""
+    if not config.SMTP_HOTE:
+        envoyer(destinataire, sujet, texte, bouton, pieces)          # journalisé, rien n'est envoyé
+        return "Serveur d'e-mail non configuré : e-mail non envoyé."
+    try:
+        _expedier(composer(destinataire, sujet, texte, bouton, pieces))
+        log.info("E-mail envoyé à %s — %s", destinataire, sujet)
+        return None
+    except Exception as e:                                           # noqa: BLE001
+        log.exception("Échec de l'envoi de l'e-mail à %s — %s", destinataire, sujet)
+        return f"Échec de l'envoi : {e}"[:200]
+
+
 if __name__ == "__main__":
     # python emails.py adresse@exemple.fr : envoi d'essai immédiat, erreurs affichées
     logging.basicConfig(level=logging.INFO, format="%(message)s")

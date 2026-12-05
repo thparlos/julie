@@ -255,7 +255,11 @@ def consommation(hotel_id) -> dict:
                                 coalesce(sum(cout_euros), 0) cout
                          from traitements_audio where hotel_id = %s and cree_le >= date_trunc('month', now())""",
                       (ESSAIS, hotel_id)).fetchone()
+        analyses = c.execute("select count(*) filter (where cout_euros > 0) n, coalesce(sum(cout_euros), 0) cout "
+                             "from documents where hotel_id = %s and cree_le >= date_trunc('month', now())",
+                             (hotel_id,)).fetchone()
         derniere = c.execute("select erreur from traitements_audio where hotel_id = %s and statut = 'erreur' "
                              "order by maj_le desc limit 1", (hotel_id,)).fetchone()
-    return {**r, "minutes": round(r["secondes"] / 60), "cout": float(r["cout"]),
+    return {**r, "minutes": round(r["secondes"] / 60), "cout": float(r["cout"]) + float(analyses["cout"]),
+            "analyses_ia": analyses["n"], "cout_analyses": float(analyses["cout"]),
             "derniere_erreur": derniere["erreur"] if derniere else None}

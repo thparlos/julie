@@ -47,8 +47,8 @@
     pour les postes ou les numéros concernés. Les heures analysées sont décomptées de votre formule (voir Paiement et abonnement).</p>
   {% if not ia_active %}<div class="alerte ko">L'analyse n'est pas encore configurée sur le serveur (clé IA manquante) : vous pouvez l'activer, elle démarrera dès que la clé sera en place.</div>{% endif %}
   <label class="case"><input type="checkbox" name="transcription" value="1"{% if r.transcription %} checked{% endif %}> Analyser les conversations de cette organisation</label>
-  {% if r.transcription or conso.traites or conso.attente %}
-  <p class="discret">Ce mois-ci : {{ conso.traites }} appel(s) analysé(s), {{ conso.minutes }} min d'audio, coût estimé {{ '%.2f' % conso.cout }} € HT{% if conso.attente %} · {{ conso.attente }} en attente{% endif %}{% if conso.absents %} · {{ conso.absents }} sans enregistrement sur le PBX{% endif %}{% if conso.erreurs %} · {{ conso.erreurs }} en échec{% endif %}.</p>
+  {% if r.transcription or conso.traites or conso.attente or conso.analyses_ia %}
+  <p class="discret">Ce mois-ci : {{ conso.traites }} appel(s) analysé(s), {{ conso.minutes }} min d'audio, coût estimé {{ '%.2f' % conso.cout }} € HT{% if conso.attente %} · {{ conso.attente }} en attente{% endif %}{% if conso.analyses_ia %} · dont {{ '%.2f' % conso.cout_analyses }} € pour {{ conso.analyses_ia }} analyse(s) automatique(s){% endif %}{% if conso.absents %} · {{ conso.absents }} sans enregistrement sur le PBX{% endif %}{% if conso.erreurs %} · {{ conso.erreurs }} en échec{% endif %}.</p>
   {% if conso.derniere_erreur %}<p class="discret">Dernière erreur : {{ conso.derniere_erreur }}</p>{% endif %}
   {% endif %}
   <div><button class="btn">Enregistrer les réglages</button></div>

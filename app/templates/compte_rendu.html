@@ -14,6 +14,20 @@
 {% if info %}<div class="alerte ok">{{ info }}</div>{% endif %}{% if erreur %}<div class="alerte ko">{{ erreur }}</div>{% endif %}
 {% if c.test %}<div class="alerte info">Le standard n'a encore reçu aucun appel extérieur : les appels internes de test sont comptés.</div>{% endif %}
 
+{% if c.analyse %}
+<div class="carte analyse-ia">
+  <p class="discret">Votre demande : « {{ c.demande }} »{% if c.cibles %} · téléphones : {{ c.cibles|join(', ') }}{% endif %} · période : {{ c.periode }}</p>
+  <h2>{{ c.analyse.titre }}</h2>
+  <p><strong>{{ c.analyse.resume }}</strong></p>
+  {% for sct in c.analyse.sections %}<h3>{{ sct.titre }}</h3>{% if sct.texte %}<p>{{ sct.texte }}</p>{% endif %}
+    {% if sct.points %}<ul>{% for pt in sct.points %}<li>{{ pt }}</li>{% endfor %}</ul>{% endif %}{% endfor %}
+  {% if c.analyse.recommandations %}<h3>Recommandations</h3><ul>{% for r in c.analyse.recommandations %}<li>{{ r }}</li>{% endfor %}</ul>{% endif %}
+  <p class="discret">Rédigé par l'analyste CallPlot à partir des chiffres ci-dessous et des synthèses anonymisées des appels.</p>
+</div>
+<h2 style="margin:8px 0 0">Chiffres de la période</h2>
+{% elif c.demande %}
+<div class="alerte att"><span class="pousse"><strong>L'analyse demandée n'a pas pu être rédigée.</strong> {{ c.analyse_erreur }} Voici le compte rendu complet de la période. Votre demande : « {{ c.demande }} »</span></div>
+{% endif %}
 <div class="carte">
   <h2>Points d'attention</h2>
   <ul class="cr-points">{% for p in c.points %}<li>{{ p }}</li>{% endfor %}</ul>
@@ -65,7 +79,7 @@
 </div>
 
 {% if doc.envois %}
-<div class="carte"><h2>Envois</h2><ul>{% for e in doc.envois|reverse %}<li>{{ e.le }} : {{ e.a|join(', ') }}{% if e.par %} · par {{ e.par }}{% endif %}</li>{% endfor %}</ul></div>
+<div class="carte"><h2>Envois</h2><ul>{% for e in doc.envois|reverse %}<li>{{ e.le }} : {{ e.a|join(', ') }}{% if e.par %} · par {{ e.par }}{% endif %}{% for a, err in (e.statuts or {}).items() if err %} · <span class="moins">échec pour {{ a }} : {{ err }}</span>{% endfor %}</li>{% endfor %}</ul></div>
 {% endif %}
-<p><a class="btn3" href="/h/{{ h.id }}/rapports/{{ 'generes' if doc.genre == 'compte_rendu' else 'documents' }}">← Tous les {{ 'comptes rendus' if doc.genre == 'compte_rendu' else 'documents' }}</a></p>
+<p><a class="btn3" href="/h/{{ h.id }}/rapports/{{ 'automatiques#historique' if doc.genre == 'compte_rendu' else 'historique' }}">← {{ 'Historique des comptes rendus' if doc.genre == 'compte_rendu' else 'Historique des analyses' }}</a> <a class="btn3" href="/h/{{ h.id }}/rapports/documents">Tous les documents</a></p>
 {% endblock %}

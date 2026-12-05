@@ -269,3 +269,8 @@ summary.btn3::-webkit-details-marker{display:none}
 .filtres-periode{display:flex;flex-wrap:wrap;gap:12px;align-items:flex-end;margin:4px 0 16px}
 .filtres-periode .champ{min-width:200px}
 .pastille-menu{margin-left:auto;min-width:20px;height:20px;padding:0 6px;border-radius:10px;background:#d1453b;color:#fff;font-size:11.5px;font-weight:700;display:inline-grid;place-items:center;line-height:1}
+.choix-modele{border:0;padding:0;margin:0;display:flex;flex-wrap:wrap;gap:8px 24px}
+.bloc-demande[hidden],[data-pour][hidden]{display:none}
+.cibles summary{cursor:pointer;font-weight:600;font-size:14px}
+.cibles .ligne{margin-top:8px;gap:8px 18px}
+.analyse-ia h3{margin-top:18px}

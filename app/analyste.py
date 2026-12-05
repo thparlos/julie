@@ -1,0 +1,120 @@
+"""Générateur d'analyses : répond à une demande écrite par l'utilisateur à partir des données calculées.
+
+Même API que les synthèses d'appels (Scaleway Generative APIs, hébergée en UE ; voir ia.py). Le modèle reçoit
+la demande, la période, les chiffres calculés par CallPlot (stats.py, comptes_rendus.construire) et les synthèses
+d'appels déjà anonymisées, jamais l'audio, les transcriptions ni les numéros. Il ne calcule rien : il lit
+les chiffres fournis, les commente et répond à la demande. Le texte rendu est nettoyé une seconde fois.
+"""
+import json
+
+import httpx
+
+import config
+import ia
+
+SCHEMA = {
+    "type": "object", "additionalProperties": False,
+    "required": ["titre", "resume", "sections", "recommandations"],
+    "properties": {
+        "titre": {"type": "string", "description": "titre court de l'analyse"},
+        "resume": {"type": "string", "description": "réponse directe à la demande, 2 à 4 phrases"},
+        "sections": {"type": "array", "maxItems": 6, "items": {
+            "type": "object", "additionalProperties": False, "required": ["titre", "texte", "points"],
+            "properties": {"titre": {"type": "string"}, "texte": {"type": "string"},
+                           "points": {"type": "array", "maxItems": 8, "items": {"type": "string"}}}}},
+        "recommandations": {"type": "array", "maxItems": 5, "items": {"type": "string"}},
+    },
+}
+
+SYSTEME = """Tu es l'analyste de CallPlot, un service qui mesure l'activité téléphonique d'une organisation
+(entreprise, hôtel, cabinet, mairie, commerce…). On te donne une demande écrite par un responsable, la période
+étudiée, des chiffres déjà calculés et des synthèses d'appels anonymisées.
+
+Réponds en français, à la demande et seulement à elle, dans un objet JSON :
+- titre : titre court de l'analyse ;
+- resume : la réponse directe, en 2 à 4 phrases ;
+- sections : 1 à 6 parties, chacune avec un titre, un court texte et des points clés ;
+- recommandations : 0 à 5 actions concrètes, si les données les justifient.
+
+Règles :
+- Utilise uniquement les chiffres fournis : ne calcule pas de nouveaux totaux, n'invente aucune donnée.
+  Si une information demandée n'est pas dans les données, dis-le simplement.
+- Compare à la période précédente quand l'écart est fourni et significatif.
+- Écris pour un responsable non technicien : phrases courtes, pas de jargon.
+- N'écris jamais de nom de personne, de numéro de téléphone, d'e-mail ni d'identifiant de réservation."""
+
+MAX_SYNTHESES = 80
+
+
+def donnees_pour_ia(cr: dict, syntheses: list[dict]) -> dict:
+    """Ce que voit le modèle : chiffres du compte rendu et synthèses anonymisées (pas d'empreinte d'appelant)."""
+    return {
+        "organisation": cr["organisation"], "periode": cr["periode"], "objectif_decroche_pct": cr["objectif"],
+        "telephones_cibles": cr.get("cibles") or "tous",
+        "chiffres_cles": [{"nom": t["nom"], "valeur": t["texte"], "evolution_vs_periode_precedente":
+                           (f"{t['ev']:+d}{' points' if t.get('points') else ' %'}" if t.get("ev") is not None else None)}
+                          for t in cr["tuiles"]],
+        "par_telephone": cr["telephones"], "transferts": cr["transferts"], "creneaux_appels_manques": cr["creneaux"],
+        "conversations_analysees": cr["conversations"], "points_d_attention_calcules": cr["points"],
+        "syntheses_d_appels": syntheses[:MAX_SYNTHESES],
+    }
+
+
+def valider(brut: dict) -> dict:
+    if not isinstance(brut, dict):
+        raise ia.ErreurIA("Analyse vide.")
+    net = lambda t, n: ia.anonymiser(str(t or "").strip())[:n]
+    sections = []
+    for s in (brut.get("sections") or [])[:6]:
+        if isinstance(s, dict) and (s.get("titre") or s.get("texte")):
+            sections.append({"titre": net(s.get("titre"), 120), "texte": net(s.get("texte"), 1500),
+                             "points": [net(p, 400) for p in (s.get("points") or [])[:8] if str(p).strip()]})
+    res = {"titre": net(brut.get("titre"), 140) or "Analyse", "resume": net(brut.get("resume"), 1500),
+           "sections": sections, "recommandations": [net(r, 400) for r in (brut.get("recommandations") or [])[:5]
+                                                     if str(r).strip()]}
+    if not res["resume"] and not sections:
+        raise ia.ErreurIA("Analyse vide.")
+    return res
+
+
+def analyser(demande: str, donnees: dict, http: httpx.Client | None = None) -> dict:
+    """Demande + données → analyse validée, avec `jetons_entree`, `jetons_sortie` et `cout`."""
+    if not config.IA_ACTIVE:
+        raise ia.ErreurIA("Le générateur d'analyses n'est pas configuré sur le serveur (clé IA manquante).", True)
+    contenu = json.dumps({"demande": demande[:2000], "donnees": donnees}, ensure_ascii=False, default=str)
+    corps = {"model": config.IA_SYNTHESE_MODELE, "temperature": 0.2, "max_tokens": 2500,
+             "messages": [{"role": "system", "content": SYSTEME}, {"role": "user", "content": contenu}]}
+    client = http or httpx.Client(timeout=240)
+    try:
+        r = None
+        for format_ in ({"type": "json_schema", "json_schema": {"name": "analyse", "strict": True, "schema": SCHEMA}},
+                        {"type": "json_object"}, None):
+            if format_:
+                corps["response_format"] = format_
+            else:
+                corps.pop("response_format", None)
+            try:
+                r = client.post(f"{config.IA_SYNTHESE_URL}/chat/completions", headers=ia._entetes(config.IA_SYNTHESE_CLE),
+                                json=corps)
+            except httpx.HTTPError as e:
+                raise ia.ErreurIA(f"Générateur d'analyses injoignable ({type(e).__name__}).") from None
+            if r.status_code not in (400, 422):
+                break
+    finally:
+        if http is None:
+            client.close()
+    if r.status_code in (401, 403):
+        raise ia.ErreurIA("Clé IA refusée par le générateur d'analyses.", True)
+    if r.status_code >= 400:
+        raise ia.ErreurIA(f"Analyse refusée par le service IA (HTTP {r.status_code}).")
+    try:
+        rep = r.json()
+        texte = rep["choices"][0]["message"]["content"]
+    except (ValueError, KeyError, IndexError, TypeError):
+        raise ia.ErreurIA("Réponse illisible du générateur d'analyses.") from None
+    res = valider(ia._extraire_json(texte))
+    usage = rep.get("usage") or {}
+    res["jetons_entree"] = int(usage.get("prompt_tokens") or 0)
+    res["jetons_sortie"] = int(usage.get("completion_tokens") or 0)
+    res["cout"] = ia.cout(0, res["jetons_entree"], res["jetons_sortie"])
+    return res
