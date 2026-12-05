@@ -713,7 +713,7 @@ with TestClient(main.app) as app:
     with db.proprio() as c:
         c.execute("update hotels set transcription = true, transcription_depuis = now() where id = %s", (hid,))
         cxh = main.connexion_de_l_hotel(c, hid)
-    r = dir_.get(f"/h/{hid}/standard"); ok("Historique des appels" in r.text and "Périmètre d'enregistrement" in r.text and "Analyser des appels passés" in r.text, "Intégrations : historique et guide d'enregistrement Yeastar")
+    r = dir_.get(f"/h/{hid}/standard"); ok("Historique des appels" in r.text and "Périmètre d'enregistrement" in r.text and "Analyser les conversations des appels passés" in r.text, "Intégrations : historique, analyse du passé et guide d'enregistrement Yeastar")
     r = dir_.post(f"/h/{hid}/historique", data={"jours": "180"}); ok("historique lancé (6 derniers mois)" in r.text and "Import en cours" in r.text, "import de l'historique lancé, progression affichée")
     ok(dir_.get(f"/h/{hid}/historique.json").json()["en_cours"] is True, "progression en JSON")
     historique.avancer(5)
@@ -729,16 +729,24 @@ with TestClient(main.app) as app:
         pass
     FauxClient.enregistrements = lambda self, page, page_size=100: [
         {"id": 901, "uid": vieux_uid, "duration": 80, "time": "x"}, {"id": 902, "uid": "20260101000000.7", "duration": 30}] if page == 1 else []
-    r = dir_.get(f"/h/{hid}/reglages"); ok("Analyser des appels passés" in r.text and "Rechercher sur le standard" in r.text, "Réglages : recherche des enregistrements sur le standard")
-    r = dir_.post(f"/h/{hid}/reglages/rechercher-enregistrements", data={"jours": "90"})
-    ok("1 appel(s) des 90 derniers jours peuvent être analysés" in r.text and "enregistrement(s) trouvé(s)" in r.text and "Inclus dans votre essai" in r.text, "recherche : enregistrements trouvés, heures et coût estimés")
+    r = dir_.get(f"/h/{hid}/reglages"); ok("Rechercher sur le standard" not in r.text and "standard#passe" in r.text, "Organisation : renvoi vers Intégrations pour le passé")
+    r = dir_.get(f"/h/{hid}/standard"); ok("Rechercher sur le standard" in r.text, "Intégrations : recherche des enregistrements sur le standard")
+    r = dir_.post(f"/h/{hid}/integrations/rechercher-enregistrements", data={"jours": "90"})
+    ok("Ce que le standard a gardé sur les 90 derniers jours" in r.text and 'role="progressbar"' in r.text and "décroché(s)</strong> ont un enregistrement" in r.text
+       and "Inclus dans votre essai" in r.text and "Analyser ces 1 appel(s)" in r.text, "recherche : jauge, heures et coût avant import")
+    with db.proprio() as c:
+        rr = c.execute("select * from recherches_enregistrements where hotel_id = %s order by id desc limit 1", (hid,)).fetchone()
+    ok(rr["trouves"] == 1 and rr["decroches"] >= 1, "jauge : appels décrochés et appels avec enregistrement comptés")
     rid = int(re.search(r'name="recherche" value="(\d+)"', r.text).group(1))
-    r = dir_.post(f"/h/{hid}/reglages/analyser-passe", data={"recherche": str(rid)}); ok("Cochez la case" in r.text, "analyse du passé : confirmation obligatoire")
-    r = dir_.post(f"/h/{hid}/reglages/analyser-passe", data={"recherche": str(rid), "confirmer": "oui"})
+    ok(dir_.get(f"/h/{hid}/reglages?recherche={rid}").url.path.endswith("/standard"), "ancien lien de Réglages redirigé")
+    r = dir_.post(f"/h/{hid}/integrations/analyser-passe", data={"recherche": str(rid)}); ok("Cochez la case" in r.text, "analyse du passé : confirmation obligatoire")
+    r = dir_.post(f"/h/{hid}/integrations/analyser-passe", data={"recherche": str(rid), "confirmer": "oui"})
     with db.proprio() as c:
         ok(c.execute("select statut from traitements_audio where appel_id = %s", (a_vieux["id"],)).fetchone()["statut"] == "attendu" and "mis en analyse" in r.text, "analyse lancée sur exactement les appels trouvés")
-    r = dir_.post(f"/h/{hid}/reglages/analyser-passe", data={"recherche": str(rid), "confirmer": "oui"}); ok("déjà été lancée" in r.text, "une recherche ne se lance qu'une fois")
-    r = dir_.post(f"/h/{hid}/reglages/rechercher-enregistrements", data={"jours": "7"}); ok("Aucun appel à analyser sur les 7 derniers jours" in r.text, "recherche vide : explication")
+    r = dir_.post(f"/h/{hid}/integrations/analyser-passe", data={"recherche": str(rid), "confirmer": "oui"}); ok("déjà été lancée" in r.text, "une recherche ne se lance qu'une fois")
+    FauxClient.enregistrements = lambda self, page, page_size=100: []
+    r = dir_.post(f"/h/{hid}/integrations/rechercher-enregistrements", data={"jours": "7"})
+    ok("Aucun enregistrement trouvé sur cette période" in r.text and "Vérifiez avec votre prestataire" in r.text, "recherche vide : vérifier avec le prestataire")
     del FauxClient.enregistrements
     FauxClient.requete = _req
     # Enregistrements non transmis : alerte et notification (une par semaine)
@@ -747,11 +755,35 @@ with TestClient(main.app) as app:
         for i_, aid in enumerate(ids):
             c.execute("insert into traitements_audio (hotel_id, appel_id, statut, erreur, maj_le) values (%s, %s, 'absent', 'Aucun enregistrement sur le PBX pour cet appel.', now())", (hid, aid))
         c.execute("update traitements_audio set statut = 'absent', erreur = 'Aucun enregistrement sur le PBX pour cet appel.' where appel_id = %s", (a_vieux["id"],))
-    r = dir_.get(f"/h/{hid}"); ok(len(ids) >= 2 and "ne sont pas transmis par votre standard" in r.text and "Voir le guide" in r.text, "alerte : enregistrements non transmis")
-    dir_.get(f"/h/{hid}/journal")
+    r = dir_.get(f"/h/{hid}"); ok(len(ids) >= 2 and "Aucun enregistrement d" in r.text and "Voir le guide" in r.text, "alerte : enregistrements non transmis")
+    import surveillance
     with db.proprio() as c:
-        nn = c.execute("select count(*) n from notifications where utilisateur_id = %s and titre like 'Les enregistrements des appels ne sont pas transmis%%'", (claire,)).fetchone()["n"]
-    ok(nn == 1, "notification enregistrements non transmis, une seule fois")
+        ok(surveillance.etat(c, c.execute("select * from hotels where id = %s", (hid,)).fetchone())["niveau"] == "aucun", "surveillance : flux continu sans enregistrement")
+        presta_ok = c.execute("select count(*) n from acces_prestataire where hotel_id = %s and statut = 'actif' and 'integration' = any(roles::text[])", (hid,)).fetchone()["n"]
+    n0 = len(mails); res = surveillance.passage(); res2 = surveillance.passage()
+    with db.proprio() as c:
+        nn = c.execute("select count(*) n from notifications where utilisateur_id = %s and titre like 'Aucun enregistrement d%%'", (claire,)).fetchone()["n"]
+    ok(nn == 1 and res["personnes"] >= 1 and res2["personnes"] == 0, "notification enregistrements non transmis, une seule fois")
+    ok(any(m[0] == "claire@hotel.test" and "Aucun enregistrement" in m[1] for m in mails[n0:]), "e-mail envoyé avec la notification")
+    # Analyse non activée alors que le standard est connecté et reçoit des appels décrochés
+    with db.proprio() as c:
+        for aid in ids:
+            c.execute("insert into etapes (appel_id, numero, conversation_s, decroche_humain) values (%s, 1, 60, true) on conflict do nothing", (aid,))
+        c.execute("update hotels set transcription = false where id = %s", (hid,))
+    with db.proprio() as c:
+        e_ = surveillance.etat(c, c.execute("select * from hotels where id = %s", (hid,)).fetchone())
+    ok(e_ and e_["niveau"] == "desactive" and e_["decroches"] >= 3, "surveillance : analyse non activée détectée")
+    n0 = len(mails); surveillance.passage(); surveillance.passage()
+    with db.proprio() as c:
+        ok(c.execute("select count(*) n from notifications where utilisateur_id = %s and cle like 'surveillance-desactive-%%' and lien like '%%reglages#analyse'", (claire,)).fetchone()["n"] == 1
+           and any("pas activée" in m[1] for m in mails[n0:]), "notification et e-mail : case d'analyse non cochée, une seule fois")
+    # Transcription en échec sur des enregistrements bien présents
+    with db.proprio() as c:
+        c.execute("update hotels set transcription = true where id = %s", (hid,))
+        c.execute("update traitements_audio set statut = 'erreur', essais = 3, erreur = 'Transcription refusée (HTTP 400).' where appel_id = any(%s)", (ids,))
+    with db.proprio() as c:
+        ok(surveillance.etat(c, c.execute("select * from hotels where id = %s", (hid,)).fetchone())["niveau"] == "echec", "surveillance : transcriptions en échec")
+        c.execute("update traitements_audio set statut = 'absent', erreur = 'Aucun enregistrement sur le PBX pour cet appel.' where appel_id = any(%s)", (ids,))
     # Étape « Analyse des conversations » de l'intégration et mise en route
     r = dir_.post(f"/h/{hid}/integration/analyse", data={"activer": "0"}); ok("Analyse des conversations désactivée" in r.text and not main.hotel(hid)["transcription"], "intégration : analyse désactivable")
     r = dir_.post(f"/h/{hid}/integration/analyse", data={"activer": "1"}); ok("Analyse des conversations activée" in r.text and main.hotel(hid)["transcription"] and "Périmètre d'enregistrement" in r.text, "intégration : analyse activée avec le guide Yeastar")

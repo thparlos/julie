@@ -6,10 +6,11 @@ Chaque notification appartient à une personne. `cle` évite les doublons : une 
 import db
 
 
-def creer(c, uid, titre, texte=None, lien=None, hotel_id=None, cle=None) -> None:
-    c.execute("insert into notifications (utilisateur_id, hotel_id, titre, texte, lien, cle) "
+def creer(c, uid, titre, texte=None, lien=None, hotel_id=None, cle=None) -> bool:
+    """Renvoie True si la notification est nouvelle (False si cette clé existait déjà pour la personne)."""
+    return c.execute("insert into notifications (utilisateur_id, hotel_id, titre, texte, lien, cle) "
               "values (%s, %s, %s, %s, %s, %s) on conflict (utilisateur_id, cle) where cle is not null do nothing",
-              (uid, hotel_id, titre, texte, lien, cle))
+              (uid, hotel_id, titre, texte, lien, cle)).rowcount > 0
 
 
 def pour_organisation(c, hotel_id, titre, texte=None, lien=None, cle=None,

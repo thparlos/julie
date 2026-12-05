@@ -12,6 +12,7 @@ import re
 import threading
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
+from html import escape
 from pathlib import Path
 from zoneinfo import ZoneInfo
 from urllib.parse import quote
@@ -27,6 +28,7 @@ import collecte
 import comptes_rendus as cr
 import support
 import historique
+import surveillance
 import admin
 import config
 import db
@@ -721,32 +723,22 @@ def contexte_hotel(moi, hid, libre=False):
                           "and a.statut = 'actif' limit 1", (hid, moi["id"])).fetchone()
             retour_presta = r and r["prestataire_id"]
     bloque = abo["bloque"] and concerne
-    with db.proprio() as c:
-        enreg = audio.etat_enregistrements(c, hid) if h["transcription"] else None
-        if enreg:      # une notification par semaine au plus, pour l'organisation et son prestataire (rôle Intégration)
-            notif.pour_organisation(
-                c, hid, "Les enregistrements des appels ne sont pas transmis par votre standard" if enreg["niveau"] == "aucun"
-                else "Une partie des appels n'a pas d'enregistrement",
-                "L'analyse des conversations en a besoin : activez l'enregistrement dans Yeastar (guide pas à pas).",
-                f"/h/{hid}/standard#enregistrement" if "administration" in roles else f"/h/{hid}/integration?etape=5#enregistrement",
-                cle=f"enreg-{enreg['niveau']}-{hid}-{datetime.now().strftime('%G-%V')}",
-                roles=("administration", "integration"))
+    with db.proprio() as c:      # cloche et e-mail : surveillance.passage(), une fois par heure
+        suivi = surveillance.etat(c, h) if concerne or "integration" in roles else None
+    enreg = suivi if suivi and suivi["niveau"] in ("aucun", "partiel") else None
     if bloque and not libre:
         raise Redirection(f"/h/{hid}/abonnement" if admin else f"/h/{hid}/export")
     abo["lien"] = f"/h/{hid}/abonnement" if admin else None
     if concerne:
         notifier_abonnement(h, abo)
     alertes = alertes_abonnement(h, abo, admin) if concerne else []
-    if enreg:
-        alertes.append({"classe": "ko" if enreg["niveau"] == "aucun" else "att", "texte":
-                        ("<strong>Les enregistrements des appels ne sont pas transmis par votre standard.</strong> "
-                         f"{enreg['absents']} appel(s) décroché(s) cette semaine, aucun enregistrement trouvé : "
-                         "l'analyse des conversations ne peut pas fonctionner.") if enreg["niveau"] == "aucun" else
-                        (f"<strong>{enreg['absents']} appel(s) sans enregistrement cette semaine</strong> "
-                         f"(contre {enreg['traites']} analysé(s)). Certains postes ou lignes ne sont sans doute pas "
-                         "enregistrés dans Yeastar."),
-                        "lien": f"/h/{hid}/standard#enregistrement" if admin else None, "bouton": "Voir le guide"})
-    return {"h": h, "roles": roles, "retour_presta": retour_presta, "enreg": enreg,
+    if suivi and suivi["niveau"] != "desactive" and (admin or "integration" in roles):
+        titre, texte = surveillance.message(suivi["niveau"], suivi, h["nom"])
+        alertes.append({"classe": {"aucun": "ko", "echec": "att", "partiel": "att"}[suivi["niveau"]],
+                        "texte": f"<strong>{escape(titre)}.</strong> {escape(texte)}",
+                        "lien": surveillance.lien(hid, suivi["niveau"], admin) if admin or suivi["niveau"] != "echec" else None,
+                        "bouton": "Voir le réglage" if suivi["niveau"] == "echec" else "Voir le guide"})
+    return {"h": h, "roles": roles, "retour_presta": retour_presta, "enreg": enreg, "suivi": suivi,
             "roles_libelle": ", ".join(NOMS_ROLES[r] for r in ROLES if r in roles),
             "abo": abo if concerne else None, "bloque": bloque, "alertes": alertes}
 
@@ -1628,6 +1620,8 @@ def estimation_analyse(abo, heures: float) -> dict:
 @app.get("/h/{hid}/reglages", response_class=HTMLResponse)
 def reglages(request: Request, hid: str, enregistre: int = 0, erreur: str = "", info: str = "",
              recherche: int = 0):
+    if recherche:                    # ancien lien : la recherche est désormais dans Intégrations
+        raise Redirection(f"/h/{hid}/standard?recherche={recherche}#passe")
     moi = connecte(request)
     ctx = contexte_hotel(moi, hid)
     exiger(moi, hid, "administration")
@@ -1638,18 +1632,13 @@ def reglages(request: Request, hid: str, enregistre: int = 0, erreur: str = "", 
         services = c.execute("select id, nom, objectif_decroche from services where hotel_id = %s order by nom",
                              (hid,)).fetchall()
         hist = historique.etat(c, hid)
-        rech = c.execute("select * from recherches_enregistrements where id = %s and hotel_id = %s and lance_le is null "
-                         "and cree_le > now() - interval '1 day'", (recherche, hid)).fetchone() if recherche else None
-        if rech:
-            rech["heures"] = rech["secondes"] / 3600
-            rech["estimation"] = estimation_analyse(ctx.get("abo"), rech["heures"])
         restant = max(0.0, ctx["abo"]["plafond_h"] - ctx["abo"]["utilisees"]) if ctx.get("abo") else 0.0
     return page(request, "reglages.html", moi=moi, **ctx, r=r, services=services, enregistre=enregistre,
                 erreur=erreur, info=info, menu="reglages", ia_active=config.IA_ACTIVE, conso=audio.consommation(hid),
-                prix_minute=config.IA_PRIX_MINUTE, restant_h=restant, hist=hist, rech=rech)
+                prix_minute=config.IA_PRIX_MINUTE, restant_h=restant, hist=hist)
 
 
-@app.post("/h/{hid}/reglages/rechercher-enregistrements")
+@app.post("/h/{hid}/integrations/rechercher-enregistrements")
 def rechercher_enregistrements(request: Request, hid: str, jours: int = Form(...)):
     """Avant d'analyser des appels passés : on demande au standard quels enregistrements il a encore."""
     moi = connecte(request)
@@ -1658,35 +1647,35 @@ def rechercher_enregistrements(request: Request, hid: str, jours: int = Form(...
     if jours not in (7, 30, 90):
         raise HTTPException(400, "Période inconnue.")
     if not ctx["h"]["transcription"]:
-        raise Redirection(f"/h/{hid}/reglages?erreur=" + quote("Activez d'abord l'analyse des conversations.") + "#analyse")
+        raise Redirection(f"/h/{hid}/standard?erreur=" + quote("Activez d'abord l'analyse des conversations dans Organisation.") + "#passe")
     with db.proprio() as c:
         cx = connexion_de_l_hotel(c, hid)
         if not cx or not cx["connecte_le"] or not cx["secret_chiffre"]:
-            raise Redirection(f"/h/{hid}/reglages?erreur=" + quote("Connectez d'abord le standard.") + "#passe")
+            raise Redirection(f"/h/{hid}/standard?erreur=" + quote("Connectez d'abord le standard.") + "#passe")
         try:
             res = audio.rechercher_enregistrements(c, hid, cx, jours, moi["id"])
         except yeastar.ErreurYeastar as e:
-            raise Redirection(f"/h/{hid}/reglages?erreur=" + quote(
+            raise Redirection(f"/h/{hid}/standard?erreur=" + quote(
                 f"Le standard n'a pas pu donner la liste de ses enregistrements : {e}") + "#passe")
-    raise Redirection(f"/h/{hid}/reglages?recherche={res['id']}#passe")
+    raise Redirection(f"/h/{hid}/standard?recherche={res['id']}#passe")
 
 
-@app.post("/h/{hid}/reglages/analyser-passe")
+@app.post("/h/{hid}/integrations/analyser-passe")
 def analyser_passe(request: Request, hid: str, recherche: int = Form(...), confirmer: str = Form("")):
     """Analyse des appels trouvés par la recherche, sur confirmation explicite."""
     moi = connecte(request)
     ctx = contexte_hotel(moi, hid)
     exiger(moi, hid, "administration")
     if confirmer != "oui":
-        raise Redirection(f"/h/{hid}/reglages?recherche={recherche}&erreur=" + quote("Cochez la case pour confirmer l'analyse.") + "#passe")
+        raise Redirection(f"/h/{hid}/standard?recherche={recherche}&erreur=" + quote("Cochez la case pour confirmer l'analyse.") + "#passe")
     if not ctx["h"]["transcription"]:
-        raise Redirection(f"/h/{hid}/reglages?erreur=" + quote("Activez d'abord l'analyse des conversations.") + "#analyse")
+        raise Redirection(f"/h/{hid}/standard?erreur=" + quote("Activez d'abord l'analyse des conversations dans Organisation.") + "#passe")
     with db.proprio() as c:
         n = audio.lancer_recherche(c, hid, recherche)
     if not n:
-        raise Redirection(f"/h/{hid}/reglages?erreur=" + quote("Cette recherche a déjà été lancée ou a expiré : relancez une recherche.") + "#passe")
+        raise Redirection(f"/h/{hid}/standard?erreur=" + quote("Cette recherche a déjà été lancée ou a expiré : relancez une recherche.") + "#passe")
     collecte.reveiller()
-    raise Redirection(f"/h/{hid}/reglages?info=" + quote(
+    raise Redirection(f"/h/{hid}/standard?info=" + quote(
         f"{n} appel(s) mis en analyse. Ils sont traités au fil des passages (toutes les 5 minutes) et décomptés de "
         f"votre forfait.") + "#passe")
 
@@ -1832,8 +1821,18 @@ async def enregistrer_telephones(request: Request, hid: str):
     raise Redirection(f"/h/{hid}/telephones?info=" + quote("Noms enregistrés."))
 
 
+def jauge_recherche(rech) -> dict:
+    """Part des appels décrochés de la période pour lesquels le standard a un enregistrement."""
+    decroches = rech.get("decroches") or 0
+    trouves = rech.get("trouves") if rech.get("trouves") is not None else len(rech["appels"])
+    pct = round(100 * min(trouves, decroches) / decroches) if decroches else (100 if trouves else 0)
+    return {"decroches": decroches, "trouves": trouves, "deja": rech.get("deja") or 0, "pct": pct,
+            "classe": "ok" if pct >= 80 else ("att" if pct >= 30 else "ko")}
+
+
 @app.get("/h/{hid}/standard", response_class=HTMLResponse)
-def standard(request: Request, hid: str, envoye: int = 0, test: int = 0, info: str = ""):
+def standard(request: Request, hid: str, envoye: int = 0, test: int = 0, info: str = "", erreur: str = "",
+             recherche: int = 0):
     moi = connecte(request)
     ctx = contexte_hotel(moi, hid)
     if "administration" not in ctx["roles"]:
@@ -1864,8 +1863,14 @@ def standard(request: Request, hid: str, envoye: int = 0, test: int = 0, info: s
             controles = [{"nom": "Connexion à l'API", "ok": False, "detail": str(e), "technique": e.technique}]
     with db.proprio() as c:
         hist = historique.etat(c, hid)
+        rech = c.execute("select * from recherches_enregistrements where id = %s and hotel_id = %s and lance_le is null "
+                         "and cree_le > now() - interval '1 day'", (recherche, hid)).fetchone() if recherche else None
+    if rech:
+        rech["heures"] = rech["secondes"] / 3600
+        rech["estimation"] = estimation_analyse(ctx.get("abo"), rech["heures"])
+        rech["jauge"] = jauge_recherche(rech)
     return page(request, "standard.html", moi=moi, **ctx, cx=cx, envoye=envoye, sante=sante, controles=controles,
-                info=info, systemes=systemes_hotel(hid), hist=hist, HIST_CHOIX=historique.CHOIX,
+                info=info, erreur=erreur, rech=rech, systemes=systemes_hotel(hid), hist=hist, HIST_CHOIX=historique.CHOIX,
                 conso=audio.consommation(hid) if sante else None, menu="standard")
 
 

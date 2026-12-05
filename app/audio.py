@@ -126,13 +126,36 @@ def enregistrer(c, t: dict, s: dict):
                   (t["appel_id"], sujet_id, services.get((sj["service"] or "").lower()), sj["reformulation"], sj["repondu"]))
 
 
+AUDIO_MIN_S = 1.0
+
+
+def duree_audio(audio: bytes, mime: str, rec: dict) -> float:
+    """Durée réelle d'un WAV d'après son en-tête ; sinon celle annoncée par le standard (99 si inconnue)."""
+    if mime == "audio/wav" and len(audio) >= 44 and audio[12:16] == b"fmt ":
+        debit = int.from_bytes(audio[28:32], "little")
+        i = audio.find(b"data", 36)
+        if debit > 0 and i > 0:
+            return max(0, len(audio) - i - 8) / debit
+    try:
+        return float(rec.get("duration") or 99)
+    except (TypeError, ValueError):
+        return 99.0
+
+
 def analyser(client: yeastar.Client, t: dict, enregistrements: list[dict], http: httpx.Client) -> dict:
     """Télécharge, transcrit et résume un appel. L'audio et le texte brut restent en mémoire locale."""
-    textes, langues, secondes = [], [], 0
+    textes, langues, secondes, refus = [], [], 0, []
     for rec in sorted(enregistrements, key=lambda r: (str(r.get("time") or ""), r.get("id") or 0)):
         audio, mime = client.telecharger(rec["id"])
         try:
+            if duree_audio(audio, mime, rec) < AUDIO_MIN_S:
+                continue                               # fichier vide ou de quelques dixièmes : le service le refuse
             tr = ia.transcrire(audio, mime, http)
+        except ia.ErreurIA as e:
+            if not e.definitif:
+                raise
+            refus.append(e)                            # un fichier refusé n'empêche pas d'analyser les autres
+            continue
         finally:
             del audio                                  # l'audio n'est gardé nulle part
         secondes += tr["duree"] or int(rec.get("duration") or 0)
@@ -140,6 +163,8 @@ def analyser(client: yeastar.Client, t: dict, enregistrements: list[dict], http:
             textes.append(tr["texte"])
         if tr["langue"]:
             langues.append(tr["langue"])
+    if refus and not textes and secondes == 0 and len(refus) == len(enregistrements):
+        raise refus[0]
     texte = "\n\n".join(f"[Partie {i}]\n{x}" if len(textes) > 1 else x for i, x in enumerate(textes, 1))
     langue = max(set(langues), key=langues.count) if langues else None
     if len(texte.strip()) < 15:
@@ -323,12 +348,18 @@ def rechercher_enregistrements(c, hotel_id, cx, jours: int, uid=None) -> dict:
     nb_fichiers = sum(fichiers[r["uid"]] for r in a_analyser)
     hors = sum(1 for u in par_uid if u not in connus) if cx["hotel_id"] else 0
     deja = sum(1 for r in connus.values() if r["statut"] not in (None, "absent"))
+    decroches = c.execute(
+        "select count(*) n from appels a join hotels h on h.id = a.hotel_id where a.hotel_id = %s "
+        "and a.connexion_id = %s and a.debut >= (now() at time zone h.fuseau) - make_interval(days => %s) "
+        "and exists (select 1 from etapes e where e.appel_id = a.id and e.decroche_humain)",
+        (hotel_id, cx["id"], jours)).fetchone()["n"]
     rid = c.execute("insert into recherches_enregistrements (hotel_id, jours, appels, fichiers, secondes, "
-                    "hors_historique, limite, cree_par) values (%s, %s, %s, %s, %s, %s, %s, %s) returning id",
-                    (hotel_id, jours, [r["id"] for r in a_analyser], nb_fichiers, secondes, hors, coupe, uid)
-                    ).fetchone()["id"]
+                    "hors_historique, limite, cree_par, decroches, trouves, deja) "
+                    "values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) returning id",
+                    (hotel_id, jours, [r["id"] for r in a_analyser], nb_fichiers, secondes, hors, coupe, uid,
+                     decroches, len(connus), deja)).fetchone()["id"]
     return {"id": rid, "jours": jours, "appels": len(a_analyser), "fichiers": nb_fichiers, "heures": secondes / 3600,
-            "hors_historique": hors, "deja": deja, "limite": coupe, "total": len(par_uid)}
+            "hors_historique": hors, "deja": deja, "limite": coupe, "total": len(par_uid), "decroches": decroches}
 
 
 def lancer_recherche(c, hotel_id, rid) -> int:

@@ -89,6 +89,19 @@ def _entetes(cle: str) -> dict:
     return {"Authorization": f"Bearer {cle}"} if cle else {}
 
 
+def _detail_erreur(r) -> str:
+    """Le motif donné par le service (« audio trop court », « format non pris en charge »…), sans chiffres
+    longs, pour comprendre un refus sans rien garder de l'appel."""
+    try:
+        corps = r.json()
+        e = corps.get("error") if isinstance(corps, dict) else None
+        texte = (e.get("message") if isinstance(e, dict) else e) or corps.get("detail") or corps.get("message")
+    except (ValueError, AttributeError):
+        texte = r.text
+    texte = re.sub(r"\d{5,}", "…", str(texte or "")).strip()
+    return texte[:160]
+
+
 def transcrire(audio: bytes, mime: str, http: httpx.Client | None = None) -> dict:
     """Audio en mémoire → {"texte", "langue" (code ISO ou None), "duree" (s ou None)}."""
     nom = "appel.wav" if mime == "audio/wav" else "appel.mp3"
@@ -114,7 +127,9 @@ def transcrire(audio: bytes, mime: str, http: httpx.Client | None = None) -> dic
     if r.status_code == 413:
         raise ErreurIA("Enregistrement trop long pour le service de transcription.", definitif=True)
     if r.status_code >= 400:
-        raise ErreurIA(f"Transcription refusée (HTTP {r.status_code}).", definitif=r.status_code in (400, 415, 422))
+        detail = _detail_erreur(r)
+        raise ErreurIA(f"Transcription refusée (HTTP {r.status_code})" + (f" : {detail}" if detail else "."),
+                       definitif=r.status_code in (400, 415, 422))
     try:
         corps = r.json()
     except ValueError:

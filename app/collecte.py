@@ -348,6 +348,13 @@ def boucle(arret: threading.Event):
                     log.info("Conservation des données : %s", r)
             except Exception:                                # noqa: BLE001
                 log.exception("Conservation des données en échec")
+            try:
+                import surveillance
+                r = surveillance.passage()
+                if r["signalements"]:
+                    log.info("Surveillance de l'analyse : %s", r)
+            except Exception:                                # noqa: BLE001
+                log.exception("Surveillance de l'analyse en échec")
             derniere_conservation = time.time()
         if time.time() - dernier_calcul >= config.STATS_INTERVALLE - 5:
             precalculer()

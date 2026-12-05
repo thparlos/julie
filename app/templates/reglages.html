@@ -45,7 +45,7 @@
     transcription brute n'est pas gardée. Les pages Conversations et Analyse multilingue et la colonne Synthèse en dépendent.</p>
   <p class="discret">Il faut que l'enregistrement des appels soit activé dans Yeastar pour les postes ou les numéros
     concernés (<a href="#enregistrement">guide pas à pas</a>). Seuls les appels passés après l'activation sont analysés ;
-    pour des appels plus anciens, voir « Analyser des appels passés ». Les heures analysées sont décomptées de votre formule.</p>
+    pour des appels plus anciens, voir <a href="/h/{{ h.id }}/standard#passe">Analyser les conversations des appels passés</a> dans Intégrations. Les heures analysées sont décomptées de votre formule.</p>
   {% if not ia_active %}<div class="alerte ko">L'analyse n'est pas encore configurée sur le serveur (clé IA manquante) : vous pouvez l'activer, elle démarrera dès que la clé sera en place.</div>{% endif %}
   <label class="case"><input type="checkbox" name="transcription" value="1"{% if r.transcription %} checked{% endif %}> Analyser les conversations de cette organisation</label>
   {% if r.transcription or conso.traites or conso.attente or conso.analyses_ia %}
@@ -54,37 +54,5 @@
   {% endif %}
   <div><button class="btn">Enregistrer les réglages</button></div>
 </form>
-{% if r.transcription %}
-<div class="carte" id="passe">
-  <h2>Analyser des appels passés</h2>
-  <p class="discret">Les appels passés avant l'activation ne sont pas analysés automatiquement. CallPlot demande d'abord au standard quels enregistrements il a encore, puis vous montre combien d'heures cela représente avant que vous confirmiez.</p>
-  {% if rech %}
-    {% if rech.appels %}
-    <div class="alerte info"><span class="pousse"><strong>{{ rech.appels|length }} appel(s) des {{ rech.jours }} derniers jours peuvent être analysés</strong> : {{ rech.fichiers }} enregistrement(s) trouvé(s) sur le standard, environ {% if rech.heures < 1 %}{{ [(rech.secondes / 60)|round|int, 1]|max }} min{% else %}{{ '%.1f'|format(rech.heures)|replace('.', ',') }} h{% endif %} d'audio.{% if rech.limite %} La recherche s'est arrêtée aux enregistrements les plus récents : il y en a peut-être d'autres.{% endif %}</span></div>
-    <p>{{ rech.estimation.texte }}</p>
-    {% if rech.hors_historique %}<p class="discret">{{ rech.hors_historique }} autre(s) enregistrement(s) concernent des appels qui ne sont pas encore dans CallPlot : <a href="/h/{{ h.id }}/standard#historique">récupérez d'abord l'historique</a> pour pouvoir les analyser.</p>{% endif %}
-    {% if not rech.estimation.bloque %}
-    <form method="post" action="/h/{{ h.id }}/reglages/analyser-passe" class="pile">
-      <input type="hidden" name="recherche" value="{{ rech.id }}">
-      <label class="case"><input type="checkbox" name="confirmer" value="oui" required> Je confirme : ces heures seront décomptées de notre formule</label>
-      <div class="ligne"><button class="btn">Analyser ces {{ rech.appels|length }} appel(s)</button><a class="btn3" href="/h/{{ h.id }}/reglages#passe">Annuler</a></div>
-    </form>
-    {% endif %}
-    {% else %}
-    <div class="alerte att"><span class="pousse"><strong>Aucun appel à analyser sur les {{ rech.jours }} derniers jours.</strong>
-      {% if rech.hors_historique %}Le standard a {{ rech.hors_historique }} enregistrement(s), mais pour des appels qui ne sont pas encore dans CallPlot : <a href="/h/{{ h.id }}/standard#historique">récupérez d'abord l'historique</a>, puis relancez la recherche.
-      {% elif rech.total %}Les appels enregistrés de cette période sont déjà analysés ou en cours d'analyse.
-      {% else %}Le standard n'a gardé aucun enregistrement sur cette période. Vérifiez que l'enregistrement des appels est activé (<a href="#enregistrement">guide</a>) et la durée de conservation dans Yeastar.{% endif %}</span></div>
-    <a class="btn3" href="/h/{{ h.id }}/reglages#passe">Nouvelle recherche</a>
-    {% endif %}
-  {% else %}
-  <form method="post" action="/h/{{ h.id }}/reglages/rechercher-enregistrements" class="ligne">
-    <label class="champ pousse">Période<select name="jours"><option value="7">7 derniers jours</option><option value="30" selected>30 derniers jours</option><option value="90">90 derniers jours</option></select></label>
-    <button class="btn2">Rechercher sur le standard</button>
-  </form>
-  <p class="discret petit-txt">La recherche prend quelques secondes. Rien n'est analysé ni décompté à cette étape.</p>
-  {% endif %}
-</div>
-{% endif %}
 {% with ouvert=(enreg is defined and enreg) %}{% include "partiels/guide_enregistrement.html" %}{% endwith %}
 {% endblock %}
