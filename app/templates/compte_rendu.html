@@ -43,6 +43,33 @@
   </div>
 </div>
 
+{% if figures %}
+<div class="carte">
+  <h2>Graphiques</h2>
+  <div class="figures">
+  {% for f in figures %}
+  <figure class="fig">
+    <figcaption><strong>{{ f.titre }}</strong>{% if f.commentaire %}<span>{{ f.commentaire }}</span>{% endif %}</figcaption>
+    {% if f.type == 'colonnes' %}
+    <div class="fig-leg"><i class="c1"></i>{{ f.legende[0] }} <i class="c2 {{ f.classe2 }}"></i>{{ f.legende[1] }}</div>
+    <div class="colonnes">{% for it in f.points %}<div class="col" title="{{ it.lib }} : {{ it.v }} reçus, {{ it.v2 }} {{ f.legende[1]|lower }}">
+      <div class="pile-col"><span class="b1" style="height:{{ it.pct }}%"></span><span class="b2 {{ f.classe2 }}" style="height:{{ it.pct2 }}%"></span></div>
+      <small>{{ it.lib }}</small></div>{% endfor %}</div>
+    {% elif f.type == 'empile' %}
+    <div class="empile">{% for it in f.points %}<span class="{{ it.classe }}" style="width:{{ it.pct }}%" title="{{ it.lib }} : {{ it.v }}">{% if it.pct >= 8 %}{{ it.pct|round|int }} %{% endif %}</span>{% endfor %}</div>
+    <div class="fig-leg">{% for it in f.points %}<i class="{{ it.classe }}"></i>{{ it.lib }} ({{ it.v }}) {% endfor %}</div>
+    {% else %}
+    <div class="barres">{% for it in f.points %}<div class="barre"><span class="lib">{{ it.lib }}</span>
+      <span class="piste"><span class="rempli {{ it.classe }}" style="width:{{ it.pct }}%"></span>{% if it.repere %}<span class="repere" style="left:{{ it.repere }}%"></span>{% endif %}</span>
+      <strong>{{ it.texte }}</strong></div>{% endfor %}</div>
+    {% if f.cle == 'telephones' %}<p class="discret petit-txt">Le trait marque l'objectif ; en rouge, les téléphones sous l'objectif.</p>{% endif %}
+    {% endif %}
+  </figure>
+  {% endfor %}
+  </div>
+</div>
+{% endif %}
+
 {% if c.telephones %}
 <div class="carte">
   <h2>Par téléphone</h2>

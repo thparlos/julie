@@ -958,6 +958,7 @@ def voir_document(request: Request, hid: str, did: int, info: str = "", erreur: 
     with db.proprio() as c:
         d = _document(c, hid, did)
     return page(request, "compte_rendu.html", moi=moi, **ctx, doc=d, c=d["contenu"], info=info, erreur=erreur,
+                figures=cr.graphiques_web(d["contenu"]),
                 menu="automatiques" if d["genre"] == "compte_rendu" else "historique")
 
 

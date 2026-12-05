@@ -14,7 +14,7 @@ import ia
 
 SCHEMA = {
     "type": "object", "additionalProperties": False,
-    "required": ["titre", "resume", "sections", "recommandations"],
+    "required": ["titre", "resume", "sections", "recommandations", "graphiques"],
     "properties": {
         "titre": {"type": "string", "description": "titre court de l'analyse"},
         "resume": {"type": "string", "description": "réponse directe à la demande, 2 à 4 phrases"},
@@ -23,6 +23,10 @@ SCHEMA = {
             "properties": {"titre": {"type": "string"}, "texte": {"type": "string"},
                            "points": {"type": "array", "maxItems": 8, "items": {"type": "string"}}}}},
         "recommandations": {"type": "array", "maxItems": 5, "items": {"type": "string"}},
+        "graphiques": {"type": "array", "maxItems": 5, "items": {
+            "type": "object", "additionalProperties": False, "required": ["cle", "commentaire"],
+            "properties": {"cle": {"type": "string", "description": "une clé de graphiques_disponibles"},
+                           "commentaire": {"type": "string", "description": "ce que montre le graphique, une phrase"}}}},
     },
 }
 
@@ -34,7 +38,10 @@ Réponds en français, à la demande et seulement à elle, dans un objet JSON :
 - titre : titre court de l'analyse ;
 - resume : la réponse directe, en 2 à 4 phrases ;
 - sections : 1 à 6 parties, chacune avec un titre, un court texte et des points clés ;
-- recommandations : 0 à 5 actions concrètes, si les données les justifient.
+- recommandations : 0 à 5 actions concrètes, si les données les justifient ;
+- graphiques : 1 à 5 graphiques utiles pour répondre, choisis uniquement parmi graphiques_disponibles
+  (par leur clé), chacun avec une phrase qui dit ce qu'il montre. Les graphiques sont dessinés par CallPlot
+  à partir des vraies données : tu ne fournis pas de valeurs.
 
 Règles :
 - Utilise uniquement les chiffres fournis : ne calcule pas de nouveaux totaux, n'invente aucune donnée.
@@ -48,6 +55,8 @@ MAX_SYNTHESES = 80
 
 def donnees_pour_ia(cr: dict, syntheses: list[dict]) -> dict:
     """Ce que voit le modèle : chiffres du compte rendu et synthèses anonymisées (pas d'empreinte d'appelant)."""
+    from comptes_rendus import GRAPHIQUES, graphiques_disponibles
+    disponibles = graphiques_disponibles(cr)
     return {
         "organisation": cr["organisation"], "periode": cr["periode"], "objectif_decroche_pct": cr["objectif"],
         "telephones_cibles": cr.get("cibles") or "tous",
@@ -57,6 +66,7 @@ def donnees_pour_ia(cr: dict, syntheses: list[dict]) -> dict:
         "par_telephone": cr["telephones"], "transferts": cr["transferts"], "creneaux_appels_manques": cr["creneaux"],
         "conversations_analysees": cr["conversations"], "points_d_attention_calcules": cr["points"],
         "syntheses_d_appels": syntheses[:MAX_SYNTHESES],
+        "graphiques_disponibles": {k: GRAPHIQUES[k] for k in disponibles},
     }
 
 
@@ -69,7 +79,12 @@ def valider(brut: dict) -> dict:
         if isinstance(s, dict) and (s.get("titre") or s.get("texte")):
             sections.append({"titre": net(s.get("titre"), 120), "texte": net(s.get("texte"), 1500),
                              "points": [net(p, 400) for p in (s.get("points") or [])[:8] if str(p).strip()]})
-    res = {"titre": net(brut.get("titre"), 140) or "Analyse", "resume": net(brut.get("resume"), 1500),
+    graphiques, vus = [], set()
+    for g in (brut.get("graphiques") or [])[:5]:
+        if isinstance(g, dict) and isinstance(g.get("cle"), str) and g["cle"] not in vus:
+            vus.add(g["cle"])
+            graphiques.append({"cle": g["cle"][:30], "commentaire": net(g.get("commentaire"), 300)})
+    res = {"titre": net(brut.get("titre"), 140) or "Analyse", "resume": net(brut.get("resume"), 1500), "graphiques": graphiques,
            "sections": sections, "recommandations": [net(r, 400) for r in (brut.get("recommandations") or [])[:5]
                                                      if str(r).strip()]}
     if not res["resume"] and not sections:
