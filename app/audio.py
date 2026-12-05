@@ -271,29 +271,6 @@ def consommation(hotel_id) -> dict:
 
 
 # ----------------------------------------------------------------- appels passés et enregistrements manquants
-SQL_PASSES = """from appels a join hotels h on h.id = a.hotel_id
-                where a.hotel_id = %s and a.connexion_id is not null
-                  and a.debut >= (now() at time zone h.fuseau) - make_interval(days => %s)
-                  and not exists (select 1 from traitements_audio t where t.appel_id = a.id)
-                  and exists (select 1 from etapes e where e.appel_id = a.id and e.decroche_humain
-                              and coalesce(e.conversation_s, 0) >= %s)"""
-
-
-def estimer_passe(c, hotel_id, jours: int) -> dict:
-    """Appels décrochés des N derniers jours pas encore analysés : nombre et heures de conversation."""
-    r = c.execute("select count(*) n, coalesce(sum((select sum(coalesce(e.conversation_s, 0)) from etapes e "
-                  "where e.appel_id = a.id and e.decroche_humain)), 0) s " + SQL_PASSES,
-                  (hotel_id, jours, config.IA_CONVERSATION_MIN_S)).fetchone()
-    return {"appels": r["n"], "heures": float(r["s"]) / 3600}
-
-
-def analyser_passe(c, hotel_id, jours: int) -> int:
-    """Met en file d'analyse les appels passés (demande explicite, après estimation). Renvoie leur nombre."""
-    return c.execute("insert into traitements_audio (hotel_id, appel_id, duree_s, statut, maj_le) "
-                     "select a.hotel_id, a.id, a.duree_s, 'attendu', now() " + SQL_PASSES +
-                     " on conflict (appel_id) do nothing", (hotel_id, jours, config.IA_CONVERSATION_MIN_S)).rowcount
-
-
 def etat_enregistrements(c, hotel_id) -> dict | None:
     """Les enregistrements arrivent-ils ? Sur 7 jours : aucun trouvé alors que 3 appels ou plus en attendaient
     → « aucun » ; plus d'appels sans enregistrement qu'avec → « partiel ». None si rien à signaler."""
@@ -307,3 +284,63 @@ def etat_enregistrements(c, hotel_id) -> dict | None:
     if r["absents"] >= 3 and r["absents"] > r["traites"]:
         return {"niveau": "partiel", **r}
     return None
+
+
+PAGES_RECHERCHE = 40
+
+
+def rechercher_enregistrements(c, hotel_id, cx, jours: int, uid=None) -> dict:
+    """Interroge le standard : quels enregistrements des N derniers jours correspondent à des appels de
+    l'organisation pas encore analysés ? Le résultat est gardé pour lancer ensuite exactement ces appels."""
+    import collecte
+    from datetime import datetime, timedelta
+    limite_uid = (datetime.now() - timedelta(days=jours)).strftime("%Y%m%d%H%M%S")
+    client = collecte.client(cx)
+    par_uid: dict[str, int] = {}
+    fichiers, coupe = {}, False
+    for page in range(1, PAGES_RECHERCHE + 1):
+        rows = client.enregistrements(page)
+        fin = len(rows) < 100
+        for r in rows:
+            u = str(r.get("uid") or "")
+            if not u:
+                continue
+            if u < limite_uid:
+                fin = True
+                break
+            par_uid[u] = par_uid.get(u, 0) + int(r.get("duration") or 0)
+            fichiers[u] = fichiers.get(u, 0) + 1
+        if fin:
+            break
+    else:
+        coupe = True
+    connus = {r["uid"]: r for r in c.execute(
+        "select a.id, a.uid, t.statut from appels a left join traitements_audio t on t.appel_id = a.id "
+        "where a.hotel_id = %s and a.connexion_id = %s and a.uid = any(%s)",
+        (hotel_id, cx["id"], list(par_uid)))} if par_uid else {}
+    a_analyser = [r for u, r in connus.items() if r["statut"] in (None, "absent")]
+    secondes = sum(par_uid[r["uid"]] for r in a_analyser)
+    nb_fichiers = sum(fichiers[r["uid"]] for r in a_analyser)
+    hors = sum(1 for u in par_uid if u not in connus) if cx["hotel_id"] else 0
+    deja = sum(1 for r in connus.values() if r["statut"] not in (None, "absent"))
+    rid = c.execute("insert into recherches_enregistrements (hotel_id, jours, appels, fichiers, secondes, "
+                    "hors_historique, limite, cree_par) values (%s, %s, %s, %s, %s, %s, %s, %s) returning id",
+                    (hotel_id, jours, [r["id"] for r in a_analyser], nb_fichiers, secondes, hors, coupe, uid)
+                    ).fetchone()["id"]
+    return {"id": rid, "jours": jours, "appels": len(a_analyser), "fichiers": nb_fichiers, "heures": secondes / 3600,
+            "hors_historique": hors, "deja": deja, "limite": coupe, "total": len(par_uid)}
+
+
+def lancer_recherche(c, hotel_id, rid) -> int:
+    """Met en analyse les appels trouvés par une recherche (une seule fois). Renvoie leur nombre."""
+    r = c.execute("update recherches_enregistrements set lance_le = now() where id = %s and hotel_id = %s "
+                  "and lance_le is null and cree_le > now() - interval '1 day' returning appels",
+                  (rid, hotel_id)).fetchone()
+    if not r or not r["appels"]:
+        return 0
+    return c.execute("insert into traitements_audio (hotel_id, appel_id, duree_s, statut, maj_le) "
+                     "select a.hotel_id, a.id, a.duree_s, 'attendu', now() from appels a "
+                     "where a.id = any(%s) and a.hotel_id = %s "
+                     "on conflict (appel_id) do update set statut = 'attendu', essais = 0, erreur = null, "
+                     "cree_le = now(), maj_le = now() where traitements_audio.statut = 'absent'",
+                     (r["appels"], hotel_id)).rowcount

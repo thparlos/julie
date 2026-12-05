@@ -1601,8 +1601,33 @@ def stats_json(request: Request, hid: str, periode: str = "7j", comparer: str = 
     return JSONResponse(res, headers={"Cache-Control": "no-store"})
 
 
+
+
+def estimation_analyse(abo, heures: float) -> dict:
+    """Ce que coûterait l'analyse de N heures : incluse dans le forfait, facturée en dépassement, ou bloquée au plafond."""
+    if not abo or abo["statut"] not in ("essai", "actif"):
+        return {"texte": "Analyse impossible tant que l'accès est suspendu.", "bloque": True}
+    reste_inclus = max(0.0, abo["quota"] - abo["utilisees"])
+    reste_total = max(0.0, abo["plafond_h"] - abo["utilisees"])
+    hfr = lambda x: f"{x:.1f} h".replace(".", ",")
+    if heures <= reste_inclus:
+        return {"texte": f"Inclus dans votre {'essai' if abo['statut'] == 'essai' else 'forfait'} "
+                         f"(il vous reste {hfr(reste_inclus)} ce mois-ci) : aucun coût supplémentaire.", "cout": 0.0}
+    if abo["statut"] == "essai":
+        return {"texte": f"Votre essai comprend encore {hfr(reste_inclus)} : l'analyse s'arrêtera une fois ces heures "
+                         f"utilisées. Choisissez une formule pour tout analyser.", "cout": 0.0}
+    hors = min(heures, reste_total) - reste_inclus
+    cout = hors * abo["formule"]["depassement"]
+    texte = (f"{hfr(reste_inclus)} incluses dans votre forfait, puis {hfr(hors)} en dépassement, soit environ "
+             f"{abonnement.euros(cout)} HT.")
+    if heures > reste_total:
+        texte += f" Au-delà de votre plafond ({hfr(reste_total)} au total), l'analyse s'arrêtera."
+    return {"texte": texte, "cout": cout}
+
+
 @app.get("/h/{hid}/reglages", response_class=HTMLResponse)
-def reglages(request: Request, hid: str, enregistre: int = 0, erreur: str = "", info: str = ""):
+def reglages(request: Request, hid: str, enregistre: int = 0, erreur: str = "", info: str = "",
+             recherche: int = 0):
     moi = connecte(request)
     ctx = contexte_hotel(moi, hid)
     exiger(moi, hid, "administration")
@@ -1612,32 +1637,58 @@ def reglages(request: Request, hid: str, enregistre: int = 0, erreur: str = "", 
         services_hotel(c, hid)
         services = c.execute("select id, nom, objectif_decroche from services where hotel_id = %s order by nom",
                              (hid,)).fetchall()
-        passes = {j: audio.estimer_passe(c, hid, j) for j in (7, 30, 90)} if r["transcription"] else {}
         hist = historique.etat(c, hid)
+        rech = c.execute("select * from recherches_enregistrements where id = %s and hotel_id = %s and lance_le is null "
+                         "and cree_le > now() - interval '1 day'", (recherche, hid)).fetchone() if recherche else None
+        if rech:
+            rech["heures"] = rech["secondes"] / 3600
+            rech["estimation"] = estimation_analyse(ctx.get("abo"), rech["heures"])
         restant = max(0.0, ctx["abo"]["plafond_h"] - ctx["abo"]["utilisees"]) if ctx.get("abo") else 0.0
     return page(request, "reglages.html", moi=moi, **ctx, r=r, services=services, enregistre=enregistre,
                 erreur=erreur, info=info, menu="reglages", ia_active=config.IA_ACTIVE, conso=audio.consommation(hid),
-                prix_minute=config.IA_PRIX_MINUTE, passes=passes, restant_h=restant, hist=hist)
+                prix_minute=config.IA_PRIX_MINUTE, restant_h=restant, hist=hist, rech=rech)
 
 
-@app.post("/h/{hid}/reglages/analyser-passe")
-def analyser_passe(request: Request, hid: str, jours: int = Form(...), confirmer: str = Form("")):
-    """Analyse d'appels passés, sur demande explicite : l'estimation est affichée avant, la confirmation est cochée."""
+@app.post("/h/{hid}/reglages/rechercher-enregistrements")
+def rechercher_enregistrements(request: Request, hid: str, jours: int = Form(...)):
+    """Avant d'analyser des appels passés : on demande au standard quels enregistrements il a encore."""
     moi = connecte(request)
     ctx = contexte_hotel(moi, hid)
     exiger(moi, hid, "administration")
     if jours not in (7, 30, 90):
         raise HTTPException(400, "Période inconnue.")
-    if confirmer != "oui":
-        raise Redirection(f"/h/{hid}/reglages?erreur=" + quote("Cochez la case pour confirmer l'analyse.") + "#passe")
     if not ctx["h"]["transcription"]:
         raise Redirection(f"/h/{hid}/reglages?erreur=" + quote("Activez d'abord l'analyse des conversations.") + "#analyse")
     with db.proprio() as c:
-        n = audio.analyser_passe(c, hid, jours)
+        cx = connexion_de_l_hotel(c, hid)
+        if not cx or not cx["connecte_le"] or not cx["secret_chiffre"]:
+            raise Redirection(f"/h/{hid}/reglages?erreur=" + quote("Connectez d'abord le standard.") + "#passe")
+        try:
+            res = audio.rechercher_enregistrements(c, hid, cx, jours, moi["id"])
+        except yeastar.ErreurYeastar as e:
+            raise Redirection(f"/h/{hid}/reglages?erreur=" + quote(
+                f"Le standard n'a pas pu donner la liste de ses enregistrements : {e}") + "#passe")
+    raise Redirection(f"/h/{hid}/reglages?recherche={res['id']}#passe")
+
+
+@app.post("/h/{hid}/reglages/analyser-passe")
+def analyser_passe(request: Request, hid: str, recherche: int = Form(...), confirmer: str = Form("")):
+    """Analyse des appels trouvés par la recherche, sur confirmation explicite."""
+    moi = connecte(request)
+    ctx = contexte_hotel(moi, hid)
+    exiger(moi, hid, "administration")
+    if confirmer != "oui":
+        raise Redirection(f"/h/{hid}/reglages?recherche={recherche}&erreur=" + quote("Cochez la case pour confirmer l'analyse.") + "#passe")
+    if not ctx["h"]["transcription"]:
+        raise Redirection(f"/h/{hid}/reglages?erreur=" + quote("Activez d'abord l'analyse des conversations.") + "#analyse")
+    with db.proprio() as c:
+        n = audio.lancer_recherche(c, hid, recherche)
+    if not n:
+        raise Redirection(f"/h/{hid}/reglages?erreur=" + quote("Cette recherche a déjà été lancée ou a expiré : relancez une recherche.") + "#passe")
     collecte.reveiller()
     raise Redirection(f"/h/{hid}/reglages?info=" + quote(
-        f"{n} appel(s) des {jours} derniers jours mis en analyse. Ils sont traités au fil des passages (toutes les "
-        f"5 minutes) et décomptés de votre forfait.") + "#passe")
+        f"{n} appel(s) mis en analyse. Ils sont traités au fil des passages (toutes les 5 minutes) et décomptés de "
+        f"votre forfait.") + "#passe")
 
 
 @app.post("/h/{hid}/historique")
