@@ -61,7 +61,7 @@
   <h2>{{ 'Choisissez les numéros et les postes de cette organisation' if mutualise else 'Associez chaque téléphone à un service' }}</h2>
   <p class="discret">{% if mutualise %}CallPlot n'importera pour {{ h.nom }} que les appels des numéros et postes cochés. Les autres ne sont jamais récupérés. Ceux déjà attribués à un autre client sont grisés.
   {% else %}Voici tous les téléphones trouvés sur le standard, avec le nom saisi par le prestataire. Rangez chacun dans un service : les statistiques seront présentées service par service.{% endif %}</p>
-  <p class="discret">Par exemple, le poste de l'accueil va dans « {{ exemple_service }} ». Les services se renomment à tout moment dans la fiche Organisation.</p>
+  <p class="discret">Par exemple, le poste de l'accueil va dans « {{ exemple_service }} ». Les noms des téléphones et des services se changent ensuite à tout moment dans « Téléphones et services ».</p>
   {% if erreur_pbx %}<div class="alerte ko">{{ erreur_pbx }}</div>{% endif %}
   <form method="post" action="/h/{{ h.id }}/integration/postes" class="carte" style="padding:0;border:0">
     <input type="hidden" name="cx" value="{{ cx.id }}">
@@ -113,8 +113,7 @@
   <div class="ligne">
     {% if 'consultation' in roles %}<a class="btn" href="/h/{{ h.id }}">Voir le tableau de bord</a><a class="btn2" href="/h/{{ h.id }}/journal">Ouvrir le journal d'appels</a>
     {% elif mes_prestas %}<a class="btn" href="/p/{{ mes_prestas[0].id }}">Retour à mes clients</a>{% endif %}
-    <a class="btn3" href="?etape=4{{ q }}">Modifier les associations</a>
-    {% if 'administration' in roles %}<a class="btn3" href="/h/{{ h.id }}/reglages">Renommer les services</a>{% endif %}
+    <a class="btn3" href="/h/{{ h.id }}/telephones">Nommer les téléphones et les services</a>
   </div>
 {% endif %}
 </div>

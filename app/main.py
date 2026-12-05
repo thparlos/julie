@@ -415,6 +415,14 @@ def deconnexion():
     return r
 
 
+def cadre_organisation(request, moi) -> dict:
+    """Contexte de la dernière organisation cliente ouverte, pour garder le menu latéral sur les pages générales."""
+    ids = [str(o["id"]) for o in espaces_client(moi["id"])]
+    derniere = request.cookies.get("callplot_org")
+    hid = derniere if derniere in ids else (ids[0] if ids else None)
+    return contexte_hotel(moi, hid, libre=True) if hid else {}
+
+
 def profil(request, moi, **extra):
     """Mon profil : affiché dans le cadre de la dernière organisation ouverte, avec son menu latéral."""
     orgs = espaces_client(moi["id"])
@@ -779,7 +787,9 @@ def abonnement_test(request: Request, hid: str, action: str = Form(...)):
 # ----------------------------------------------------------------- pages générales
 @app.get("/support", response_class=HTMLResponse)
 def support(request: Request):
-    return page(request, "support.html", menu="support")
+    moi = utilisateur(request)
+    ctx = cadre_organisation(request, moi) if moi else {}
+    return page(request, "support.html" if ctx else "support_seul.html", moi=moi, **ctx, menu="support")
 
 
 @app.get("/mentions", response_class=HTMLResponse)
@@ -890,7 +900,51 @@ async def enregistrer_services(request: Request, hid: str):
         if n and n not in noms:
             c.execute("insert into services (hotel_id, nom) values (%s, %s)", (hid, n))
         c.execute("delete from stats_cache where hotel_id = %s", (hid,))
-    raise Redirection(f"/h/{hid}/reglages?info=" + quote("Services enregistrés."))
+    raise Redirection(f"/h/{hid}/telephones?info=" + quote("Services enregistrés."))
+
+
+def exiger_telephones(moi, hid):
+    ctx = contexte_hotel(moi, hid)
+    if not {"administration", "integration"} & set(ctx["roles"]):
+        raise HTTPException(403, "Cette page demande le rôle Administration ou Intégration sur cette organisation.")
+    return ctx
+
+
+@app.get("/h/{hid}/telephones", response_class=HTMLResponse)
+def telephones(request: Request, hid: str, info: str = ""):
+    """Téléphones et services : nom parlant de chaque téléphone, service auquel il appartient, liste des services."""
+    moi = connecte(request)
+    ctx = exiger_telephones(moi, hid)
+    with db.proprio() as c:
+        services_hotel(c, hid)
+        services = c.execute("select id, nom from services where hotel_id = %s order by id", (hid,)).fetchall()
+        cx = connexion_de_l_hotel(c, hid)
+        postes = c.execute("select p.id, p.numero, p.nom_yeastar, p.libelle, p.service_id from postes p "
+                           "where p.hotel_id = %s and p.connexion_id = %s and p.valable_au is null "
+                           "order by length(p.numero), p.numero", (hid, cx["id"] if cx else 0)).fetchall()
+    return page(request, "telephones.html", moi=moi, **ctx, services=services, postes=postes, cx=cx, info=info,
+                exemple_service=EXEMPLE_SERVICE.get(ctx["h"]["type_activite"], "Accueil"),
+                menu="telephones")
+
+
+@app.post("/h/{hid}/telephones")
+async def enregistrer_telephones(request: Request, hid: str):
+    moi = connecte(request)
+    exiger_telephones(moi, hid)
+    f = await request.form()
+    with db.proprio() as c:
+        sids = {str(r["id"]) for r in c.execute("select id from services where hotel_id = %s", (hid,))}
+        for p in c.execute("select id from postes where hotel_id = %s and valable_au is null", (hid,)).fetchall():
+            k = str(p["id"])
+            if f"libelle_{k}" in f:
+                sv = str(f.get(f"service_{k}") or "")
+                c.execute("update postes set libelle = %s, service_id = %s where id = %s and hotel_id = %s",
+                          (str(f[f"libelle_{k}"]).strip()[:60] or None, int(sv) if sv in sids else None, p["id"], hid))
+        # les étapes déjà importées suivent la nouvelle correspondance téléphone → service
+        c.execute("update etapes e set service_id = p.service_id from postes p, appels a "
+                  "where a.id = e.appel_id and a.hotel_id = %s and e.poste_id = p.id and p.valable_au is null", (hid,))
+        c.execute("delete from stats_cache where hotel_id = %s", (hid,))
+    raise Redirection(f"/h/{hid}/telephones?info=" + quote("Téléphones enregistrés."))
 
 
 @app.get("/h/{hid}/standard", response_class=HTMLResponse)
@@ -1124,7 +1178,7 @@ async def enregistrer_postes(request: Request, hid: str):
             service = sid.get(str(form.get(f"service_{num}") or ""))
             c.execute("insert into postes (connexion_id, hotel_id, numero, nom_yeastar, service_id, detecte_le) "
                       "values (%s, %s, %s, %s, %s, now()) on conflict (connexion_id, numero, valable_du) do update "
-                      "set service_id = excluded.service_id, nom_yeastar = excluded.nom_yeastar, valable_au = null "
+                      "set service_id = excluded.service_id, nom_yeastar = coalesce(excluded.nom_yeastar, postes.nom_yeastar), valable_au = null "
                       "where postes.hotel_id = excluded.hotel_id",
                       (cx["id"], hid, num, form.get(f"nom_{num}") or None, service))
         for num in numeros:

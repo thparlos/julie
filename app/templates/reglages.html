@@ -1,7 +1,7 @@
 {% extends "hotel_base.html" %}
 {% block titre %}Organisation{% endblock %}
 {% block contenu %}
-<div class="entete"><div class="t"><h1>Organisation</h1><p class="question">La fiche de {{ h.nom }}, ses services et les réglages de l'analyse.</p></div></div>
+<div class="entete"><div class="t"><h1>Organisation</h1><p class="question">La fiche de {{ h.nom }} et les réglages du tableau de bord et de l'analyse.</p></div></div>
 {% if enregistre %}<div class="alerte ok">Réglages enregistrés. Le tableau de bord en tient compte dès maintenant.</div>{% endif %}
 {% if info %}<div class="alerte ok">{{ info }}</div>{% endif %}
 {% if erreur %}<div class="alerte ko">{{ erreur }}</div>{% endif %}
@@ -15,15 +15,11 @@
   <p class="discret">{% if h.siret %}Numéro au bon format. La vérification automatique dans le répertoire Sirene arrive bientôt.{% else %}Le SIRET sert à vérifier l'organisation et figurera sur les factures.{% endif %}</p>
   <div><button class="btn2">Enregistrer la fiche</button></div>
 </form>
-<form method="post" action="/h/{{ h.id }}/services" class="carte">
-  <h2>Services</h2>
-  <p class="discret">Les mots de votre organisation : chaque téléphone du standard est rangé dans l'un de ces services, et les statistiques sont présentées service par service.</p>
-  {% for s in services %}
-  <label class="champ">Service n° {{ loop.index }}<input type="text" name="nom_{{ s.id }}" value="{{ s.nom }}" aria-label="Nom du service {{ s.nom }}"></label>
-  {% endfor %}
-  <label class="champ">Ajouter un service<input type="text" name="nouveau" placeholder="Ex. Accueil, Comptabilité, Petite enfance…"></label>
-  <div class="ligne"><button class="btn2">Enregistrer les services</button><a class="btn3" href="/h/{{ h.id }}/integration?etape=4">Associer les téléphones</a></div>
-</form>
+<div class="carte">
+  <h2>Services et téléphones</h2>
+  <p class="discret">Les services de l'organisation (Réception, Comptabilité, Petite enfance…) et le nom parlant de chaque téléphone se gèrent avec l'intégration du standard.</p>
+  <div><a class="btn2" href="/h/{{ h.id }}/telephones">Téléphones et services</a></div>
+</div>
 </div>
 <form method="post" class="carte" id="analyse">
   <h2>Objectif de taux de décroché</h2>

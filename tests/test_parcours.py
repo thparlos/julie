@@ -85,6 +85,15 @@ with TestClient(main.app) as app:
     with db.proprio() as c: marc = c.execute("select id from utilisateurs where email='marc@presta.test'").fetchone()["id"]
     ok(main.indicateurs.appels(marc, hid) == [], "prestataire Intégration seul : 0 appel visible (RLS)")
     ok(dir_.get(f"/p/{pid}").status_code == 403, "directrice n'accède pas à l'espace prestataire")
+    r = dir_.get(f"/h/{hid}/telephones"); ok("Téléphones et services" in r.text and "libelle_" in r.text, "page Téléphones et services")
+    with db.proprio() as c:
+        p201 = c.execute("select id from postes where hotel_id = %s and numero = '201'", (hid,)).fetchone()["id"]
+        srv = {x["nom"]: x["id"] for x in c.execute("select id, nom from services where hotel_id = %s", (hid,))}
+    dir_.post(f"/h/{hid}/telephones", data={f"libelle_{p201}": "Poste de l'accueil", f"service_{p201}": str(srv["Réception"])})
+    with db.proprio() as c: ok(c.execute("select libelle from postes where id = %s", (p201,)).fetchone()["libelle"] == "Poste de l'accueil", "nom parlant d'un téléphone enregistré")
+    ok(pre.get(f"/h/{hid}/telephones").status_code == 200, "le prestataire (Intégration) gère aussi les téléphones")
+    r = dir_.get("/support"); ok("Aide et support" in r.text and "Vue d&#39;ensemble" in r.text, "page Support avec le menu latéral")
+    ok("Aide et support" in TestClient(main.app).get("/support").text, "page Support publique")
     r = dir_.get(f"/h/{hid}/integration?etape=4")
     ok("Associez chaque téléphone" in r.text and "poste_201" in r.text and "poste_301" not in r.text, "client : associe ses propres téléphones du PBX mutualisé, sans voir ceux des autres")
     r = dir_.post(f"/h/{hid}/integration/postes", data={"cx": cx, "poste_201": "1", "poste_230": "1", "poste_301": "1", "service_201": "Réception", "service_230": "Restaurant", "service_301": "Spa"})
