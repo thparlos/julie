@@ -14,6 +14,6 @@
 <div class="alerte info"><span class="pousse">Cette page se remplit avec l'analyse des conversations (transcription puis synthèse anonymisée).{% if 'administration' in roles %} Activez-la dans la fiche Organisation.{% endif %}</span>{% if 'administration' in roles %}<a class="btn2 petit" href="/h/{{ h.id }}/reglages#analyse">Activer l'analyse</a>{% endif %}</div>
 {% endif %}
 <script src="/static/vendor/echarts-6.1.0.min.js"></script>
-<script src="/static/tableau.js"></script>
+<script src="/static/tableau.js?v={{ V }}"></script>
 {% endif %}
 {% endblock %}

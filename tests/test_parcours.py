@@ -130,6 +130,9 @@ with TestClient(main.app) as app:
              f"/h/{hid}/export", "/support", "/mentions"]
     for p in pages:
         r = dir_.get(p); ok(r.status_code == 200 and "Julie" not in r.text, f"page {p}")
+    ok(dir_.get("/").url.path == f"/h/{hid}", "connexion : arrivée directe sur le tableau de bord de l'organisation")
+    ok(dir_.get("/espaces").status_code == 200, "liste des espaces toujours accessible")
+    r = dir_.get(f"/h/{hid}"); ok("Vos organisations" not in r.text and "style.css?v=" in r.text, "une seule organisation : pas de sélecteur, CSS versionné")
     ok(dir_.get(f"/h/{hid}?onglet=transferts").url.path == f"/h/{hid}/tableau/transferts", "anciennes adresses d'onglet redirigées")
     ok(dir_.get(f"/h/{hid}/tableau/inconnu").status_code == 404, "page de tableau inconnue : 404")
     # 8d. CallPlot : accueil public, inscription avec SIRET, essai gratuit, accès suspendu, paiement simulé, export
