@@ -88,6 +88,7 @@ with TestClient(main.app) as app:
         ns = c.execute("select * from notifications where utilisateur_id = %s order by id", (claire,)).fetchall()
     ok(any("connecté votre standard" in n["titre"] for n in ns) and any("nom technique" in (n["texte"] or "") for n in ns), "notification : standard connecté par le prestataire, noms techniques signalés")
     r = dir_.get(f"/h/{hid}/telephones"); ok('class="pastille"' in r.text and "Tout marquer comme lu" in r.text, "cloche avec pastille de notifications non lues")
+    ok('class="pastille-menu"' in r.text and 'href="/notifications"' in r.text, "onglet Notifications dans le menu latéral, avec la pastille")
     r = dir_.get(f"/notifications/{ns[0]['id']}", follow_redirects=False)
     ok(r.status_code == 303 and r.headers["location"] == f"/h/{hid}/telephones", "ouvrir une notification mène à la page concernée")
     with db.proprio() as c: ok(c.execute("select lu_le from notifications where id = %s", (ns[0]["id"],)).fetchone()["lu_le"] is not None, "notification ouverte : marquée comme lue")

@@ -550,7 +550,7 @@ def notifications_page(request: Request):
     moi = connecte(request)
     ctx = cadre_organisation(request, moi)
     return page(request, "notifications.html" if ctx else "notifications_seul.html", moi=moi, **ctx,
-                liste=notif.toutes(moi["id"]))
+                liste=notif.toutes(moi["id"]), menu="notifications")
 
 
 @app.post("/notifications/tout-lu")

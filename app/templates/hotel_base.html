@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% block burger %}<button class="burger" type="button" aria-label="Ouvrir le menu" onclick="document.querySelector('nav.menu').classList.toggle('ouvert')">☰</button>{% endblock %}
+{% macro lien_notifs() %}<a href="/notifications" class="{{ 'actif' if menu == 'notifications' }}"{% if menu == 'notifications' %} aria-current="page"{% endif %}>Notifications{% if notifs is defined and notifs and notifs.non_lues %}<span class="pastille-menu" aria-label="{{ notifs.non_lues }} non lues">{{ notifs.non_lues if notifs.non_lues < 100 else '99+' }}</span>{% endif %}</a>{% endmacro %}
 {% macro lien(url, cle, texte, sous=False) %}<a href="{{ url }}" class="{{ 'actif' if menu == cle }}{{ ' sous' if sous }}"{% if menu == cle %} aria-current="page"{% endif %}>{{ texte }}</a>{% endmacro %}
 {% block corps %}
 {% set base = '/h/' ~ h.id %}
@@ -11,12 +12,14 @@
     <div class="titre">Accès suspendu</div>
     {% if admin %}{{ lien(base ~ '/abonnement', 'abonnement', 'Paiement et abonnement') }}{% endif %}
     {{ lien(base ~ '/export', 'export', 'Exporter mes données') }}
+    {{ lien_notifs() }}
     {{ lien('/compte', 'profil', 'Mon profil') }}
     {{ lien('/support', 'support', 'Support') }}
     <div class="bas">Les autres pages sont suspendues jusqu'à la souscription. Données conservées jusqu'au {{ abo.suppression }}.</div>
   {% else %}
   {% if consult %}
     {{ lien(base, 'ensemble', "Vue d'ensemble") }}
+    {{ lien_notifs() }}
     <div class="titre">Tableau de bord</div>
     {{ lien(base ~ '/tableau/telephonie', 'telephonie', 'Téléphonie', True) }}
     {{ lien(base ~ '/tableau/conversations', 'conversationnel', 'Conversations', True) }}
@@ -30,6 +33,7 @@
     {{ lien(base ~ '/rapports/generes', 'generes', 'Comptes rendus générés', True) }}
     {{ lien(base ~ '/rapports/documents', 'documents', 'Documents générés', True) }}
   {% endif %}
+    {% if not consult %}{{ lien_notifs() }}{% endif %}
     <div class="titre">Gestion</div>
     {% if admin %}{{ lien(base ~ '/reglages', 'reglages', 'Organisation') }}{% endif %}
     {% if admin %}{{ lien(base ~ '/standard', 'standard', 'Intégrations') }}
