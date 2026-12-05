@@ -160,6 +160,68 @@ with TestClient(main.app) as app:
     r = d2.post(lien2 + "/accepter", follow_redirects=False); ok(r.headers["location"] == f"/h/{hd}", "la direction accepte")
     ok(pre.get(f"/h/{hd}/integration").status_code == 200, "intégration ouverte après l'accord")
     ok("Consulter" in pre.get(f"/p/{pid}").text, "vue multi-hôtels du prestataire")
+    # 7a. Choix du système téléphonique : Yeastar P-Series disponible, les autres « Bientôt » avec « Être prévenu »
+    r = pre.get(f"/h/{hid}/integration?etape=1")
+    ok(all(x in r.text for x in ("Yeastar P-Series", "Yeastar S-Series", "3CX", "Cisco Webex Calling", "Microsoft Teams Phone", "Bientôt", "Être prévenu", "ras.yeastar.com")), "intégration : tuiles des systèmes téléphoniques")
+    r = pre.post(f"/h/{hid}/integrations/prevenir", data={"systeme": "3cx", "retour": f"/h/{hid}/integration"})
+    ok("nous vous préviendrons" in r.text and "Vous serez prévenu" in r.text, "être prévenu pour 3CX")
+    ok(pre.post(f"/h/{hid}/integrations/prevenir", data={"systeme": "yeastar-p"}).status_code == 404, "Yeastar P-Series : déjà disponible, pas de demande")
+    with db.proprio() as c: ok(c.execute("select count(*) n from interets_integration where hotel_id = %s and systeme = '3cx'", (hid,)).fetchone()["n"] == 1, "intérêt de l'organisation enregistré")
+    ok(main.yeastar.normaliser_hote("https://Hotel.ras.yeastar.com/") == "hotel.ras.yeastar.com", "Appliance et Software Edition : FQDN Yeastar accepté")
+    try:
+        main.yeastar.normaliser_hote("evil.example.com"); ok(False, "adresse hors Yeastar refusée")
+    except main.yeastar.ErreurYeastar:
+        ok(True, "adresse hors Yeastar refusée")
+    # 7b. Espace prestataire : menu latéral, clients, invitations, retirer, « déjà fait »
+    r = pre.get(f"/p/{pid}")
+    ok(all(x in r.text for x in ("Mes clients", "Invitations", "Mon entreprise", "Notifications", "Retirer ce client", "Téléphones et services", "Hôtel des Dunes", "Ki Space")), "espace prestataire : menu latéral et liste des clients avec actions")
+    ok("Standards mutualisés" in pre.get(f"/p/{pid}/entreprise").text, "Mon entreprise : membres et standards mutualisés")
+    ok("Mes clients" in pre.get("/compte").text and "Mes clients" in pre.get("/notifications").text and "Mes clients" in pre.get("/support").text, "profil, notifications et support dans le cadre prestataire")
+    ok("← Mes clients" in pre.get(f"/h/{hid}/integration").text, "retour à Mes clients depuis l'intégration d'un client")
+    ok("Acceptée" in pre.get(f"/p/{pid}/invitations").text, "Invitations : statut de la proposition acceptée")
+    pre.post(f"/p/{pid}/proposer", data={"nom_hotel": "Hôtel des Pins", "email": "dir@pins.test"})
+    lien_pins = re.search(r"/invitation/\S+", mails[-1][2]).group(0)
+    with db.proprio() as c: ipins = c.execute("select i.id from invitations i join hotels h on h.id = i.hotel_id where h.nom = 'Hôtel des Pins'").fetchone()["id"]
+    n0 = len(mails); pre.post(f"/p/{pid}/invitations/{ipins}/relancer")
+    lien_pins2 = re.search(r"/invitation/\S+", mails[-1][2]).group(0)
+    ok(len(mails) == n0 + 1 and mails[-1][0] == "dir@pins.test" and lien_pins2 != lien_pins and TestClient(main.app).get(lien_pins).status_code == 404, "relancer : nouveau lien envoyé, l'ancien ne marche plus")
+    r = pre.post(f"/p/{pid}/invitations/{ipins}/annuler"); ok("Annulée" in r.text and "Hôtel des Pins" not in pre.get(f"/p/{pid}").text, "annuler une proposition")
+    ok(TestClient(main.app).get(lien_pins2).status_code == 410, "lien d'une invitation annulée refusé")
+    # « Déjà fait » : le client invite un prestataire puis connecte son standard lui-même
+    d2.post(f"/h/{hd}/inviter-prestataire", data={"email": "marc@presta.test"})
+    lien_deja = re.search(r"/invitation/\S+", mails[-1][2]).group(0)
+    with db.proprio() as c:
+        c.execute("insert into pbx_connexions (hotel_id, nom, hote, client_id, connecte_le) values (%s, 'PBX Dunes', 'dunes.ras.yeastar.com', 'x', now())", (hd,))
+        dirdunes = c.execute("select * from utilisateurs where email = 'dir@dunes.test'").fetchone()
+        main.invitations_devenues_inutiles(c, hd, dirdunes)
+        nd = c.execute("select count(*) n from notifications where utilisateur_id = %s and titre like 'Plus besoin%%'", (marc,)).fetchone()["n"]
+    ok(nd == 1 and "Devenue inutile" in pre.get(f"/p/{pid}/invitations").text and "Accepter quand même" in pre.get(f"/p/{pid}/invitations").text, "invitation devenue inutile, prestataire prévenu")
+    r = pre.get(lien_deja); ok("Déjà fait" in r.text and "a connecté son standard le" in r.text and "Fermer, rien à faire" in r.text and "Accepter quand même" in r.text, "écran d'arrivée : déjà fait")
+    ok("C&#39;est noté" in pre.post(lien_deja + "/fermer").text or "C'est noté" in pre.post(lien_deja + "/fermer").text, "fermer l'invitation devenue inutile")
+    # Retirer un client servi par le standard mutualisé : ses téléphones y sont détachés (essai annulé ensuite)
+    class _Annule(Exception): pass
+    marc_u = {"id": marc, "nom": "Marc", "email": "marc@presta.test"}
+    try:
+        with db.proprio() as c:
+            n = main.fin_acces_prestataire(c, hid, pid, marc_u, par_client=False)
+            reste = c.execute("select count(*) n from postes p join pbx_connexions cx on cx.id = p.connexion_id where p.hotel_id = %s and cx.prestataire_id = %s and p.valable_au is null", (hid, pid)).fetchone()["n"]
+            appels_gardes = c.execute("select count(*) n from appels where hotel_id = %s", (hid,)).fetchone()["n"]
+            ok(n >= 1 and reste == 0 and appels_gardes >= 1, "retirer un client servi par le standard mutualisé : téléphones détachés, appels gardés")
+            raise _Annule
+    except _Annule:
+        pass
+    ok("votre standard mutualisé" in pre.get(f"/p/{pid}").text and "CallPlot ne récupérera plus ses appels" in pre.get(f"/p/{pid}").text, "avertissement avant de retirer un client servi par le standard mutualisé")
+    r = pre.post(f"/p/{pid}/clients/{hd}/retirer", data={}, follow_redirects=False); ok("erreur=" in r.headers["location"], "retirer sans confirmation refusé")
+    r = pre.post(f"/p/{pid}/clients/{hd}/retirer", data={"confirmer": "1"})
+    ok("retiré de vos clients" in r.text and "Hôtel des Dunes" not in r.text.split("retiré de vos clients")[1] and pre.get(f"/h/{hd}/integration").status_code == 403, "retirer un client : accès terminé")
+    with db.proprio() as c:
+        ok(c.execute("select count(*) n from hotels where id = %s", (hd,)).fetchone()["n"] == 1 and c.execute("select count(*) n from notifications where utilisateur_id = %s and titre like '%%a mis fin à son accès%%'", (dirdunes["id"],)).fetchone()["n"] == 1, "l'organisation du client reste, le client est prévenu")
+    r = dir_.post(f"/h/{hid}/acces/{pid}/retirer", data={}, follow_redirects=False); ok("erreur=" in r.headers["location"], "client : retirer sans confirmation refusé")
+    r = dir_.post(f"/h/{hid}/acces/{pid}/retirer", data={"confirmer": "1"})
+    with db.proprio() as c:
+        nm = c.execute("select count(*) n from notifications where utilisateur_id = %s and titre like '%%a mis fin à votre accès%%'", (marc,)).fetchone()["n"]
+        tels_gardes = c.execute("select count(*) n from postes where hotel_id = %s and valable_au is null", (hid,)).fetchone()["n"]
+    ok("n&#39;a plus accès" in r.text and pre.get(f"/h/{hid}/integration").status_code == 403 and nm == 1 and tels_gardes >= 1, "client : retirer son prestataire, ses appels continuent d'être récupérés")
     # 8. Membres, lien magique, mauvais compte
     ok("Presta SAS" in dir_.get(f"/h/{hid}/membres").text, "membres : entreprise listée")
     dir_.post(f"/h/{hid}/acces/{pid}", data={})

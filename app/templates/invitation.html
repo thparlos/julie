@@ -7,13 +7,19 @@
     <p>CallPlot analyse les appels de votre organisation. Vous aurez l'espace de l'organisation avec tous les rôles, et un essai gratuit de 14 jours ; et {{ i.prestataire }} recevra l'accès que vous approuvez. Rien n'est connecté ni importé avant votre accord.</p>
   {% elif i.cible == 'prestataire' %}
     <h1 style="font-size:22px">{{ i.hotel }} vous invite à connecter son standard</h1>
+    {% if deja %}
+    <div class="alerte ok"><span class="pousse"><strong>Déjà fait :</strong> {{ i.hotel }} a connecté son standard le {{ deja.strftime('%d/%m/%Y') }}. Vous n'avez rien à faire.</span></div>
+    <p>Vous pouvez quand même accepter l'accès, par exemple pour aider à nommer les téléphones, ou simplement fermer cette invitation.</p>
+    {% else %}
     <p>Rôle <strong>Intégration</strong> : vous configurez la connexion et les postes, sans accès aux appels ni aux comptes rendus.</p>
+    {% endif %}
   {% else %}
     <h1 style="font-size:22px">Rejoindre {{ i.hotel }} sur CallPlot</h1>
     <p>Rôles : {{ i.roles|roles_fr }}.</p>
   {% endif %}
   <p class="discret">Invitation adressée à {{ i.email }} par {{ i.invite_par_nom or 'un membre de l’organisation' }}.</p>
   {% if not moi %}
+    {% if deja %}<form method="post" action="/invitation/{{ jeton }}/fermer" style="margin-bottom:10px"><button class="btn">Fermer, rien à faire</button></form>{% endif %}
     <div class="ligne"><a class="btn" href="/connexion?suite={{ suite|urlencode }}">Se connecter</a>
       <a class="btn2" href="/inscription?invite=1&suite={{ suite|urlencode }}">Créer mon compte</a></div>
   {% else %}
@@ -25,9 +31,10 @@
         {% endif %}
         <label class="champ">Nom de votre entreprise{% if entreprises %} (facultatif){% endif %}<input type="text" name="nouvelle_entreprise" {{ 'required' if not entreprises }}></label>
       {% endif %}
-      <div class="ligne"><button class="btn">Accepter</button></div>
+      <div class="ligne"><button class="{{ 'btn2' if deja else 'btn' }}">{{ 'Accepter quand même' if deja else 'Accepter' }}</button></div>
     </form>
-    <form method="post" action="/invitation/{{ jeton }}/refuser"><button class="lien-bouton">Refuser</button></form>
+    {% if deja %}<form method="post" action="/invitation/{{ jeton }}/fermer"><button class="btn">Fermer, rien à faire</button></form>
+    {% else %}<form method="post" action="/invitation/{{ jeton }}/refuser"><button class="lien-bouton">Refuser</button></form>{% endif %}
   {% endif %}
 </div></div>
 {% endblock %}

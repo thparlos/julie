@@ -1,0 +1,22 @@
+{% extends "base.html" %}
+{% block burger %}<button class="burger" type="button" aria-label="Ouvrir le menu" onclick="document.querySelector('nav.menu').classList.toggle('ouvert')">☰</button>{% endblock %}
+{% macro lien(url, cle, texte, pastille=0) %}<a href="{{ url }}" class="{{ 'actif' if menu == cle }}"{% if menu == cle %} aria-current="page"{% endif %}>{{ texte }}{% if pastille %}<span class="pastille-menu">{{ pastille if pastille < 100 else '99+' }}</span>{% endif %}</a>{% endmacro %}
+{% block corps %}
+{% set base = '/p/' ~ p.id %}
+<div class="cadre">
+<nav class="menu" aria-label="Menu de l'entreprise">
+  <div class="titre">{{ p.nom }}</div>
+  {{ lien(base, 'clients', 'Mes clients') }}
+  {{ lien(base ~ '/invitations', 'invitations', 'Invitations', p.a_traiter or 0) }}
+  {{ lien('/notifications', 'notifications', 'Notifications', (notifs.non_lues if notifs is defined and notifs else 0)) }}
+  <div class="titre">Gestion</div>
+  {{ lien(base ~ '/entreprise', 'entreprise', 'Mon entreprise') }}
+  {{ lien('/compte', 'profil', 'Mon profil') }}
+  {{ lien('/support', 'support', 'Support') }}
+  <div class="bas">Espace prestataire : vous connectez les standards de vos clients, sans accès à leurs appels sauf s'ils vous donnent le rôle Consultation.</div>
+</nav>
+<main class="page" id="contenu"><div class="contenu">
+{% block contenu %}{% endblock %}
+</div></main>
+</div>
+{% endblock %}

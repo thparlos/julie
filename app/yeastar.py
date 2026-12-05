@@ -6,7 +6,9 @@ from time import time
 
 import httpx
 
-HOTE_RE = r"(?:[a-zA-Z0-9-]+\.)+yeastarcloud\.com"
+# Cloud Edition : xxx.yeastarcloud.com ; Appliance et Software Edition : leur FQDN Yeastar (ex. xxx.ras.yeastar.com),
+# avec l'accès API à distance activé. Seuls les domaines de Yeastar sont acceptés (le serveur n'appelle rien d'autre).
+HOTE_RE = r"(?:[a-zA-Z0-9-]+\.)+(?:yeastarcloud\.com|yeastar\.com)"
 
 # Pour chaque code : ce qui se passe, puis quoi faire, en mots simples. Le code brut reste dans le détail technique.
 MESSAGES = {
@@ -49,7 +51,8 @@ def aide(code) -> str:
 def normaliser_hote(saisie: str) -> str:
     h = re.sub(r"^https?://", "", (saisie or "").strip()).split("/")[0].lower()
     if not re.fullmatch(HOTE_RE, h):
-        raise ErreurYeastar("Adresse du PBX invalide : attendu xxx.yeastarcloud.com")
+        raise ErreurYeastar("Adresse du PBX invalide : attendu xxx.yeastarcloud.com (Cloud Edition) ou le FQDN Yeastar "
+                            "du standard, par exemple xxx.ras.yeastar.com (Appliance ou Software Edition)")
     return h
 
 
