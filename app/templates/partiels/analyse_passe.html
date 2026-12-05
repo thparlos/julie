@@ -1,0 +1,48 @@
+{# Analyser les conversations des appels passés : recherche sur le standard, jauge, puis confirmation.
+   Variables : h, rech (résultat d'une recherche ou None), cx (connexion). #}
+<div class="carte" id="passe">
+  <div class="carte-tete"><h2>Analyser les conversations des appels passés</h2>
+    {% if not h.transcription %}<span class="badge att">Analyse désactivée</span>{% endif %}</div>
+  <p class="discret">Les appels passés avant l'activation de l'analyse ne sont pas transcrits automatiquement. CallPlot demande d'abord au standard quels enregistrements il a encore, vous montre ce qu'il a trouvé, et n'analyse rien sans votre accord.</p>
+  {% if not h.transcription %}
+    <div class="alerte info"><span class="pousse">Activez d'abord l'analyse des conversations dans Organisation : vous pourrez ensuite rechercher les enregistrements des 7, 30 ou 90 derniers jours.</span>
+      <a class="btn2 petit" href="/h/{{ h.id }}/reglages#analyse">Activer l'analyse</a></div>
+  {% elif rech %}
+    {% set j = rech.jauge %}
+    <h3 style="margin:6px 0">Ce que le standard a gardé sur les {{ rech.jours }} derniers jours</h3>
+    <div class="jauge" role="progressbar" aria-valuenow="{{ j.pct }}" aria-valuemin="0" aria-valuemax="100" aria-label="Appels décrochés avec un enregistrement" style="height:14px"><i style="width:{{ j.pct }}%;background:var(--{{ j.classe }}, var(--accent))"></i></div>
+    <p class="discret" style="margin-top:4px"><strong>{{ j.trouves }} appel(s) sur {{ j.decroches }} décroché(s)</strong> ont un enregistrement sur le standard ({{ j.pct }} %).</p>
+    <div class="tuiles">
+      <div class="tuile"><span class="lib">Appels décrochés</span><span class="val" style="font-size:20px">{{ j.decroches }}</span><span class="evo">sur la période, dans CallPlot</span></div>
+      <div class="tuile"><span class="lib">Avec enregistrement</span><span class="val" style="font-size:20px">{{ j.trouves }}</span><span class="evo">{{ rech.fichiers }} fichier(s) à analyser</span></div>
+      <div class="tuile"><span class="lib">Déjà analysés</span><span class="val" style="font-size:20px">{{ j.deja }}</span><span class="evo">ou en cours</span></div>
+      <div class="tuile"><span class="lib">Durée à analyser</span><span class="val" style="font-size:20px">{% if rech.heures < 1 %}{{ [(rech.secondes / 60)|round|int, 1 if rech.secondes else 0]|max }} min{% else %}{{ '%.1f'|format(rech.heures)|replace('.', ',') }} h{% endif %}</span><span class="evo">{% if rech.estimation.cout %}environ {{ '%.2f'|format(rech.estimation.cout)|replace('.', ',') }} € HT{% else %}sans coût supplémentaire{% endif %}</span></div>
+    </div>
+    {% if rech.limite %}<p class="discret">La recherche s'est arrêtée aux enregistrements les plus récents : il y en a peut-être d'autres.</p>{% endif %}
+    {% if rech.hors_historique %}<p class="discret">{{ rech.hors_historique }} autre(s) enregistrement(s) concernent des appels qui ne sont pas encore dans CallPlot : récupérez d'abord l'historique ci-dessus, puis relancez la recherche.</p>{% endif %}
+    {% if rech.appels %}
+      <p>{{ rech.estimation.texte }}</p>
+      {% if not rech.estimation.bloque %}
+      <form method="post" action="/h/{{ h.id }}/integrations/analyser-passe" class="pile">
+        <input type="hidden" name="recherche" value="{{ rech.id }}">
+        <label class="case"><input type="checkbox" name="confirmer" value="oui" required> Je confirme : ces heures seront décomptées de notre formule</label>
+        <div class="ligne"><button class="btn">Analyser ces {{ rech.appels|length }} appel(s)</button><a class="btn3" href="/h/{{ h.id }}/standard#passe">Annuler</a></div>
+      </form>
+      {% endif %}
+    {% elif j.trouves %}
+      <div class="alerte info"><span class="pousse"><strong>Rien de nouveau à analyser.</strong> Les appels enregistrés de cette période sont déjà analysés ou en cours d'analyse.</span></div>
+      <div><a class="btn2" href="/h/{{ h.id }}/standard#passe">Nouvelle recherche</a></div>
+    {% elif not rech.hors_historique %}
+      <div class="alerte att"><span class="pousse"><strong>Aucun enregistrement trouvé sur cette période.</strong> Vérifiez avec votre prestataire{% if cx and cx.prestataire %} ({{ cx.prestataire }}){% endif %} que l'enregistrement des appels est bien activé dans Yeastar et que les fichiers sont conservés assez longtemps. Le <a href="#enregistrement">guide pas à pas</a> lui indique quoi régler.</span></div>
+      <div><a class="btn2" href="/h/{{ h.id }}/standard#passe">Nouvelle recherche</a></div>
+    {% else %}
+      <div><a class="btn2" href="/h/{{ h.id }}/standard#passe">Nouvelle recherche</a></div>
+    {% endif %}
+  {% else %}
+    <form method="post" action="/h/{{ h.id }}/integrations/rechercher-enregistrements" class="ligne">
+      <label class="champ pousse">Période<select name="jours"><option value="7">7 derniers jours</option><option value="30" selected>30 derniers jours</option><option value="90">90 derniers jours</option></select></label>
+      <button class="btn2">Rechercher sur le standard</button>
+    </form>
+    <p class="discret petit-txt">La recherche prend quelques secondes. Rien n'est analysé ni décompté à cette étape.</p>
+  {% endif %}
+</div>

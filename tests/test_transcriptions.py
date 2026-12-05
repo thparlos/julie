@@ -187,6 +187,33 @@ with TestClient(main.app) as app:
     audio.passage()
     ok(demandes["transcriptions"] == n + 1, "sous le plafond : l'analyse reprend")
 
+    # Refus du service (HTTP 400) : motif gardé ; un fichier vide est sauté ; un fichier refusé n'empêche pas les autres
+    refus = httpx.MockTransport(lambda req: httpx.Response(400, json={"error": {"message": "Audio file is too short. Minimum audio length is 0.1 seconds."}}))
+    with httpx.Client(transport=refus) as h_:
+        try:
+            ia.transcrire(WAV("en"), "audio/wav", h_); ok(False, "refus attendu")
+        except ia.ErreurIA as e:
+            ok("HTTP 400" in str(e) and "too short" in str(e) and e.definitif, "refus 400 : motif du service gardé, pas de nouvel essai")
+    import struct
+    vide = b"RIFF" + struct.pack("<I", 36) + b"WAVEfmt " + struct.pack("<IHHIIHH", 16, 1, 1, 8000, 16000, 2, 16) + b"data" + struct.pack("<I", 1600) + b"\0" * 1600
+    ok(audio.duree_audio(vide, "audio/wav", {}) < 1 and audio.duree_audio(WAV("en"), "audio/wav", {"duration": 30}) == 30, "durée lue dans l'en-tête WAV")
+    class ClientMixte(FauxClient):
+        def telecharger(self, rid):
+            return (vide, "audio/wav") if rid == 98 else (WAV("refus") if rid == 99 else WAV("fr"), "audio/wav")
+    def ia_mixte(req):
+        if req.url.path.endswith("/audio/transcriptions") and b"WAVErefus" in req.content:
+            return httpx.Response(400, json={"error": {"message": "Invalid file format."}})
+        return ia_simulee(req)
+    with httpx.Client(transport=httpx.MockTransport(ia_mixte)) as h_, db.proprio() as c:
+        t_ = dict(c.execute("select t.id, t.appel_id, t.hotel_id from traitements_audio t join appels a on a.id = t.appel_id where a.uid = %s", (U["fr"],)).fetchone())
+        n = demandes["transcriptions"]
+        s_ = audio.analyser(ClientMixte(), t_, [{"id": 98}, {"id": 99}, {"id": 2}], h_)
+        ok(demandes["transcriptions"] == n + 1 and "parking" in s_["resume"], "fichier vide sauté, fichier refusé ignoré, le reste analysé")
+        try:
+            audio.analyser(ClientMixte(), t_, [{"id": 99}], h_); ok(False, "refus attendu")
+        except ia.ErreurIA as e:
+            ok("Invalid file format" in str(e), "seul fichier refusé : l'appel passe en échec avec le motif")
+
     # ------------------------------------------------------------------ 5. pages et tableau de bord
     r = app.get(f"/h/{hid}")
     ok("Le client veut modifier la réservation" in r.text and "pas d'enregistrement" in r.text, "colonne Synthèse remplie")

@@ -31,7 +31,9 @@
     {% if sante.archives %}<p class="discret">{{ sante.archives }} ancien(s) standard(s) archivé(s) : leur historique d'appels reste dans le tableau de bord.</p>{% endif %}
   </div>
   {% if info %}<div class="alerte ok">{{ info }}</div>{% endif %}
+  {% if erreur %}<div class="alerte ko">{{ erreur }}</div>{% endif %}
   {% with retour='/h/' ~ h.id ~ '/standard' %}{% include "partiels/historique.html" %}{% endwith %}
+  {% include "partiels/analyse_passe.html" %}
   {% with ouvert=(enreg is defined and enreg) %}{% include "partiels/guide_enregistrement.html" %}{% endwith %}
   <details class="carte">
     <summary style="cursor:pointer"><strong>Changer de standard</strong> <span class="discret">nouveau Yeastar, nouvelle adresse ou autre prestataire</span></summary>
