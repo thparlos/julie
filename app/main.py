@@ -13,6 +13,7 @@ import threading
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from zoneinfo import ZoneInfo
 from urllib.parse import quote
 
 from fastapi import FastAPI, Form, HTTPException, Request
@@ -23,6 +24,7 @@ from fastapi.templating import Jinja2Templates
 import abonnement
 import audio
 import collecte
+import comptes_rendus as cr
 import config
 import db
 import emails
@@ -763,13 +765,138 @@ def export(request: Request, hid: str):
     return page(request, "export.html", moi=moi, **ctx, menu="export")
 
 
+VUES_RAPPORTS = {"analyse": "analyse", "historique": "historique", "automatiques": "automatiques",
+                 "generes": "generes", "documents": "documents"}
+
+
 @app.get("/h/{hid}/rapports", response_class=HTMLResponse)
 @app.get("/h/{hid}/rapports/{vue}", response_class=HTMLResponse)
-def rapports(request: Request, hid: str, vue: str = "analyse", q: str = ""):
-    if vue not in ("analyse", "historique", "documents"):
+def rapports(request: Request, hid: str, vue: str = "analyse", q: str = "", info: str = "", erreur: str = ""):
+    if vue not in VUES_RAPPORTS:
         raise HTTPException(404, "Cette page n'existe pas.")
     moi, ctx = pilotage(request, hid)
-    return page(request, "rapports.html", moi=moi, **ctx, vue=vue, q=q.strip()[:300], menu=vue)
+    donnees = {}
+    with db.proprio() as c:
+        if vue == "automatiques":
+            donnees["programmes"] = c.execute(
+                "select p.*, u.nom auteur, (select count(*) from documents d where d.programme_id = p.id) envoyes "
+                "from comptes_rendus_programmes p left join utilisateurs u on u.id = p.cree_par "
+                "where p.hotel_id = %s order by p.cree_le", (hid,)).fetchall()
+            donnees["frequences"], donnees["periodes_cr"] = cr.FREQUENCES, cr.PERIODES_IMMEDIATES
+        if vue in ("generes", "documents"):
+            donnees["docs"] = c.execute(
+                "select d.id, d.titre, d.cree_le, d.envois, d.programme_id, u.nom auteur, p.nom programme "
+                "from documents d left join utilisateurs u on u.id = d.cree_par "
+                "left join comptes_rendus_programmes p on p.id = d.programme_id "
+                "where d.hotel_id = %s and d.genre = %s order by d.cree_le desc limit 200",
+                (hid, "compte_rendu" if vue == "generes" else "document")).fetchall()
+    return page(request, "rapports.html", moi=moi, **ctx, vue=vue, q=q.strip()[:300], menu=vue, info=info,
+                erreur=erreur, **donnees)
+
+
+def _periode_cr(f, fuseau):
+    """Période choisie dans un formulaire : raccourci, ou « personnalisée » avec dates et heures."""
+    genre = str(f.get("periode") or "semaine")
+    if genre == "perso":
+        try:
+            debut, fin = datetime.fromisoformat(str(f.get("du"))), datetime.fromisoformat(str(f.get("au")))
+        except ValueError:
+            return None
+        if fin <= debut or fin - debut > timedelta(days=400):
+            return None
+        return debut, fin, f"du {debut:%d/%m/%Y} {debut.hour} h{debut:%M} au {fin:%d/%m/%Y} {fin.hour} h{fin:%M}".replace(" h00", " h")
+    return cr.periode(genre, fuseau)
+
+
+@app.post("/h/{hid}/comptes-rendus/programmes")
+async def programmer_compte_rendu(request: Request, hid: str):
+    moi, ctx = pilotage(request, hid)
+    f = await request.form()
+    frequence = str(f.get("frequence") or "")
+    dest = cr.adresses(str(f.get("destinataires") or ""))
+    if frequence not in cr.FREQUENCES or not dest:
+        raise Redirection(f"/h/{hid}/rapports/automatiques?erreur=" + quote("Choisissez une fréquence et au moins une adresse e-mail valide."))
+    nom = str(f.get("nom") or "").strip()[:80] or ("Compte rendu hebdomadaire" if frequence == "hebdo" else "Compte rendu mensuel")
+    fuseau = ctx["h"].get("fuseau") or "Europe/Paris"
+    prochain = cr.prochaine_echeance(frequence, fuseau).replace(tzinfo=ZoneInfo(fuseau))
+    with db.proprio() as c:
+        c.execute("insert into comptes_rendus_programmes (hotel_id, nom, frequence, destinataires, cree_par, prochain) "
+                  "values (%s, %s, %s, %s, %s, %s)", (hid, nom, frequence, dest, moi["id"], prochain))
+    raise Redirection(f"/h/{hid}/rapports/automatiques?info=" + quote(
+        f"« {nom} » programmé : premier envoi le {prochain:%d/%m/%Y à %H h}."))
+
+
+@app.post("/h/{hid}/comptes-rendus/programmes/{pid}/{action}")
+def modifier_programme(request: Request, hid: str, pid: int, action: str):
+    pilotage(request, hid)
+    with db.proprio() as c:
+        if action == "supprimer":
+            c.execute("delete from comptes_rendus_programmes where id = %s and hotel_id = %s", (pid, hid))
+            msg = "Envoi automatique supprimé. Les comptes rendus déjà générés restent disponibles."
+        elif action in ("pause", "reprendre"):
+            c.execute("update comptes_rendus_programmes set actif = %s where id = %s and hotel_id = %s",
+                      (action == "reprendre", pid, hid))
+            msg = "Envoi automatique repris." if action == "reprendre" else "Envoi automatique mis en pause."
+        else:
+            raise HTTPException(404, "Action inconnue.")
+    raise Redirection(f"/h/{hid}/rapports/automatiques?info=" + quote(msg))
+
+
+@app.post("/h/{hid}/comptes-rendus/maintenant")
+async def compte_rendu_maintenant(request: Request, hid: str):
+    moi, ctx = pilotage(request, hid)
+    f = await request.form()
+    per = _periode_cr(f, ctx["h"].get("fuseau") or "Europe/Paris")
+    if not per:
+        raise Redirection(f"/h/{hid}/rapports/automatiques?erreur=" + quote("Période invalide : la fin doit suivre le début."))
+    dest = cr.adresses(str(f.get("destinataires") or ""))
+    with db.proprio() as c:
+        doc = cr.generer(c, hid, *per, cree_par=moi["id"])
+        if dest:
+            cr.envoyer(c, doc, dest, par=moi["nom"] or moi["email"])
+    raise Redirection(f"/h/{hid}/documents/{doc['id']}?info=" + quote(
+        f"Compte rendu généré et envoyé à {', '.join(dest)}." if dest else "Compte rendu généré."))
+
+
+def _document(c, hid, did):
+    d = c.execute("select d.*, u.nom auteur from documents d left join utilisateurs u on u.id = d.cree_par "
+                  "where d.id = %s and d.hotel_id = %s", (did, hid)).fetchone()
+    if not d:
+        raise HTTPException(404, "Document introuvable.")
+    return d
+
+
+@app.get("/h/{hid}/documents/{did}", response_class=HTMLResponse)
+def voir_document(request: Request, hid: str, did: int, info: str = "", erreur: str = ""):
+    moi, ctx = pilotage(request, hid)
+    with db.proprio() as c:
+        d = _document(c, hid, did)
+    return page(request, "compte_rendu.html", moi=moi, **ctx, doc=d, c=d["contenu"], info=info, erreur=erreur,
+                menu="generes" if d["genre"] == "compte_rendu" else "documents")
+
+
+@app.get("/h/{hid}/documents/{did}/pdf")
+def pdf_document(request: Request, hid: str, did: int):
+    pilotage(request, hid)
+    with db.proprio() as c:
+        d = _document(c, hid, did)
+    return Response(cr.pdf(d["contenu"]), media_type="application/pdf",
+                    headers={"Content-Disposition": f'attachment; filename="{cr.nom_fichier(d)}"'})
+
+
+@app.post("/h/{hid}/documents/{did}/envoyer")
+async def envoyer_document(request: Request, hid: str, did: int):
+    moi, ctx = pilotage(request, hid)
+    f = await request.form()
+    dest = cr.adresses(str(f.get("destinataires") or ""))
+    retour = str(f.get("retour") or f"/h/{hid}/documents/{did}")
+    retour = retour if retour.startswith(f"/h/{hid}/") else f"/h/{hid}/documents/{did}"
+    sep = "&" if "?" in retour else "?"
+    if not dest:
+        raise Redirection(f"{retour}{sep}erreur=" + quote("Indiquez au moins une adresse e-mail valide."))
+    with db.proprio() as c:
+        cr.envoyer(c, _document(c, hid, did), dest, par=moi["nom"] or moi["email"])
+    raise Redirection(f"{retour}{sep}info=" + quote(f"Envoyé par e-mail à {', '.join(dest)}."))
 
 
 # ----------------------------------------------------------------- abonnement (paiement simulé)

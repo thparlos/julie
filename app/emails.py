@@ -67,7 +67,7 @@ def _html(sujet: str, texte: str, bouton: str | None) -> str:
         'E-mail automatique envoyé par CallPlot. Merci de ne pas y répondre.</p></td></tr></table></body></html>')
 
 
-def composer(destinataire: str, sujet: str, texte: str, bouton: str | None = None) -> EmailMessage:
+def composer(destinataire: str, sujet: str, texte: str, bouton: str | None = None, pieces=None) -> EmailMessage:
     nom, adresse = _expediteur()
     msg = EmailMessage()
     msg["From"] = formataddr((nom, adresse))
@@ -78,6 +78,9 @@ def composer(destinataire: str, sujet: str, texte: str, bouton: str | None = Non
     msg["Auto-Submitted"] = "auto-generated"
     msg.set_content(texte.rstrip() + "\n\n-- \nCallPlot · " + config.URL + "\n")
     msg.add_alternative(_html(sujet, texte, bouton), subtype="html")
+    for nom, contenu, mime in pieces or []:          # pièces jointes : (nom, octets, type MIME)
+        principal, _, sous = mime.partition("/")
+        msg.add_attachment(contenu, maintype=principal, subtype=sous, filename=nom)
     return msg
 
 
@@ -104,12 +107,12 @@ def _envoyer_maintenant(msg: EmailMessage) -> None:
         log.exception("Échec de l'envoi de l'e-mail à %s — %s", msg["To"], msg["Subject"])
 
 
-def envoyer(destinataire: str, sujet: str, texte: str, bouton: str | None = None) -> None:
+def envoyer(destinataire: str, sujet: str, texte: str, bouton: str | None = None, pieces=None) -> None:
     """Envoie un e-mail. `bouton` : libellé du bouton qui reprend le premier lien de la plateforme du texte."""
     if not config.SMTP_HOTE:
         log.warning("SMTP non configuré : e-mail non envoyé à %s — %s\n%s", destinataire, sujet, texte)
         return
-    msg = composer(destinataire, sujet, texte, bouton)
+    msg = composer(destinataire, sujet, texte, bouton, pieces)
     threading.Thread(target=_envoyer_maintenant, args=(msg,), daemon=True, name="email").start()
 
 

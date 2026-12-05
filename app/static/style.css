@@ -258,3 +258,11 @@ form.en-ligne{display:inline}
 .liste-notifs a:not(.non-lue) strong{font-weight:500}
 .detail-tech{margin-top:6px;font-size:12.5px;color:var(--gris,#5b6b68)}
 .detail-tech summary{cursor:pointer}
+/* Comptes rendus */
+.grille-form{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));gap:12px 16px;align-items:end;margin:8px 0}
+.perso-dates{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.perso-dates[hidden]{display:none}
+.cr-points li{margin:4px 0}
+.cr-actions{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+summary.btn3,summary.btn2{list-style:none;display:inline-flex;align-items:center}
+summary.btn3::-webkit-details-marker{display:none}

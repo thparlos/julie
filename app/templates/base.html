@@ -65,5 +65,15 @@
 {% endif %}
 {% block corps %}{% endblock %}
 {% block pied %}{% if not moi %}<footer class="pub-pied"><span>© 2026 CallPlot · callplot.io</span><a href="/mentions">Mentions légales</a><a href="/mentions#confidentialite">Confidentialité</a><a href="/mentions#cgu">Conditions d'utilisation</a><a href="/support">Support</a></footer>{% endif %}{% endblock %}
+<script>
+/* Période « Personnalisée » : affiche les champs date et heure à côté du choix de période */
+document.querySelectorAll('select[data-perso]').forEach(function (sel) {
+  var bloc = sel.form && sel.form.querySelector('.perso-dates');
+  if (!bloc) return;
+  var maj = function () { var p = sel.value === 'perso'; bloc.hidden = !p;
+    bloc.querySelectorAll('input').forEach(function (i) { i.required = p; }); };
+  sel.addEventListener('change', maj); maj();
+});
+</script>
 </body>
 </html>

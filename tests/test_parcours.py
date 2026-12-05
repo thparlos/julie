@@ -9,7 +9,7 @@ sys.path.insert(0, str(__import__("pathlib").Path(__file__).resolve().parents[1]
 import logging
 mails = []
 import emails
-emails.envoyer = lambda to, sujet, texte, bouton=None: mails.append((to, sujet, texte))
+emails.envoyer = lambda to, sujet, texte, bouton=None, pieces=None: mails.append((to, sujet, texte, pieces))
 import yeastar, collecte
 VraiClient = yeastar.Client
 
@@ -347,6 +347,44 @@ with TestClient(main.app) as app:
         a2 = c.execute("select archive_le, secret_chiffre from pbx_connexions where id = %s", (cx2,)).fetchone()
     ok(a2["archive_le"] is not None and a2["secret_chiffre"] is None, "ancien standard propre archivé, clés effacées")
     ok("ancien(s) standard(s) archivé(s)" in dir_.get(f"/h/{hid}/standard").text, "standards archivés signalés")
+    # Comptes rendus automatiques
+    import comptes_rendus as cr
+    from datetime import datetime as _dt
+    d, f, lib = cr.periode("semaine", "Europe/Paris", _dt(2026, 12, 9, 10, 0))
+    ok((d, f) == (_dt(2026, 11, 30), _dt(2026, 12, 7)), f"semaine précédente : du lundi au lundi ({lib})")
+    d, f, lib = cr.periode("mois", "Europe/Paris", _dt(2026, 12, 1, 7, 0))
+    ok((d, f, lib) == (_dt(2026, 11, 1), _dt(2026, 12, 1), "novembre 2026"), "mois précédent")
+    ok(cr.prochaine_echeance("hebdo", "Europe/Paris", _dt(2026, 12, 9, 10)) == _dt(2026, 12, 14, 7), "prochain envoi hebdo : lundi 7 h")
+    ok(cr.prochaine_echeance("mensuel", "Europe/Paris", _dt(2026, 12, 1, 6)) == _dt(2026, 12, 1, 7), "prochain envoi mensuel : le 1er à 7 h")
+    ok("Comptes rendus automatiques" in dir_.get(f"/h/{hid}/rapports/automatiques").text, "page Comptes rendus automatiques")
+    dir_.post(f"/h/{hid}/comptes-rendus/programmes", data={"nom": "Point hebdo", "frequence": "hebdo", "destinataires": "direction@hotel.test, pas-une-adresse"})
+    with db.proprio() as c: prog = c.execute("select * from comptes_rendus_programmes where hotel_id = %s", (hid,)).fetchone()
+    ok(prog and list(prog["destinataires"]) == ["direction@hotel.test"] and prog["actif"], "envoi hebdo programmé, adresses invalides écartées")
+    n0 = len(mails)
+    r = dir_.post(f"/h/{hid}/comptes-rendus/maintenant", data={"periode": "perso", "du": "2026-12-04T00:00", "au": "2026-12-05T00:00", "destinataires": "claire@hotel.test"}, follow_redirects=False)
+    ok(r.status_code == 303 and "/documents/" in r.headers["location"], "compte rendu ponctuel sur une période personnalisée")
+    doc_url = r.headers["location"].split("?")[0]
+    envoi = mails[n0:]
+    ok(len(envoi) == 1 and envoi[0][3] and envoi[0][3][0][1][:4] == b"%PDF" and "Compte rendu" in envoi[0][1], "compte rendu envoyé par e-mail avec le PDF en pièce jointe")
+    r = dir_.get(doc_url); ok("Chiffres clés" in r.text and "Appels reçus" in r.text and "Points d'attention" in r.text and "du 04/12/2026 0 h au 05/12/2026 0 h" in r.text, "compte rendu consultable en ligne")
+    with db.proprio() as c: contenu = c.execute("select contenu from documents where id = %s", (int(doc_url.rsplit("/", 1)[1]),)).fetchone()["contenu"]
+    ok(contenu["tuiles"][0]["valeur"] >= 1, f"compte rendu calculé sur les vrais appels ({contenu['tuiles'][0]['valeur']} reçus)")
+    r = dir_.get(doc_url + "/pdf"); ok(r.headers["content-type"] == "application/pdf" and r.content[:4] == b"%PDF", "téléchargement en PDF")
+    dir_.post(doc_url + "/envoyer", data={"destinataires": "associe@hotel.test"})
+    ok(mails[-1][0] == "associe@hotel.test" and mails[-1][3], "bouton Envoyer par e-mail")
+    ok("Envoyer par e-mail" in dir_.get(f"/h/{hid}/rapports/generes").text, "onglet Comptes rendus générés")
+    ok(pre.get(doc_url, follow_redirects=False).status_code in (303, 403), "le prestataire Intégration n'accède pas aux comptes rendus")
+    with db.proprio() as c: c.execute("update comptes_rendus_programmes set prochain = now() - interval '1 minute' where id = %s", (prog["id"],))
+    n0 = len(mails)
+    ok(cr.echeances() == 1 and mails[n0][0] == "direction@hotel.test", "envoi automatique à l'échéance")
+    with db.proprio() as c:
+        p2 = c.execute("select prochain from comptes_rendus_programmes where id = %s", (prog["id"],)).fetchone()["prochain"]
+        nb = c.execute("select count(*) n from documents where programme_id = %s", (prog["id"],)).fetchone()["n"]
+        nt = c.execute("select count(*) n from notifications where hotel_id = %s and titre like 'Compte rendu envoyé%%'", (hid,)).fetchone()["n"]
+    ok(nb == 1 and nt >= 1 and p2 > __import__("datetime").datetime.now(__import__("datetime").timezone.utc), "compte rendu rangé, notification, prochaine échéance planifiée")
+    ok(cr.echeances() == 0, "pas de double envoi")
+    dir_.post(f"/h/{hid}/comptes-rendus/programmes/{prog['id']}/supprimer")
+    with db.proprio() as c: ok(c.execute("select count(*) n from documents where programme_id is null and hotel_id = %s", (hid,)).fetchone()["n"] >= 2, "envoi supprimé, comptes rendus gardés")
     r = pre.get("/"); ok(r.url.path == f"/h/{hp}" and "Espace prestataire" not in r.text, "prestataire qui est aussi client : agit comme un client")
 # Jeton Yeastar : un seul, réutilisé (même après redémarrage), libéré à la fin ; erreurs lisibles
 import httpx

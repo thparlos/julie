@@ -324,6 +324,13 @@ def boucle(arret: threading.Event):
                          r["traites"], r["absents"], r["erreurs"])
         except Exception:                                # noqa: BLE001
             log.exception("Analyse des conversations en échec")
+        try:
+            import comptes_rendus
+            n = comptes_rendus.echeances()
+            if n:
+                log.info("Comptes rendus automatiques : %s envoyé(s)", n)
+        except Exception:                                # noqa: BLE001
+            log.exception("Comptes rendus automatiques en échec")
         if time.time() - dernier_calcul >= config.STATS_INTERVALLE - 5:
             precalculer()
             dernier_calcul = time.time()
