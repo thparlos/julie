@@ -18,6 +18,7 @@ import time
 import config
 import db
 import securite
+import telephones
 import yeastar
 
 log = logging.getLogger("julie.collecte")
@@ -118,10 +119,12 @@ def _poste(conn, cx, hotel_id, num, nom):
         return r["id"], r["service_id"]
     # PBX propre : un nouveau poste est ajouté (sans service). PBX mutualisé : jamais.
     if cx["hotel_id"] and re.fullmatch(r"\d{2,6}", num):
-        r = conn.execute("insert into postes (connexion_id, hotel_id, numero, nom_yeastar, detecte_le) "
-                         "values (%s, %s, %s, %s, now()) on conflict do nothing returning id",
-                         (cx["id"], hotel_id, num, nom)).fetchone()
-        return (r["id"] if r else None), None
+        # affiché sous son nom dans le standard, que l'organisation peut changer ensuite
+        sid = telephones.service_pour(conn, hotel_id, telephones.nom_par_defaut(num, nom))
+        r = conn.execute("insert into postes (connexion_id, hotel_id, numero, nom_yeastar, service_id, detecte_le) "
+                         "values (%s, %s, %s, %s, %s, now()) on conflict do nothing returning id",
+                         (cx["id"], hotel_id, num, nom, sid)).fetchone()
+        return (r["id"], sid) if r else (None, None)
     return None, None
 
 

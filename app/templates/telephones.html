@@ -1,37 +1,27 @@
 {% extends "hotel_base.html" %}
-{% block titre %}Téléphones et services{% endblock %}
+{% block titre %}Téléphones{% endblock %}
 {% block contenu %}
-<div class="entete"><div class="t"><h1>Téléphones et services</h1><p class="question">Donnez un nom parlant à chaque téléphone et rangez-le dans un service : c'est ce que vous verrez dans le tableau de bord.</p></div>
+<div class="entete"><div class="t"><h1>Téléphones</h1><p class="question">Le nom sous lequel chaque téléphone apparaît dans les statistiques et les comptes rendus.</p></div>
   <a class="btn3" href="/h/{{ h.id }}/{{ 'standard' if 'administration' in roles else 'integration' }}">Retour aux intégrations</a></div>
 {% if info %}<div class="alerte ok">{{ info }}</div>{% endif %}
-<div class="grille2" style="grid-template-columns:minmax(0,2fr) minmax(0,1fr)">
 <form method="post" action="/h/{{ h.id }}/telephones" class="carte plat">
-  <div style="padding:16px 20px" class="pile"><h2>Téléphones du standard</h2>
-    <p class="discret">Le nom saisi dans Yeastar n'est pas toujours parlant (« test », « SIP 3 »…). Choisissez ici le nom affiché, par exemple « Poste de l'accueil », et le service auquel il appartient, par exemple « {{ exemple_service }} ». Le nom Yeastar reste visible en petit.</p></div>
+  <div style="padding:16px 20px" class="pile" >
+    <p>Par défaut, nous affichons le nom de chaque poste tel qu'il est dans votre standard. Renommez-le si ce nom n'est pas parlant (« test » peut devenir « Réception »), ou <strong>regroupez plusieurs postes en leur donnant le même nom</strong> : leurs appels seront comptés ensemble.</p>
+    <p class="discret">Videz un champ pour revenir au nom du standard. Un nom qui n'est plus utilisé disparaît tout seul ; l'historique des appels suit les nouveaux noms.</p>
+  </div>
   {% if postes %}
-  <div class="tableau"><table class="stack"><thead><tr><th>Poste</th><th>Nom affiché</th><th>Service</th></tr></thead><tbody>
+  <datalist id="noms">{% for s in services %}<option value="{{ s }}">{% endfor %}</datalist>
+  <div class="tableau"><table class="stack"><thead><tr><th>Poste</th><th>Nom dans le standard</th><th>Nom affiché dans CallPlot</th></tr></thead><tbody>
   {% for p in postes %}
-    <tr><td><strong>{{ p.numero }}</strong>{% if p.nom_yeastar %}<br><span class="discret" style="font-size:12px">Yeastar : {{ p.nom_yeastar }}</span>{% endif %}</td>
-      <td><input type="text" name="libelle_{{ p.id }}" value="{{ p.libelle or '' }}" placeholder="{{ p.nom_yeastar or 'Ex. Poste de l’accueil' }}" aria-label="Nom affiché du poste {{ p.numero }}"></td>
-      <td><select name="service_{{ p.id }}" aria-label="Service du poste {{ p.numero }}"><option value="">À choisir</option>
-        {% for s in services %}<option value="{{ s.id }}"{% if s.id == p.service_id %} selected{% endif %}>{{ s.nom }}</option>{% endfor %}</select></td></tr>
+    <tr><td><strong>{{ p.numero }}</strong></td><td class="discret">{{ p.nom_yeastar or '—' }}</td>
+      <td><input type="text" name="nom_{{ p.id }}" value="{{ p.service or p.defaut }}" placeholder="{{ p.defaut }}" list="noms" aria-label="Nom affiché du poste {{ p.numero }}"></td></tr>
   {% endfor %}
   </tbody></table></div>
-  <div style="padding:14px 20px" class="ligne"><button class="btn">Enregistrer les téléphones</button>
-    {% if cx %}<a class="btn3" href="/h/{{ h.id }}/integration?etape=4&cx={{ cx.id }}">Ajouter ou retirer des téléphones du standard</a>{% endif %}</div>
+  <div style="padding:14px 20px" class="ligne"><button class="btn">Enregistrer les noms</button>
+    {% if cx %}<a class="btn3" href="/h/{{ h.id }}/integration?etape=4&cx={{ cx.id }}">Ajouter ou retirer des postes du standard</a>{% endif %}</div>
   {% else %}
   <div class="vide"><div class="rond">☎</div><p class="discret">Aucun téléphone pour l'instant : ils apparaissent une fois le standard connecté.</p>
     <a class="btn2" href="/h/{{ h.id }}/{{ 'standard' if 'administration' in roles else 'integration' }}">Connecter le standard</a></div>
   {% endif %}
 </form>
-<form method="post" action="/h/{{ h.id }}/services" class="carte">
-  <h2>Services</h2>
-  <p class="discret">Les mots de votre organisation. Les statistiques sont présentées service par service.</p>
-  {% for s in services %}
-  <label class="champ">Service n° {{ loop.index }}<input type="text" name="nom_{{ s.id }}" value="{{ s.nom }}" aria-label="Nom du service {{ s.nom }}"></label>
-  {% endfor %}
-  <label class="champ">Ajouter un service<input type="text" name="nouveau" placeholder="Ex. Accueil, Comptabilité, Petite enfance…"></label>
-  <div><button class="btn2">Enregistrer les services</button></div>
-</form>
-</div>
 {% endblock %}

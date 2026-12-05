@@ -5,7 +5,7 @@
 {% if seul_integ %}<div class="alerte att">Rôle <strong>Intégration</strong> sur cette organisation : vous configurez la connexion et nommez les postes. Les appels et les statistiques restent réservés à l'organisation.</div>{% endif %}
 {% set q = ('&cx=' ~ cx.id) if cx else '' %}
 <ol class="etapes">
-  {% for n, lib in [(1,'Standard'),(2,'Autorisation'),(3,'Vérification'),(4,'Téléphones et services'),(5,'Terminé')] %}
+  {% for n, lib in [(1,'Standard'),(2,'Autorisation'),(3,'Vérification'),(4,'Téléphones'),(5,'Terminé')] %}
   <li class="{{ 'cours' if n == etape else ('fait' if n < etape else '') }}">{{ n }}. {{ lib }}</li>
   {% endfor %}
 </ol>
@@ -58,10 +58,10 @@
   <div class="ligne"><a class="btn2" href="?etape=2{{ q }}">Retour</a><a class="btn2" href="?etape=3{{ q }}">Revérifier</a>
     {% if controles|rejectattr('ok')|rejectattr('facultatif')|list|length == 0 %}<a class="btn" href="?etape=4{{ q }}">Continuer</a>{% endif %}</div>
 {% elif etape == 4 %}
-  <h2>{{ 'Choisissez les numéros et les postes de cette organisation' if mutualise else 'Associez chaque téléphone à un service' }}</h2>
+  <h2>{{ 'Choisissez les numéros et les postes de cette organisation' if mutualise else 'Vérifiez le nom de chaque téléphone' }}</h2>
   <p class="discret">{% if mutualise %}CallPlot n'importera pour {{ h.nom }} que les appels des numéros et postes cochés. Les autres ne sont jamais récupérés. Ceux déjà attribués à un autre client sont grisés.
-  {% else %}Voici tous les téléphones trouvés sur le standard, avec le nom saisi par le prestataire. Rangez chacun dans un service : les statistiques seront présentées service par service.{% endif %}</p>
-  <p class="discret">Par exemple, le poste de l'accueil va dans « {{ exemple_service }} ». Les noms des téléphones et des services se changent ensuite à tout moment dans « Téléphones et services ».</p>
+  {% else %}Voici tous les téléphones trouvés sur le standard. Par défaut, chacun apparaîtra dans les statistiques sous son nom dans le standard.{% endif %}</p>
+  <p class="discret">Renommez un téléphone si son nom n'est pas parlant (« test » peut devenir « Réception »), ou donnez le même nom à plusieurs postes pour les regrouper. Ces noms se changent à tout moment dans « Téléphones ».</p>
   {% if erreur_pbx %}<div class="alerte ko">{{ erreur_pbx }}</div>{% endif %}
   <form method="post" action="/h/{{ h.id }}/integration/postes" class="carte" style="padding:0;border:0">
     <input type="hidden" name="cx" value="{{ cx.id }}">
@@ -76,26 +76,25 @@
     <label class="champ">Autres numéros de cette organisation (séparés par des virgules)<input type="text" name="numeros_manuels" placeholder="+33493000000"></label>
     {% endif %}
     <h3>Postes</h3>
-    <div class="tableau"><table><thead><tr>{% if mutualise %}<th>Inclure</th>{% endif %}<th>Poste</th><th>Nom du téléphone</th><th>Service</th></tr></thead><tbody>
+    <div class="tableau"><table><thead><tr>{% if mutualise %}<th>Inclure</th>{% endif %}<th>Poste</th><th>Nom dans le standard</th><th>Nom affiché dans CallPlot</th></tr></thead><tbody>
       {% for p in postes %}
       <tr class="{{ 'pris' if p.pris }}">
         {% if mutualise %}<td><input type="checkbox" name="poste_{{ p.numero }}" aria-label="Inclure le poste {{ p.numero }}" {{ 'checked' if p.coche }} {{ 'disabled' if p.pris }}></td>
         {% else %}<input type="hidden" name="poste_{{ p.numero }}" value="1">{% endif %}
         <td>{{ p.numero }}<input type="hidden" name="nom_{{ p.numero }}" value="{{ p.nom }}"></td><td>{{ p.nom or '—' }}{% if p.pris %}<br><span class="discret">Attribué à un autre client</span>{% endif %}</td>
-        <td>{% if not p.pris %}<select name="service_{{ p.numero }}" aria-label="Service du poste {{ p.numero }}"><option value="">À choisir</option>
-          {% for s in services %}<option {{ 'selected' if s == p.service }}>{{ s }}</option>{% endfor %}</select>{% endif %}</td></tr>
+        <td>{% if not p.pris %}<input type="text" name="service_{{ p.numero }}" value="{{ p.service or p.defaut }}" list="noms" aria-label="Nom affiché du poste {{ p.numero }}">{% endif %}</td></tr>
       {% else %}<tr><td colspan="4" class="discret">Aucun poste trouvé sur le PBX.</td></tr>{% endfor %}
     </tbody></table></div>
-    <label class="champ">Ajouter un service (facultatif)<input type="text" name="nouveau_service" placeholder="ex. Comptabilité, Petite enfance, Bar…"></label>
+    <datalist id="noms">{% for s in services %}<option value="{{ s }}">{% endfor %}</datalist>
     <div class="ligne"><a class="btn2" href="?etape=3{{ q }}">Retour</a><button class="btn">Enregistrer les associations</button></div>
   </form>
 {% elif etape == 5 %}
   {% set sans = associations|selectattr('service', 'none')|list %}
   <div class="carte-tete"><h2>Standard connecté · {{ h.nom }}</h2><span class="badge ok">Connecté</span></div>
   {% if change %}<div class="alerte info"><span class="pousse"><strong>L'ancien standard est archivé.</strong> Il n'est plus lu ; son historique d'appels reste dans le tableau de bord. Seuls les nouveaux appels viennent désormais de ce standard.</span></div>{% endif %}
-  <p>Les associations sont enregistrées. Les appels sont récupérés toutes les 5 minutes : les premiers apparaissent dans le tableau de bord d'ici quelques minutes.</p>
-  {% if sans %}<div class="alerte att"><span class="pousse"><strong>{{ sans|length }} téléphone(s) sans service.</strong> Leurs appels sont comptés, mais n'apparaissent dans aucun service tant qu'ils ne sont pas associés.</span><a class="btn2 petit" href="?etape=4{{ q }}">Les associer</a></div>{% endif %}
-  <div class="tableau"><table class="stack"><thead><tr><th>Poste</th><th>Nom du téléphone</th><th>Service</th></tr></thead><tbody>
+  <p>Les téléphones sont enregistrés. Les appels sont récupérés toutes les 5 minutes : les premiers apparaissent dans le tableau de bord d'ici quelques minutes.</p>
+  {% if sans %}<div class="alerte att"><span class="pousse"><strong>{{ sans|length }} téléphone(s) sans nom affiché.</strong></span><a class="btn2 petit" href="/h/{{ h.id }}/telephones">Les nommer</a></div>{% endif %}
+  <div class="tableau"><table class="stack"><thead><tr><th>Poste</th><th>Nom dans le standard</th><th>Nom affiché</th></tr></thead><tbody>
     {% for a in associations %}<tr><td>{{ a.numero }}</td><td>{{ a.nom_yeastar or '—' }}</td><td>{% if a.service %}<strong>{{ a.service }}</strong>{% else %}<span class="badge att">À choisir</span>{% endif %}</td></tr>
     {% else %}<tr><td colspan="3" class="discret">Aucun téléphone retenu.</td></tr>{% endfor %}
   </tbody></table></div>
@@ -105,7 +104,7 @@
     <div class="etape fait"><span class="num">✓</span><strong>Standard connecté</strong><span class="discret">CallPlot lit les appels du standard, jamais les numéros des appelants en clair.</span></div>
     <div class="etape"><span class="num">2</span><strong>Passer un appel test</strong><span class="discret">Appelez votre numéro et faites-vous transférer : l'appel apparaît dans le journal sous 5 minutes.{% if derniere and derniere.fin %} Dernière récupération : {{ derniere.fin.strftime('%d/%m à %H:%M') }}.{% endif %}</span></div>
     {% if 'consultation' in roles %}
-    <div class="etape"><span class="num">3</span><strong>Suivre l'activité</strong><span class="discret">Vue d'ensemble, téléphonie et transferts, service par service.</span></div>
+    <div class="etape"><span class="num">3</span><strong>Suivre l'activité</strong><span class="discret">Vue d'ensemble, téléphonie et transferts, téléphone par téléphone.</span></div>
     {% else %}
     <div class="etape"><span class="num">3</span><strong>Le client est prévenu</strong><span class="discret">Les administrateurs de {{ h.nom }} ont reçu un e-mail. Vous n'avez pas accès à leurs appels.</span></div>
     {% endif %}
@@ -113,7 +112,7 @@
   <div class="ligne">
     {% if 'consultation' in roles %}<a class="btn" href="/h/{{ h.id }}">Voir le tableau de bord</a><a class="btn2" href="/h/{{ h.id }}/journal">Ouvrir le journal d'appels</a>
     {% elif mes_prestas %}<a class="btn" href="/p/{{ mes_prestas[0].id }}">Retour à mes clients</a>{% endif %}
-    <a class="btn3" href="/h/{{ h.id }}/telephones">Nommer les téléphones et les services</a>
+    <a class="btn3" href="/h/{{ h.id }}/telephones">Renommer ou regrouper les téléphones</a>
   </div>
 {% endif %}
 </div>

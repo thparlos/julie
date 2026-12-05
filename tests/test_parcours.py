@@ -85,17 +85,25 @@ with TestClient(main.app) as app:
     with db.proprio() as c: marc = c.execute("select id from utilisateurs where email='marc@presta.test'").fetchone()["id"]
     ok(main.indicateurs.appels(marc, hid) == [], "prestataire Intégration seul : 0 appel visible (RLS)")
     ok(dir_.get(f"/p/{pid}").status_code == 403, "directrice n'accède pas à l'espace prestataire")
-    r = dir_.get(f"/h/{hid}/telephones"); ok("Téléphones et services" in r.text and "libelle_" in r.text, "page Téléphones et services")
+    r = dir_.get(f"/h/{hid}/telephones"); ok("Nom affiché dans CallPlot" in r.text and "nom_" in r.text and "tel qu'il est dans votre standard" in r.text, "page Téléphones : nom du standard par défaut")
     with db.proprio() as c:
-        p201 = c.execute("select id from postes where hotel_id = %s and numero = '201'", (hid,)).fetchone()["id"]
-        srv = {x["nom"]: x["id"] for x in c.execute("select id, nom from services where hotel_id = %s", (hid,))}
-    dir_.post(f"/h/{hid}/telephones", data={f"libelle_{p201}": "Poste de l'accueil", f"service_{p201}": str(srv["Réception"])})
-    with db.proprio() as c: ok(c.execute("select libelle from postes where id = %s", (p201,)).fetchone()["libelle"] == "Poste de l'accueil", "nom parlant d'un téléphone enregistré")
+        pz = {x["numero"]: x["id"] for x in c.execute("select id, numero from postes where hotel_id = %s and valable_au is null", (hid,))}
+    p201 = pz["201"]; autre = next(v for k, v in pz.items() if k != "201")
+    dir_.post(f"/h/{hid}/telephones", data={f"nom_{p201}": "Accueil principal", f"nom_{autre}": "Accueil principal"})
+    with db.proprio() as c:
+        g = c.execute("select count(distinct service_id) n, min(s.nom) nom from postes p join services s on s.id = p.service_id where p.id = any(%s)", ([p201, autre],)).fetchone()
+        orph = c.execute("select count(*) n from services s where hotel_id = %s and not exists (select 1 from postes where service_id = s.id) and not exists (select 1 from etapes where service_id = s.id)", (hid,)).fetchone()["n"]
+    ok(g["n"] == 1 and g["nom"] == "Accueil principal", "deux téléphones regroupés sous un même nom")
+    ok(orph == 0, "les noms qui ne servent plus disparaissent")
+    dir_.post(f"/h/{hid}/telephones", data={f"nom_{p201}": "", f"nom_{autre}": "Accueil principal"})
+    with db.proprio() as c:
+        n = c.execute("select s.nom, p.nom_yeastar, p.numero from postes p join services s on s.id = p.service_id where p.id = %s", (p201,)).fetchone()
+    ok(n["nom"] == main.tel.nom_par_defaut(n["numero"], n["nom_yeastar"]), f"champ vide : retour au nom du standard ({n['nom']})")
     ok(pre.get(f"/h/{hid}/telephones").status_code == 200, "le prestataire (Intégration) gère aussi les téléphones")
     r = dir_.get("/support"); ok("Aide et support" in r.text and "Vue d&#39;ensemble" in r.text, "page Support avec le menu latéral")
     ok("Aide et support" in TestClient(main.app).get("/support").text, "page Support publique")
     r = dir_.get(f"/h/{hid}/integration?etape=4")
-    ok("Associez chaque téléphone" in r.text and "poste_201" in r.text and "poste_301" not in r.text, "client : associe ses propres téléphones du PBX mutualisé, sans voir ceux des autres")
+    ok("Vérifiez le nom de chaque téléphone" in r.text and "poste_201" in r.text and "poste_301" not in r.text, "client : associe ses propres téléphones du PBX mutualisé, sans voir ceux des autres")
     r = dir_.post(f"/h/{hid}/integration/postes", data={"cx": cx, "poste_201": "1", "poste_230": "1", "poste_301": "1", "service_201": "Réception", "service_230": "Restaurant", "service_301": "Spa"})
     with db.proprio() as c:
         att = {x["numero"]: x["nom"] for x in c.execute("select p.numero, s.nom from postes p left join services s on s.id = p.service_id where p.hotel_id = %s", (hid,))}
@@ -168,13 +176,7 @@ with TestClient(main.app) as app:
     ok("essai gratuit de 14 jours" in mails[-1][2] and "CallPlot" in mails[-1][1], "e-mail de bienvenue CallPlot avec l'essai")
     r = anonyme.get(f"/h/{hc}"); ok("Essai gratuit · J-14" in r.text and "pas encore connecté" in r.text, "badge d'essai dans l'en-tête")
     with db.proprio() as c:
-        sv = [x["nom"] for x in c.execute("select nom from services where hotel_id = %s", (hc,))]
-        ok(main.services_hotel(c, hc) == ["Accueil", "Comptabilité", "Social", "Juridique"], "services proposés selon l'activité")
-        sid = c.execute("select id from services where hotel_id = %s and nom = 'Social'", (hc,)).fetchone()["id"]
-    r = anonyme.post(f"/h/{hc}/services", data={f"nom_{sid}": "Paie", "nouveau": "Fiscalité"}, follow_redirects=False)
-    with db.proprio() as c:
-        sv = {x["nom"] for x in c.execute("select nom from services where hotel_id = %s", (hc,))}
-    ok({"Paie", "Fiscalité"} <= sv and "Social" not in sv, "services renommés et ajoutés par le client")
+        ok(main.services_hotel(c, hc) == [], "aucun service pré-rempli : l'activité est une simple information")
     anonyme.post(f"/h/{hc}/organisation", data={"nom": "Cabinet Martin & Associés", "type_activite": "comptabilite", "siret": "44306184100047", "adresse": "1 rue de la Paix"})
     ok(main.hotel(hc)["nom"] == "Cabinet Martin & Associés" and main.hotel(hc)["adresse"] == "1 rue de la Paix", "fiche organisation enregistrée")
     anonyme.post(f"/h/{hc}/abonnement/test", data={"action": "essai_j3"})
