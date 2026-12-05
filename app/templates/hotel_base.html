@@ -32,6 +32,7 @@
     {% if admin %}{{ lien(base ~ '/reglages', 'reglages', 'Organisation') }}{% endif %}
     {% if admin %}{{ lien(base ~ '/standard', 'standard', 'Intégrations') }}
     {% elif 'integration' in roles %}{{ lien(base ~ '/integration', 'integration', 'Intégrations') }}{% endif %}
+    {% if admin or 'integration' in roles %}{{ lien(base ~ '/telephones', 'telephones', 'Téléphones et services', True) }}{% endif %}
     {% if admin %}{{ lien(base ~ '/membres', 'membres', 'Équipe et accès') }}{% endif %}
     {{ lien('/compte', 'profil', 'Mon profil') }}
     {% if admin %}{{ lien(base ~ '/abonnement', 'abonnement', 'Paiement et abonnement') }}{% endif %}

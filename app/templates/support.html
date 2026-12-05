@@ -1,24 +1,3 @@
-{% extends "base.html" %}
+{% extends "hotel_base.html" %}
 {% block titre %}Support{% endblock %}
-{% block corps %}
-<main class="page"><div class="contenu" style="max-width:860px">
-<div class="entete"><div class="t"><h1>Aide et support</h1><p class="question">Les réponses aux questions fréquentes, et comment nous joindre.</p></div></div>
-<div class="carte">
-  <h2>Questions fréquentes</h2>
-  <div>
-  <details class="faq"><summary>Comment connecter mon standard téléphonique ?</summary><p>Dans votre espace, ouvrez Intégrations. Vous pouvez inviter votre prestataire téléphonique (il reçoit un lien et ne voit jamais vos appels) ou faire la connexion vous-même en 4 étapes si vous avez les accès administrateur de votre standard Yeastar.</p></details>
-  <details class="faq"><summary>À quoi sert l'association des téléphones aux services ?</summary><p>Une fois le standard connecté, CallPlot liste tous les téléphones du compte, avec le nom donné par votre prestataire. Vous rangez chacun dans un service que vous nommez vous-même (Réception, Comptabilité, Petite enfance…). Les statistiques sont ensuite présentées par service.</p></details>
-  <details class="faq"><summary>Les conversations sont-elles enregistrées par CallPlot ?</summary><p>Non. Quand l'analyse est activée, l'enregistrement fait par votre standard est récupéré, transcrit en mémoire puis oublié. Seule une synthèse anonymisée (sans nom, numéro ni e-mail) est gardée. Les numéros des appelants ne sont jamais conservés.</p></details>
-  <details class="faq"><summary>Que comprend l'essai gratuit ?</summary><p>14 jours sans carte bancaire, toutes les pages, et 5 heures d'analyse des conversations. À la fin, seuls le paiement et l'export de vos données restent accessibles jusqu'à la souscription.</p></details>
-  <details class="faq"><summary>Que se passe-t-il si je dépasse les heures de ma formule ?</summary><p>Chaque heure supplémentaire est facturée selon votre formule (0,60 €, 0,50 € ou 0,40 € HT), dans la limite d'un plafond mensuel que vous choisissez. Au plafond, l'analyse se met en pause jusqu'au mois suivant ; les statistiques continuent.</p></details>
-  <details class="faq"><summary>Puis-je récupérer mes données si j'arrête ?</summary><p>Oui. Vos données restent exportables en CSV pendant 90 jours après la fin de l'abonnement, puis elles sont supprimées. Les factures sont gardées 10 ans.</p></details>
-  <details class="faq"><summary>Qui peut voir quoi dans mon espace ?</summary><p>Administration : tout, y compris l'équipe et le paiement. Consultation : le tableau de bord, le journal et les rapports. Intégration : uniquement la connexion du standard, sans accès aux appels.</p></details>
-  </div>
-</div>
-<div class="carte">
-  <h2>Nous écrire</h2>
-  <p class="discret">Décrivez votre question en quelques lignes, avec le nom de votre organisation. Réponse sous un jour ouvré.</p>
-  <div><a class="btn" href="mailto:support@callplot.io?subject=Question%20CallPlot">support@callplot.io</a></div>
-</div>
-</div></main>
-{% endblock %}
+{% block contenu %}{% include "partiels/support.html" %}{% endblock %}

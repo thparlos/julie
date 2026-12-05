@@ -71,7 +71,7 @@ with TestClient(main.app) as app:
     r = pre.get(f"/h/{hid}/integration?etape=4&cx={cx}"); ok("Choisissez les numéros" in r.text, "étape 4 mutualisée")
     r = pre.post(f"/h/{hid}/integration/postes", data={"cx": cx, "poste_201": "on", "poste_230": "on",
                  "service_201": "Réception", "service_230": "Spa", "numero_0493000010": "on"})
-    ok("Standard connecté" in r.text and any("est connecté" in m[1] for m in mails), "intégration terminée, directrice prévenue")
+    ok("Standard connecté" in r.text and "Retour à mes clients" in r.text and "Réception" in r.text and any("est connecté" in m[1] for m in mails), "intégration terminée : récapitulatif des associations, directrice prévenue")
     # 5. Collecte : seuls les appels de l'hôtel sont importés
     with db.proprio() as c: cxrow = c.execute("select * from pbx_connexions where id=%s", (cx,)).fetchone()
     res = collecte.collecter(cxrow); ok(res["nouveaux"] == 2 and res["ignores"] == 1, f"collecte filtrée {res}")
@@ -85,6 +85,22 @@ with TestClient(main.app) as app:
     with db.proprio() as c: marc = c.execute("select id from utilisateurs where email='marc@presta.test'").fetchone()["id"]
     ok(main.indicateurs.appels(marc, hid) == [], "prestataire Intégration seul : 0 appel visible (RLS)")
     ok(dir_.get(f"/p/{pid}").status_code == 403, "directrice n'accède pas à l'espace prestataire")
+    r = dir_.get(f"/h/{hid}/telephones"); ok("Téléphones et services" in r.text and "libelle_" in r.text, "page Téléphones et services")
+    with db.proprio() as c:
+        p201 = c.execute("select id from postes where hotel_id = %s and numero = '201'", (hid,)).fetchone()["id"]
+        srv = {x["nom"]: x["id"] for x in c.execute("select id, nom from services where hotel_id = %s", (hid,))}
+    dir_.post(f"/h/{hid}/telephones", data={f"libelle_{p201}": "Poste de l'accueil", f"service_{p201}": str(srv["Réception"])})
+    with db.proprio() as c: ok(c.execute("select libelle from postes where id = %s", (p201,)).fetchone()["libelle"] == "Poste de l'accueil", "nom parlant d'un téléphone enregistré")
+    ok(pre.get(f"/h/{hid}/telephones").status_code == 200, "le prestataire (Intégration) gère aussi les téléphones")
+    r = dir_.get("/support"); ok("Aide et support" in r.text and "Vue d&#39;ensemble" in r.text, "page Support avec le menu latéral")
+    ok("Aide et support" in TestClient(main.app).get("/support").text, "page Support publique")
+    r = dir_.get(f"/h/{hid}/integration?etape=4")
+    ok("Associez chaque téléphone" in r.text and "poste_201" in r.text and "poste_301" not in r.text, "client : associe ses propres téléphones du PBX mutualisé, sans voir ceux des autres")
+    r = dir_.post(f"/h/{hid}/integration/postes", data={"cx": cx, "poste_201": "1", "poste_230": "1", "poste_301": "1", "service_201": "Réception", "service_230": "Restaurant", "service_301": "Spa"})
+    with db.proprio() as c:
+        att = {x["numero"]: x["nom"] for x in c.execute("select p.numero, s.nom from postes p left join services s on s.id = p.service_id where p.hotel_id = %s", (hid,))}
+    ok(att == {"201": "Réception", "230": "Restaurant"} and "Voir le tableau de bord" in r.text, f"client : associations modifiées, poste d'un autre client refusé {att}")
+    dir_.post(f"/h/{hid}/integration/postes", data={"cx": cx, "poste_201": "1", "poste_230": "1", "service_201": "Réception", "service_230": "Spa"})
     # 7. Cas 1 : le prestataire propose Julie à un autre hôtel → bloqué jusqu'à l'accord
     r = pre.post(f"/p/{pid}/proposer", data={"nom_hotel": "Hôtel des Dunes", "email": "dir@dunes.test", "consultation": "1"}, follow_redirects=False)
     with db.proprio() as c: hd = c.execute("select id from hotels where nom='Hôtel des Dunes'").fetchone()["id"]
@@ -259,5 +275,31 @@ with TestClient(main.app) as app:
     with db.web(None) as c:
         ok(c.execute("select count(*) n from stats_cache").fetchone()["n"] == 0, "cache invisible sans compte (RLS)")
     json.dumps(st)
+    # 11. Santé de la connexion et changement de standard
+    r = dir_.get(f"/h/{hid}/standard?test=1")
+    ok("Tout fonctionne" in r.text and "Appels récupérés" in r.text and "Connexion à l&#39;API" in r.text and "Changer de standard" in r.text, "Intégrations : état de la connexion et test")
+    with db.proprio() as c: avant = c.execute("select count(*) n from appels where hotel_id = %s", (hid,)).fetchone()["n"]
+    r = dir_.post(f"/h/{hid}/integration/autorisation", data={"mode": "propre", "hote": "nouveau.yeastarcloud.com", "client_id": "x", "secret": "bon"}, follow_redirects=False)
+    cx2 = r.headers["location"].split("cx=")[1]; ok(cx2 != str(cx), "autre standard : nouvelle connexion, l'ancienne n'est pas écrasée")
+    with db.proprio() as c: ok(main.connexion_de_l_hotel(c, hid)["id"] == int(cx), "l'ancien standard reste actif tant que le nouveau n'est pas associé")
+    r = dir_.post(f"/h/{hid}/integration/postes", data={"cx": cx2, "poste_201": "1", "poste_230": "1", "service_201": "Réception", "service_230": "Spa"})
+    ok("ancien standard est archivé" in r.text, "changement de standard confirmé")
+    with db.proprio() as c:
+        ok(main.connexion_de_l_hotel(c, hid)["id"] == int(cx2), "le nouveau standard devient la connexion de l'organisation")
+        ok(c.execute("select count(*) n from postes where connexion_id = %s and hotel_id = %s and valable_au is null", (cx, hid)).fetchone()["n"] == 0, "téléphones de l'ancien standard clos")
+        ok(c.execute("select archive_le from pbx_connexions where id = %s", (cx,)).fetchone()["archive_le"] is None, "PBX mutualisé non archivé : il sert d'autres clients")
+        cx2row = c.execute("select * from pbx_connexions where id = %s", (cx2,)).fetchone(); cxrow = c.execute("select * from pbx_connexions where id = %s", (cx,)).fetchone()
+    res2 = collecte.collecter(cx2row); res1 = collecte.collecter(cxrow)
+    with db.proprio() as c: apres = c.execute("select count(*) n from appels where hotel_id = %s", (hid,)).fetchone()["n"]
+    ok(apres == avant and res2["nouveaux"] == 0, f"pas de doublon d'appels après le changement ({avant} → {apres})")
+    r = dir_.post(f"/h/{hid}/integration/autorisation", data={"mode": "propre", "hote": "nouveau.yeastarcloud.com", "client_id": "y", "secret": "bon"}, follow_redirects=False)
+    ok(r.headers["location"].endswith(f"cx={cx2}"), "même standard, nouvelles clés : la connexion continue")
+    r = dir_.post(f"/h/{hid}/integration/autorisation", data={"mode": "propre", "hote": "troisieme.yeastarcloud.com", "client_id": "x", "secret": "bon"}, follow_redirects=False)
+    cx3 = r.headers["location"].split("cx=")[1]
+    dir_.post(f"/h/{hid}/integration/postes", data={"cx": cx3, "poste_201": "1", "service_201": "Réception"})
+    with db.proprio() as c:
+        a2 = c.execute("select archive_le, secret_chiffre from pbx_connexions where id = %s", (cx2,)).fetchone()
+    ok(a2["archive_le"] is not None and a2["secret_chiffre"] is None, "ancien standard propre archivé, clés effacées")
+    ok("ancien(s) standard(s) archivé(s)" in dir_.get(f"/h/{hid}/standard").text, "standards archivés signalés")
     r = pre.get("/"); ok(r.url.path == f"/h/{hp}" and "Espace prestataire" not in r.text, "prestataire qui est aussi client : agit comme un client")
 print("Tous les tests sont passés.")
