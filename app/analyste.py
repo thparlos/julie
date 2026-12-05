@@ -48,7 +48,11 @@ Règles :
   Si une information demandée n'est pas dans les données, dis-le simplement.
 - Compare à la période précédente quand l'écart est fourni et significatif.
 - Écris pour un responsable non technicien : phrases courtes, pas de jargon.
-- N'écris jamais de nom de personne, de numéro de téléphone, d'e-mail ni d'identifiant de réservation."""
+- N'écris jamais de nom de personne, de numéro de téléphone, d'e-mail ni d'identifiant de réservation.
+
+Conversation : si « echanges_precedents » est fourni, la personne précise ou prolonge sa demande. Réponds à la
+nouvelle demande en tenant compte des échanges précédents, et rends une analyse complète et à jour (pas
+seulement la différence)."""
 
 MAX_SYNTHESES = 80
 
@@ -92,11 +96,16 @@ def valider(brut: dict) -> dict:
     return res
 
 
-def analyser(demande: str, donnees: dict, http: httpx.Client | None = None) -> dict:
-    """Demande + données → analyse validée, avec `jetons_entree`, `jetons_sortie` et `cout`."""
+def analyser(demande: str, donnees: dict, http: httpx.Client | None = None, echanges: list | None = None) -> dict:
+    """Demande + données → analyse validée, avec `jetons_entree`, `jetons_sortie` et `cout`.
+    echanges : [{"demande", "reponse"}] des tours précédents d'une conversation (Nouvelle analyse)."""
     if not config.IA_ACTIVE:
         raise ia.ErreurIA("Le générateur d'analyses n'est pas configuré sur le serveur (clé IA manquante).", True)
-    contenu = json.dumps({"demande": demande[:2000], "donnees": donnees}, ensure_ascii=False, default=str)
+    message = {"demande": demande[:2000], "donnees": donnees}
+    if echanges:
+        message["echanges_precedents"] = [{"demande": str(e.get("demande") or "")[:2000],
+                                           "reponse": str(e.get("reponse") or "")[:1500]} for e in echanges[-6:]]
+    contenu = json.dumps(message, ensure_ascii=False, default=str)
     corps = {"model": config.IA_SYNTHESE_MODELE, "temperature": 0.2, "max_tokens": 2500,
              "messages": [{"role": "system", "content": SYSTEME}, {"role": "user", "content": contenu}]}
     client = http or httpx.Client(timeout=240)

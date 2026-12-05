@@ -489,6 +489,51 @@ def generer(c, hotel_id, debut, fin, libelle, cree_par=None, programme_id=None, 
                      (hotel_id, titre[:200], debut, fin, json.dumps(cr), programme_id, cree_par, cout)).fetchone()
 
 
+def question(c, hotel_id, demande: str, debut=None, fin=None, libelle=None, cibles=None, cree_par=None,
+             doc=None, http=None) -> dict:
+    """Nouvelle analyse : une question sur une période, puis des précisions dans la même conversation.
+
+    Sans `doc` : crée le document (genre 'document'). Avec `doc` : recalcule la même période et les mêmes
+    téléphones, envoie à l'analyste les échanges précédents avec la nouvelle demande et met le document à jour.
+    Si l'analyste est indisponible, la réponse précédente est gardée et la raison est notée dans la conversation."""
+    demande = demande.strip()[:2000]
+    ancien = (doc["contenu"] if isinstance(doc["contenu"], dict) else json.loads(doc["contenu"])) if doc else {}
+    if doc:
+        debut, fin, libelle, cibles = doc["debut"], doc["fin"], ancien["periode"], ancien.get("cibles") or []
+    cr = construire(c, hotel_id, debut, fin, libelle, cibles)
+    syntheses = cr.pop("_syntheses", [])
+    echanges = list(ancien.get("echanges") or [])
+    tours = [{"demande": echanges[i]["texte"], "reponse": echanges[i + 1].get("resume") or ""}
+             for i in range(0, len(echanges) - 1, 2)
+             if echanges[i]["role"] == "utilisateur" and echanges[i + 1]["role"] == "assistant" and not echanges[i + 1].get("erreur")]
+    fuseau = c.execute("select fuseau from hotels where id = %s", (hotel_id,)).fetchone()["fuseau"] or "Europe/Paris"
+    le = maintenant_local(fuseau).strftime("%d/%m/%Y à %H:%M")
+    echanges.append({"role": "utilisateur", "texte": demande, "le": le})
+    cr["demande"] = ancien.get("demande") or demande
+    cr["precisions"] = [e["texte"] for e in echanges if e["role"] == "utilisateur"][1:]
+    cout = 0.0
+    try:
+        a = analyste.analyser(demande, analyste.donnees_pour_ia(cr, syntheses), http=http, echanges=tours)
+        cout = a.pop("cout", 0.0)
+        cr["analyse"] = a
+        echanges.append({"role": "assistant", "titre": a["titre"], "resume": a["resume"], "le": le})
+    except ia.ErreurIA as e:
+        if ancien.get("analyse"):
+            cr["analyse"] = ancien["analyse"]
+        else:
+            cr["analyse_erreur"] = str(e)
+        echanges.append({"role": "assistant", "erreur": str(e), "le": le})
+    cr["echanges"] = echanges
+    titre = (f"{cr['analyse']['titre']} · {libelle}" if cr.get("analyse") else f"Analyse · {libelle}")[:200]
+    if doc:
+        return c.execute("update documents set contenu = %s, titre = %s, cout_euros = cout_euros + %s, maj_le = now() "
+                         "where id = %s and hotel_id = %s returning *",
+                         (json.dumps(cr), titre, cout, doc["id"], hotel_id)).fetchone()
+    return c.execute("insert into documents (hotel_id, genre, titre, debut, fin, contenu, cree_par, cout_euros) "
+                     "values (%s, 'document', %s, %s, %s, %s, %s, %s) returning *",
+                     (hotel_id, titre, debut, fin, json.dumps(cr), cree_par, cout)).fetchone()
+
+
 def envoyer(c, doc, destinataires: list[str], par: str | None = None) -> dict:
     """Envoie le document en PDF à chaque destinataire et garde la trace de l'envoi."""
     cr = doc["contenu"] if isinstance(doc["contenu"], dict) else json.loads(doc["contenu"])

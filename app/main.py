@@ -16,7 +16,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 from urllib.parse import quote
 
-from fastapi import FastAPI, Form, HTTPException, Request
+from fastapi import FastAPI, Form, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
@@ -801,14 +801,15 @@ VUES_RAPPORTS = {"analyse": "analyse", "historique": "historique", "automatiques
 @app.get("/h/{hid}/rapports", response_class=HTMLResponse)
 @app.get("/h/{hid}/rapports/{vue}", response_class=HTMLResponse)
 def rapports(request: Request, hid: str, vue: str = "analyse", q: str = "", info: str = "", erreur: str = "",
-             genre: str = "", du: str = "", au: str = ""):
+             genre: str = "", du: str = "", au: str = "", periode: str = "", cible: list[str] = Query(default=[])):
     if vue == "generes":          # ancien onglet : l'historique est désormais sous les comptes rendus automatiques
         raise Redirection(f"/h/{hid}/rapports/automatiques#historique")
     if vue not in VUES_RAPPORTS:
         raise HTTPException(404, "Cette page n'existe pas.")
     moi, ctx = pilotage(request, hid)
     donnees = {}
-    sql_docs = ("select d.id, d.genre, d.titre, d.cree_le, d.envois, d.programme_id, d.contenu->>'periode' periode, "
+    sql_docs = ("select d.id, d.genre, d.titre, d.cree_le, d.maj_le, d.envois, d.programme_id, d.contenu->>'periode' periode, "
+                "d.contenu->>'demande' demande, jsonb_array_length(coalesce(d.contenu->'echanges', '[]')) / 2 tours, "
                 "u.nom auteur, p.nom programme from documents d left join utilisateurs u on u.id = d.cree_par "
                 "left join comptes_rendus_programmes p on p.id = d.programme_id where d.hotel_id = %s ")
     with db.proprio() as c:
@@ -823,8 +824,16 @@ def rapports(request: Request, hid: str, vue: str = "analyse", q: str = "", info
             donnees["docs"] = c.execute(sql_docs + "and d.genre = 'compte_rendu' order by d.cree_le desc limit 100",
                                         (hid,)).fetchall()
         elif vue == "historique":
-            donnees["docs"] = c.execute(sql_docs + "and d.genre = 'document' order by d.cree_le desc limit 200",
+            donnees["docs"] = c.execute(sql_docs + "and d.genre = 'document' order by d.maj_le desc limit 200",
                                         (hid,)).fetchall()
+        elif vue == "analyse":
+            tels = services_hotel(c, hid)
+            per = periode_analyse(ctx["h"], periode or ("dates" if du and au else "7j"), du, au)
+            donnees.update(periodes_analyse=PERIODES_ANALYSE, telephones_cibles=tels, ia_active=config.IA_ACTIVE,
+                           per=per or periode_analyse(ctx["h"], "7j", "", ""), cibles_choisies=[x for x in cible if x in tels],
+                           pause=bool(ctx["abo"] and ctx["abo"].get("pause")), exemples=EXEMPLES_ANALYSE,
+                           docs=c.execute(sql_docs + "and d.genre = 'document' order by d.maj_le desc limit 5",
+                                          (hid,)).fetchall())
         elif vue == "documents":
             where, args = "", [hid]
             if genre in ("compte_rendu", "document"):
@@ -942,6 +951,83 @@ async def compte_rendu_maintenant(request: Request, hid: str):
         msg = (f"{msg} Envoi en échec pour {', '.join(ko)} : {statuts[ko[0]]}" if ko
                else f"{msg} Envoyé à {', '.join(dest)}.")
     raise Redirection(f"/h/{hid}/documents/{doc['id']}?info=" + quote(msg))
+
+
+PERIODES_ANALYSE = {"jour": "Aujourd'hui", "hier": "Hier", "7j": "7 derniers jours", "30j": "30 derniers jours",
+                    "90j": "3 derniers mois", "semaine": "La semaine dernière", "mois": "Le mois dernier"}
+EXEMPLES_ANALYSE = ["Quels créneaux manquent de personnel ?", "Pourquoi des appels restent-ils sans réponse ?",
+                    "Quels sont les motifs d'appel les plus fréquents ?", "Comment se passent les transferts entre services ?"]
+
+
+def periode_analyse(h, periode: str, du: str = "", au: str = "") -> dict | None:
+    """Période d'une Nouvelle analyse : raccourci ou dates et heures. None si les dates sont invalides."""
+    fuseau = h.get("fuseau") or "Europe/Paris"
+    if periode == "dates":
+        if not (du and au and DATE_HEURE.fullmatch(du) and DATE_HEURE.fullmatch(au)):
+            return None
+        du, au = (du if "T" in du else du + "T00:00")[:16], (au if "T" in au else au + "T23:59")[:16]
+        debut, fin = datetime.fromisoformat(du), datetime.fromisoformat(au)
+        if fin <= debut or fin - debut > timedelta(days=400):
+            return None
+        libelle = stats.bornes("", fuseau, du, au)[4]
+    elif periode in ("hier", "semaine", "mois"):
+        debut, fin, libelle = cr.periode(periode, fuseau)
+    elif periode in stats.PERIODES:
+        debut, fin, _, _, libelle = stats.bornes(periode, fuseau)
+        libelle = libelle[0].lower() + libelle[1:]
+    else:
+        return None
+    return {"periode": periode, "du": du if periode == "dates" else "", "au": au if periode == "dates" else "",
+            "debut": debut, "fin": fin, "libelle": libelle}
+
+
+def _verifier_analyse(ctx, hid, retour):
+    if ctx["abo"] and ctx["abo"].get("pause"):
+        raise Redirection(retour + "erreur=" + quote(
+            "Le forfait d'analyse de ce mois est atteint : les nouvelles analyses reprendront avec le prochain forfait "
+            "ou après une augmentation du plafond (page Abonnement)."))
+
+
+@app.post("/h/{hid}/analyses")
+async def nouvelle_analyse(request: Request, hid: str):
+    moi, ctx = pilotage(request, hid)
+    f = await request.form()
+    q = str(f.get("q") or "").strip()[:2000]
+    per = periode_analyse(ctx["h"], str(f.get("periode") or "7j"), str(f.get("du") or ""), str(f.get("au") or ""))
+    with db.proprio() as c:
+        connus = set(services_hotel(c, hid))
+    cibles = [x for x in f.getlist("cibles") if x in connus][:30]
+    retour = f"/h/{hid}/rapports/analyse?q={quote(q)}&" + "".join(f"cible={quote(x)}&" for x in cibles)
+    _verifier_analyse(ctx, hid, retour)
+    if len(q) < 10:
+        raise Redirection(retour + "erreur=" + quote("Écrivez votre question en une phrase au moins."))
+    if not per:
+        raise Redirection(retour + "erreur=" + quote("Période invalide : choisissez un début et une fin, la fin après le début."))
+    with db.proprio() as c:
+        doc = cr.question(c, hid, q, per["debut"], per["fin"], per["libelle"], cibles, cree_par=moi["id"])
+    err = doc["contenu"]["echanges"][-1].get("erreur")
+    raise Redirection(f"/h/{hid}/documents/{doc['id']}" + (("?erreur=" + quote(
+        f"L'assistant n'a pas pu répondre : {err} Les chiffres de la période sont affichés ci-dessous.")) if err else "")
+                      + "#conversation")
+
+
+@app.post("/h/{hid}/documents/{did}/preciser")
+async def preciser_analyse(request: Request, hid: str, did: int):
+    moi, ctx = pilotage(request, hid)
+    f = await request.form()
+    q = str(f.get("q") or "").strip()[:2000]
+    retour = f"/h/{hid}/documents/{did}?"
+    _verifier_analyse(ctx, hid, retour)
+    if len(q) < 3:
+        raise Redirection(retour + "erreur=" + quote("Écrivez votre précision avant d'envoyer.") + "#conversation")
+    with db.proprio() as c:
+        d = _document(c, hid, did)
+        if d["genre"] != "document":
+            raise HTTPException(404, "Seules les analyses de « Nouvelle analyse » se poursuivent en conversation.")
+        doc = cr.question(c, hid, q, doc=d)
+    err = doc["contenu"]["echanges"][-1].get("erreur")
+    raise Redirection(retour + (("erreur=" + quote(f"L'assistant n'a pas pu répondre : {err}")) if err else "")
+                      + "#conversation")
 
 
 def _document(c, hid, did):

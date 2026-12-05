@@ -449,6 +449,49 @@ with TestClient(main.app) as app:
     ok("Issue des appels" in r.text and 'class="empile"' in r.text, "mêmes graphiques sur la page en ligne")
     import pdf_rapport
     ok(pdf_rapport.construire_pdf({k: v for k, v in contenu.items() if k != "series"}, cr.graphiques_du_document({k: v for k, v in contenu.items() if k != "series"}), "https://x")[:4] == b"%PDF", "anciens comptes rendus (sans séries) toujours imprimables")
+    # Nouvelle analyse : question, période, téléphones, conversation, PDF, historique
+    r = dir_.get(f"/h/{hid}/rapports/analyse", params={"periode": "dates", "du": "2026-12-04T00:00", "au": "2026-12-05T00:00", "cible": "Réception"})
+    ok('value="2026-12-04T00:00"' in r.text and 'value="Réception" checked' in r.text and "Lancer l" in r.text and "exemple simulé" not in r.text, "« Approfondir cette période » pré-remplit la période et le téléphone")
+    ok('id="approfondir"' in dir_.get(f"/h/{hid}").text, "bouton Approfondir cette période sur la vue d'ensemble")
+    r = dir_.post(f"/h/{hid}/analyses", data={"q": "court", "periode": "7j"}, follow_redirects=False)
+    ok("erreur=" in r.headers["location"], "question trop courte refusée")
+    r = dir_.post(f"/h/{hid}/analyses", data={"q": "Quels créneaux manquent de personnel ?", "periode": "dates", "du": "2026-12-05T00:00", "au": "2026-12-04T00:00"}, follow_redirects=False)
+    ok("P%C3%A9riode%20invalide" in r.headers["location"] or "Période" in __import__("urllib.parse").parse.unquote(r.headers["location"]), "période à l'envers refusée")
+    r = dir_.post(f"/h/{hid}/analyses", data={"q": "Quels créneaux manquent de personnel ?", "periode": "dates", "du": "2026-12-04T00:00", "au": "2026-12-05T00:00"}, follow_redirects=False)
+    ok(r.status_code == 303 and "/documents/" in r.headers["location"] and "erreur=" in r.headers["location"], "sans clé IA : l'analyse est gardée avec les chiffres, raison affichée")
+    import types as _types
+    analyste.httpx = _types.SimpleNamespace(Client=lambda **kw: httpx.Client(transport=httpx.MockTransport(ia_sim)), HTTPError=httpx.HTTPError)
+    _config.IA_ACTIVE = True
+    try:
+        r = dir_.post(f"/h/{hid}/analyses", data={"q": "Quels créneaux manquent de personnel ?", "periode": "dates", "du": "2026-12-04T00:00", "au": "2026-12-05T00:00", "cibles": ["Réception"]}, follow_redirects=False)
+        did = int(r.headers["location"].split("/documents/")[1].split("#")[0].split("?")[0])
+        ok("erreur=" not in r.headers["location"] and r.headers["location"].endswith("#conversation"), "analyse lancée, réponse de l'assistant")
+        with db.proprio() as c: d1 = c.execute("select * from documents where id = %s", (did,)).fetchone()
+        ok(d1["genre"] == "document" and len(d1["contenu"]["echanges"]) == 2 and d1["contenu"]["cibles"] == ["Réception"] and d1["contenu"]["analyse"]["titre"], "analyse enregistrée avec la question, la réponse et le téléphone choisi")
+        r = dir_.post(f"/h/{hid}/documents/{did}/preciser", data={"q": "Concentre-toi sur le matin."}, follow_redirects=False)
+        ok(r.status_code == 303 and "erreur=" not in r.headers["location"], "précision envoyée dans la conversation")
+        interne = _json.loads(vu["corps"]["messages"][1]["content"])
+        ok(interne["demande"] == "Concentre-toi sur le matin." and interne["echanges_precedents"][0]["demande"] == "Quels créneaux manquent de personnel ?", "l'assistant reçoit les échanges précédents")
+    finally:
+        _config.IA_ACTIVE = False
+        analyste.httpx = httpx
+    with db.proprio() as c: d2 = c.execute("select * from documents where id = %s", (did,)).fetchone()
+    ok(len(d2["contenu"]["echanges"]) == 4 and d2["contenu"]["precisions"] == ["Concentre-toi sur le matin."] and float(d2["cout_euros"]) > float(d1["cout_euros"]) and d2["maj_le"] > d1["maj_le"], "conversation gardée, coût IA cumulé")
+    r = dir_.get(f"/h/{hid}/documents/{did}")
+    ok("Conversation avec l" in r.text and "Concentre-toi sur le matin." in r.text and "Générer le PDF" in r.text and "Issue des appels" in r.text, "conversation, graphiques et PDF sur la page de l'analyse")
+    ok(dir_.get(f"/h/{hid}/documents/{did}/pdf").content[:4] == b"%PDF", "PDF de l'analyse")
+    dir_.post(f"/h/{hid}/documents/{did}/envoyer", data={"destinataires": "direction@hotel.test"}); ok(mails[-1][0] == "direction@hotel.test" and mails[-1][3], "analyse envoyée par e-mail")
+    r = dir_.get(f"/h/{hid}/rapports/historique"); ok("Quels créneaux manquent de personnel" in r.text and "Reprendre" in r.text and "2 échanges" in r.text, "historique des analyses : question, échanges, reprendre")
+    ok("Analyse manuelle" in dir_.get(f"/h/{hid}/rapports/documents", params={"genre": "document"}).text, "analyse rangée dans Documents générés")
+    ok(dir_.post(doc_url + "/preciser", data={"q": "encore"}, follow_redirects=False).status_code == 404, "un compte rendu automatique ne se poursuit pas en conversation")
+    _etat = main.abonnement.etat
+    main.abonnement.etat = lambda h, u=0.0: {**_etat(h, u), "pause": True}
+    try:
+        r = dir_.post(f"/h/{hid}/analyses", data={"q": "Quels créneaux manquent de personnel ?", "periode": "7j"}, follow_redirects=False)
+        ok("forfait" in __import__("urllib.parse").parse.unquote(r.headers["location"]), "forfait atteint : nouvelle analyse refusée")
+        ok("forfait d&#39;analyse de ce mois est atteint" in dir_.get(f"/h/{hid}/rapports/analyse").text or "forfait d'analyse de ce mois est atteint" in dir_.get(f"/h/{hid}/rapports/analyse").text, "forfait atteint affiché")
+    finally:
+        main.abonnement.etat = _etat
     # Envoi unique : part une fois puis s'arrête
     dir_.post(f"/h/{hid}/comptes-rendus/programmes", data={"nom": "Une fois", "modele": "complet", "frequence": "unique", "date_unique": "2026-12-01T08:00", "destinataires": "direction@hotel.test"})
     with db.proprio() as c: c.execute("update comptes_rendus_programmes set actif = false where nom = 'Manqués accueil'")

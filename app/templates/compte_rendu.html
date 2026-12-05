@@ -14,8 +14,26 @@
 {% if info %}<div class="alerte ok">{{ info }}</div>{% endif %}{% if erreur %}<div class="alerte ko">{{ erreur }}</div>{% endif %}
 {% if c.test %}<div class="alerte info">Le standard n'a encore reçu aucun appel extérieur : les appels internes de test sont comptés.</div>{% endif %}
 
+{% if doc.genre == 'document' and c.echanges %}
+<div class="carte" id="conversation">
+  <div class="carte-tete"><h2>Conversation avec l'assistant</h2><span class="discret">{{ c.periode }}{% if c.cibles %} · {{ c.cibles|join(', ') }}{% else %} · tous les téléphones{% endif %}</span></div>
+  <div class="bulles">
+  {% for e in c.echanges %}
+    {% if e.role == 'utilisateur' %}<div class="msg moi"><span class="qui">{{ 'Vous' if loop.first else 'Précision' }} · {{ e.le }}</span><p style="margin:0">{{ e.texte }}</p></div>
+    {% elif e.erreur %}<div class="msg assistant erreur"><span class="qui">Assistant CallPlot · {{ e.le }}</span><p style="margin:0">Je n'ai pas pu répondre cette fois : {{ e.erreur }}</p></div>
+    {% else %}<div class="msg assistant"><span class="qui">Assistant CallPlot · {{ e.le }}</span><strong>{{ e.titre }}</strong><p style="margin:0">{{ e.resume }}</p>
+      {% if loop.last %}<a class="discret" href="#reponse">Voir la réponse détaillée, les graphiques et les chiffres ↓</a>{% endif %}</div>{% endif %}
+  {% endfor %}
+  </div>
+  <form method="post" action="/h/{{ h.id }}/documents/{{ doc.id }}/preciser" class="pile form-question" data-attente="L'assistant met à jour son analyse…" style="margin-top:14px">
+    <label class="champ">Préciser votre demande<textarea name="q" rows="2" maxlength="2000" required placeholder="Ex. Concentre-toi sur le samedi, ou compare la réception et le restaurant."></textarea></label>
+    <div class="ligne"><span class="discret pousse">Même période et mêmes téléphones. Pour une autre période, <a href="/h/{{ h.id }}/rapports/analyse?q={{ c.demande|urlencode }}">lancez une nouvelle analyse</a>.</span>
+      <button class="btn2">Envoyer</button><a class="btn" href="/h/{{ h.id }}/documents/{{ doc.id }}/pdf">Générer le PDF</a></div>
+  </form>
+</div>
+{% endif %}
 {% if c.analyse %}
-<div class="carte analyse-ia">
+<div class="carte analyse-ia" id="reponse">
   <p class="discret">Votre demande : « {{ c.demande }} »{% if c.cibles %} · téléphones : {{ c.cibles|join(', ') }}{% endif %} · période : {{ c.periode }}</p>
   <h2>{{ c.analyse.titre }}</h2>
   <p><strong>{{ c.analyse.resume }}</strong></p>

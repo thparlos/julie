@@ -86,6 +86,17 @@ document.querySelectorAll('form.form-analyse').forEach(function (f) {
   };
   f.addEventListener('change', maj); maj();
 });
+/* Nouvelle analyse : exemples de questions, et attente visible pendant que l'assistant rédige */
+document.querySelectorAll('[data-exemple]').forEach(function (b) {
+  b.addEventListener('click', function () { var t = b.form.querySelector('textarea[name=q]'); t.value = b.dataset.exemple; t.focus(); });
+});
+document.querySelectorAll('form[data-attente]').forEach(function (f) {
+  f.addEventListener('submit', function () {
+    f.querySelectorAll('button').forEach(function (b) { b.disabled = true; });
+    var m = document.createElement('div'); m.className = 'attente-ia'; m.textContent = f.dataset.attente + ' (jusqu\'à une minute)';
+    f.appendChild(m);
+  });
+});
 /* La période choisie suit la personne d'une page de pilotage à l'autre (même mémoire que le tableau de bord) */
 document.querySelectorAll('form[data-memo]').forEach(function (f) {
   var cle = 'callplot-periode';
