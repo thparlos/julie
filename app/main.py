@@ -13,6 +13,7 @@ import threading
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from zoneinfo import ZoneInfo
 from urllib.parse import quote
 
 from fastapi import FastAPI, Form, HTTPException, Request
@@ -23,6 +24,7 @@ from fastapi.templating import Jinja2Templates
 import abonnement
 import audio
 import collecte
+import comptes_rendus as cr
 import config
 import db
 import emails
@@ -74,6 +76,23 @@ tpl.env.globals["V"] = _version_statique()
 tpl.env.globals.update(NOMS_ROLES=NOMS_ROLES, duree=indicateurs.duree, TYPES_ACTIVITE=TYPES_ACTIVITE,
                        FORMULES=abonnement.FORMULES, euros=abonnement.euros, date_fr=abonnement.date_fr)
 tpl.env.filters["technique"] = tel.nom_technique
+
+
+def _erreur_en_deux(texte):
+    """Erreur de collecte enregistrée → (phrase lisible, détail technique). Reprend aussi l'ancien format « (code N) »."""
+    texte = texte or ""
+    if " [détail : " in texte:
+        lisible, detail = texte.split(" [détail : ", 1)
+        return lisible, detail.rstrip("]")
+    m = re.search(r"\(code (-?\d+|None)\)", texte)
+    if m:
+        code = None if m.group(1) == "None" else int(m.group(1))
+        return str(yeastar.erreur(code, "")), texte
+    return texte, None
+
+
+tpl.env.filters["err_lisible"] = lambda t: _erreur_en_deux(t)[0]
+tpl.env.filters["err_detail"] = lambda t: _erreur_en_deux(t)[1]
 tpl.env.filters["roles_fr"] = lambda rs: ", ".join(NOMS_ROLES.get(r, r) for r in (rs or []))
 
 
@@ -531,7 +550,7 @@ def notifications_page(request: Request):
     moi = connecte(request)
     ctx = cadre_organisation(request, moi)
     return page(request, "notifications.html" if ctx else "notifications_seul.html", moi=moi, **ctx,
-                liste=notif.toutes(moi["id"]))
+                liste=notif.toutes(moi["id"]), menu="notifications")
 
 
 @app.post("/notifications/tout-lu")
@@ -648,7 +667,7 @@ def archiver_ancien_standard(c, hid, garder_cx):
         # Le PBX propre à l'organisation est archivé ; un PBX mutualisé continue pour les autres clients.
         c.execute("update pbx_connexions set archive_le = now(), secret_chiffre = null "
                   "where id = %s and hotel_id = %s", (cx_id, hid))
-        collecte.oublier(cx_id)
+        collecte.oublier(cx_id, c)
     if anciens:
         # Le nouveau standard ne reprend pas ce qui précède le dernier appel déjà importé : pas de doublon si
         # c'est le même appareil sous une autre adresse, pas d'historique d'un autre standard mélangé.
@@ -705,11 +724,37 @@ def tableau(request: Request, hid: str, vue: str):
                 question=question, periodes=stats.PERIODES, menu=onglet)
 
 
+PERIODES_LISTE = {"tout": "Tout l'historique", **stats.PERIODES}
+DATE_HEURE = re.compile(r"\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}(:\d{2})?)?")
+
+
+def periode_demandee(h, periode: str, du: str, au: str) -> dict:
+    """Période d'une page (journal, export) : raccourci ou « Personnalisée » avec dates et heures."""
+    fuseau = h.get("fuseau") or "Europe/Paris"
+    if periode in ("dates", "") and du and au and DATE_HEURE.fullmatch(du) and DATE_HEURE.fullmatch(au):
+        debut, fin, _, _, libelle = stats.bornes("", fuseau, du, au)
+        return {"periode": "dates", "du": du[:16] if "T" in du else du + "T00:00",
+                "au": au[:16] if "T" in au else au + "T23:59", "debut": debut, "fin": fin, "libelle": libelle}
+    if periode in stats.PERIODES:
+        debut, fin, _, _, libelle = stats.bornes(periode, fuseau)
+        return {"periode": periode, "du": "", "au": "", "debut": debut, "fin": fin, "libelle": libelle}
+    return {"periode": "tout", "du": "", "au": "", "debut": None, "fin": None, "libelle": PERIODES_LISTE["tout"]}
+
+
+def _requete_periode(p) -> str:
+    if p["periode"] == "dates":
+        return "?" + "&".join(f"{k}={quote(p[k])}" for k in ("du", "au"))
+    return f"?periode={p['periode']}" if p["periode"] != "tout" else ""
+
+
 @app.get("/h/{hid}/journal", response_class=HTMLResponse)
-def journal(request: Request, hid: str):
+def journal(request: Request, hid: str, periode: str = "", du: str = "", au: str = ""):
     moi, ctx = pilotage(request, hid)
-    return page(request, "journal.html", moi=moi, **ctx, **etat_connexion(hid),
-                appels=indicateurs.appels(moi["id"], hid, 200), menu="journal")
+    p = periode_demandee(ctx["h"], periode, du, au)
+    limite = 200 if p["periode"] == "tout" else 1000
+    return page(request, "journal.html", moi=moi, **ctx, **etat_connexion(hid), per=p, periodes_liste=PERIODES_LISTE,
+                appels=indicateurs.appels(moi["id"], hid, limite, p["debut"], p["fin"]), limite=limite,
+                requete=_requete_periode(p), menu="journal")
 
 
 def exiger_export(moi, hid):
@@ -722,37 +767,165 @@ def exiger_export(moi, hid):
 
 
 @app.get("/h/{hid}/journal.csv")
-def journal_csv(request: Request, hid: str):
+def journal_csv(request: Request, hid: str, periode: str = "", du: str = "", au: str = ""):
     moi = connecte(request)
     ctx = exiger_export(moi, hid)
+    p = periode_demandee(ctx["h"], periode, du, au)
     sortie = io.StringIO()
     w = csv.writer(sortie, delimiter=";")
     w.writerow(["Date", "Type", "Appelant (empreinte)", "Rappel", "Parcours", "Transfert", "Durée (s)", "Statut",
                 "Langue", "Synthèse"])
-    for a in indicateurs.appels(moi["id"], hid, 1_000_000):
+    for a in indicateurs.appels(moi["id"], hid, 1_000_000, p["debut"], p["fin"]):
         w.writerow([a["debut"].strftime("%Y-%m-%d %H:%M:%S") if a["debut"] else "", a["type"] or "",
                     a["appelant"] or "", "oui" if a.get("rappels") else "", a["parcours"] or "",
                     "oui" if a.get("transfere") else "", a.get("traitement_s") or a.get("duree_s") or "",
                     a["statut"] or "", a.get("langue") or "", a.get("resume") or ""])
     nom = re.sub(r"[^A-Za-z0-9]+", "-", ctx["h"]["nom"]).strip("-").lower() or "organisation"
     return Response("\ufeff" + sortie.getvalue(), media_type="text/csv; charset=utf-8",
-                    headers={"Content-Disposition": f'attachment; filename="callplot-journal-{nom}.csv"'})
+                    headers={"Content-Disposition": f'attachment; filename="callplot-journal-{nom}'
+                             + (f'-{p["debut"]:%Y%m%d-%H%M}-{p["fin"]:%Y%m%d-%H%M}' if p["debut"] else "") + '.csv"'})
 
 
 @app.get("/h/{hid}/export", response_class=HTMLResponse)
 def export(request: Request, hid: str):
     moi = connecte(request)
     ctx = exiger_export(moi, hid)
-    return page(request, "export.html", moi=moi, **ctx, menu="export")
+    return page(request, "export.html", moi=moi, **ctx, menu="export", periodes_liste=PERIODES_LISTE,
+                per=periode_demandee(ctx["h"], "tout", "", ""))
+
+
+VUES_RAPPORTS = {"analyse": "analyse", "historique": "historique", "automatiques": "automatiques",
+                 "generes": "generes", "documents": "documents"}
 
 
 @app.get("/h/{hid}/rapports", response_class=HTMLResponse)
 @app.get("/h/{hid}/rapports/{vue}", response_class=HTMLResponse)
-def rapports(request: Request, hid: str, vue: str = "analyse", q: str = ""):
-    if vue not in ("analyse", "historique", "documents"):
+def rapports(request: Request, hid: str, vue: str = "analyse", q: str = "", info: str = "", erreur: str = ""):
+    if vue not in VUES_RAPPORTS:
         raise HTTPException(404, "Cette page n'existe pas.")
     moi, ctx = pilotage(request, hid)
-    return page(request, "rapports.html", moi=moi, **ctx, vue=vue, q=q.strip()[:300], menu=vue)
+    donnees = {}
+    with db.proprio() as c:
+        if vue == "automatiques":
+            donnees["programmes"] = c.execute(
+                "select p.*, u.nom auteur, (select count(*) from documents d where d.programme_id = p.id) envoyes "
+                "from comptes_rendus_programmes p left join utilisateurs u on u.id = p.cree_par "
+                "where p.hotel_id = %s order by p.cree_le", (hid,)).fetchall()
+            donnees["frequences"], donnees["periodes_cr"] = cr.FREQUENCES, cr.PERIODES_IMMEDIATES
+        if vue in ("generes", "documents"):
+            donnees["docs"] = c.execute(
+                "select d.id, d.titre, d.cree_le, d.envois, d.programme_id, u.nom auteur, p.nom programme "
+                "from documents d left join utilisateurs u on u.id = d.cree_par "
+                "left join comptes_rendus_programmes p on p.id = d.programme_id "
+                "where d.hotel_id = %s and d.genre = %s order by d.cree_le desc limit 200",
+                (hid, "compte_rendu" if vue == "generes" else "document")).fetchall()
+    return page(request, "rapports.html", moi=moi, **ctx, vue=vue, q=q.strip()[:300], menu=vue, info=info,
+                erreur=erreur, **donnees)
+
+
+def _periode_cr(f, fuseau):
+    """Période choisie dans un formulaire : raccourci, ou « personnalisée » avec dates et heures."""
+    genre = str(f.get("periode") or "semaine")
+    if genre == "perso":
+        try:
+            debut, fin = datetime.fromisoformat(str(f.get("du"))), datetime.fromisoformat(str(f.get("au")))
+        except ValueError:
+            return None
+        if fin <= debut or fin - debut > timedelta(days=400):
+            return None
+        return debut, fin, f"du {debut:%d/%m/%Y} {debut.hour} h{debut:%M} au {fin:%d/%m/%Y} {fin.hour} h{fin:%M}".replace(" h00", " h")
+    return cr.periode(genre, fuseau)
+
+
+@app.post("/h/{hid}/comptes-rendus/programmes")
+async def programmer_compte_rendu(request: Request, hid: str):
+    moi, ctx = pilotage(request, hid)
+    f = await request.form()
+    frequence = str(f.get("frequence") or "")
+    dest = cr.adresses(str(f.get("destinataires") or ""))
+    if frequence not in cr.FREQUENCES or not dest:
+        raise Redirection(f"/h/{hid}/rapports/automatiques?erreur=" + quote("Choisissez une fréquence et au moins une adresse e-mail valide."))
+    nom = str(f.get("nom") or "").strip()[:80] or ("Compte rendu hebdomadaire" if frequence == "hebdo" else "Compte rendu mensuel")
+    fuseau = ctx["h"].get("fuseau") or "Europe/Paris"
+    prochain = cr.prochaine_echeance(frequence, fuseau).replace(tzinfo=ZoneInfo(fuseau))
+    with db.proprio() as c:
+        c.execute("insert into comptes_rendus_programmes (hotel_id, nom, frequence, destinataires, cree_par, prochain) "
+                  "values (%s, %s, %s, %s, %s, %s)", (hid, nom, frequence, dest, moi["id"], prochain))
+    raise Redirection(f"/h/{hid}/rapports/automatiques?info=" + quote(
+        f"« {nom} » programmé : premier envoi le {prochain:%d/%m/%Y à %H h}."))
+
+
+@app.post("/h/{hid}/comptes-rendus/programmes/{pid}/{action}")
+def modifier_programme(request: Request, hid: str, pid: int, action: str):
+    pilotage(request, hid)
+    with db.proprio() as c:
+        if action == "supprimer":
+            c.execute("delete from comptes_rendus_programmes where id = %s and hotel_id = %s", (pid, hid))
+            msg = "Envoi automatique supprimé. Les comptes rendus déjà générés restent disponibles."
+        elif action in ("pause", "reprendre"):
+            c.execute("update comptes_rendus_programmes set actif = %s where id = %s and hotel_id = %s",
+                      (action == "reprendre", pid, hid))
+            msg = "Envoi automatique repris." if action == "reprendre" else "Envoi automatique mis en pause."
+        else:
+            raise HTTPException(404, "Action inconnue.")
+    raise Redirection(f"/h/{hid}/rapports/automatiques?info=" + quote(msg))
+
+
+@app.post("/h/{hid}/comptes-rendus/maintenant")
+async def compte_rendu_maintenant(request: Request, hid: str):
+    moi, ctx = pilotage(request, hid)
+    f = await request.form()
+    per = _periode_cr(f, ctx["h"].get("fuseau") or "Europe/Paris")
+    if not per:
+        raise Redirection(f"/h/{hid}/rapports/automatiques?erreur=" + quote("Période invalide : la fin doit suivre le début."))
+    dest = cr.adresses(str(f.get("destinataires") or ""))
+    with db.proprio() as c:
+        doc = cr.generer(c, hid, *per, cree_par=moi["id"])
+        if dest:
+            cr.envoyer(c, doc, dest, par=moi["nom"] or moi["email"])
+    raise Redirection(f"/h/{hid}/documents/{doc['id']}?info=" + quote(
+        f"Compte rendu généré et envoyé à {', '.join(dest)}." if dest else "Compte rendu généré."))
+
+
+def _document(c, hid, did):
+    d = c.execute("select d.*, u.nom auteur from documents d left join utilisateurs u on u.id = d.cree_par "
+                  "where d.id = %s and d.hotel_id = %s", (did, hid)).fetchone()
+    if not d:
+        raise HTTPException(404, "Document introuvable.")
+    return d
+
+
+@app.get("/h/{hid}/documents/{did}", response_class=HTMLResponse)
+def voir_document(request: Request, hid: str, did: int, info: str = "", erreur: str = ""):
+    moi, ctx = pilotage(request, hid)
+    with db.proprio() as c:
+        d = _document(c, hid, did)
+    return page(request, "compte_rendu.html", moi=moi, **ctx, doc=d, c=d["contenu"], info=info, erreur=erreur,
+                menu="generes" if d["genre"] == "compte_rendu" else "documents")
+
+
+@app.get("/h/{hid}/documents/{did}/pdf")
+def pdf_document(request: Request, hid: str, did: int):
+    pilotage(request, hid)
+    with db.proprio() as c:
+        d = _document(c, hid, did)
+    return Response(cr.pdf(d["contenu"]), media_type="application/pdf",
+                    headers={"Content-Disposition": f'attachment; filename="{cr.nom_fichier(d)}"'})
+
+
+@app.post("/h/{hid}/documents/{did}/envoyer")
+async def envoyer_document(request: Request, hid: str, did: int):
+    moi, ctx = pilotage(request, hid)
+    f = await request.form()
+    dest = cr.adresses(str(f.get("destinataires") or ""))
+    retour = str(f.get("retour") or f"/h/{hid}/documents/{did}")
+    retour = retour if retour.startswith(f"/h/{hid}/") else f"/h/{hid}/documents/{did}"
+    sep = "&" if "?" in retour else "?"
+    if not dest:
+        raise Redirection(f"{retour}{sep}erreur=" + quote("Indiquez au moins une adresse e-mail valide."))
+    with db.proprio() as c:
+        cr.envoyer(c, _document(c, hid, did), dest, par=moi["nom"] or moi["email"])
+    raise Redirection(f"{retour}{sep}info=" + quote(f"Envoyé par e-mail à {', '.join(dest)}."))
 
 
 # ----------------------------------------------------------------- abonnement (paiement simulé)
@@ -844,7 +1017,7 @@ def stats_json(request: Request, hid: str, periode: str = "7j", comparer: str = 
     if not db.role(moi["id"], hid, "consultation"):
         raise HTTPException(403, "Vous n'avez pas accès à ce tableau de bord.")
     for d in (du, au):
-        if d and not re.fullmatch(r"\d{4}-\d{2}-\d{2}", d):
+        if d and not re.fullmatch(r"\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}(:\d{2})?)?", d):
             raise HTTPException(400, "Date invalide.")
     periode = periode if periode in stats.PERIODES else "7j"
     defaut = comparer == "precedente" and not (type or service or poste or numero or du or au)
@@ -999,7 +1172,7 @@ def standard(request: Request, hid: str, envoye: int = 0, test: int = 0):
         try:
             controles = collecte.client(cx).verifier()
         except yeastar.ErreurYeastar as e:
-            controles = [{"nom": "Connexion à l'API", "ok": False, "detail": str(e), "aide": yeastar.aide(e.code)}]
+            controles = [{"nom": "Connexion à l'API", "ok": False, "detail": str(e), "technique": e.technique}]
     return page(request, "standard.html", moi=moi, **ctx, cx=cx, envoye=envoye, sante=sante, controles=controles,
                 conso=audio.consommation(hid) if sante else None, menu="standard")
 
@@ -1074,7 +1247,7 @@ def integration(request: Request, hid: str, etape: int = 1, cx: int | None = Non
         try:
             donnees["controles"] = collecte.client(connexion_).verifier()
         except yeastar.ErreurYeastar as e:
-            donnees["controles"] = [{"nom": "Connexion à l'API", "ok": False, "detail": str(e), "aide": yeastar.aide(e.code)}]
+            donnees["controles"] = [{"nom": "Connexion à l'API", "ok": False, "detail": str(e), "technique": e.technique}]
     if etape == 4:
         donnees.update(liste_postes(hid, connexion_))
     if etape == 5:          # récapitulatif après l'enregistrement des associations
@@ -1112,7 +1285,7 @@ def autorisation(request: Request, hid: str, mode: str = Form("propre"), hote: s
         try:
             essai.jeton_valide()
         finally:
-            essai.fermer()
+            essai.fermer(revoquer=True)      # libéré tout de suite : il ne compte pas dans la limite de 8
     except yeastar.ErreurYeastar as e:
         raise Redirection(f"/h/{hid}/integration?etape=2&erreur={quote(str(e))}")
     with db.proprio() as c:

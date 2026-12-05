@@ -65,20 +65,51 @@ def est_messagerie(leg: dict) -> bool:
     return "voicemail" in vers or "messagerie" in vers
 
 
+_verrou_clients = threading.Lock()
+
+
 def client(cx: dict) -> yeastar.Client:
-    c = _clients.get(cx["id"])
-    if c is None or c.hote != cx["hote"] or c.client_id != cx["client_id"]:
-        if c:
-            c.fermer()
-        c = yeastar.Client(cx["hote"], cx["client_id"], securite.dechiffrer(cx["secret_chiffre"]))
-        _clients[cx["id"]] = c
-    return c
+    """Un seul client (donc un seul jeton Yeastar) par connexion, partagé par la collecte, l'analyse audio et les
+    vérifications du site. Le jeton est gardé en base et repris après un redémarrage."""
+    with _verrou_clients:
+        c = _clients.get(cx["id"])
+        if c is None or c.hote != cx["hote"] or c.client_id != cx["client_id"]:
+            if c:
+                c.fermer()
+            jeton, expire = None, 0.0
+            with db.proprio() as conn:
+                r = conn.execute("select jeton_chiffre, extract(epoch from jeton_expire) expire from pbx_connexions "
+                                 "where id = %s", (cx["id"],)).fetchone()
+            if r and r["jeton_chiffre"] and r["expire"]:
+                try:
+                    jeton, expire = securite.dechiffrer(r["jeton_chiffre"]), float(r["expire"])
+                except Exception:       # noqa: BLE001 — clé de chiffrement changée : on redemande un jeton
+                    jeton, expire = None, 0.0
+            cx_id = cx["id"]
+
+            def sauver(j, e):
+                with db.proprio() as conn:
+                    conn.execute("update pbx_connexions set jeton_chiffre = %s, jeton_expire = to_timestamp(%s) "
+                                 "where id = %s", (securite.chiffrer(j) if j else None, e if j else None, cx_id))
+
+            c = yeastar.Client(cx["hote"], cx["client_id"], securite.dechiffrer(cx["secret_chiffre"]),
+                               jeton=jeton, expire=expire, sauver=sauver)
+            _clients[cx["id"]] = c
+        return c
 
 
-def oublier(connexion_id: int):
-    c = _clients.pop(connexion_id, None)
+def oublier(connexion_id: int, conn=None):
+    """Clés changées ou standard archivé : le jeton est libéré auprès de Yeastar et effacé."""
+    with _verrou_clients:
+        c = _clients.pop(connexion_id, None)
     if c:
-        c.fermer()
+        c.fermer(revoquer=True)
+    sql = "update pbx_connexions set jeton_chiffre = null, jeton_expire = null where id = %s"
+    if conn is not None:        # appelé au milieu d'une transaction qui modifie déjà cette connexion
+        conn.execute(sql, (connexion_id,))
+    else:
+        with db.proprio() as c:
+            c.execute(sql, (connexion_id,))
 
 
 def reveiller():
@@ -223,7 +254,8 @@ def collecter(cx: dict) -> dict:
             with db.proprio() as conn:
                 conn.execute("update pbx_connexions set frontiere = %s where id = %s", (nouvelle, cx["id"]))
     except Exception as e:                               # noqa: BLE001 — journalisé et stocké
-        res["erreur"] = str(e)[:500]
+        tech = getattr(e, "technique", None)
+        res["erreur"] = (str(e) + (f" [détail : {tech}]" if tech else ""))[:600]
         log.warning("Collecte connexion %s : %s", cx["id"], e)
     with db.proprio() as conn:
         precedente = conn.execute("select erreur from collectes where connexion_id = %s order by id desc limit 1",
@@ -292,6 +324,13 @@ def boucle(arret: threading.Event):
                          r["traites"], r["absents"], r["erreurs"])
         except Exception:                                # noqa: BLE001
             log.exception("Analyse des conversations en échec")
+        try:
+            import comptes_rendus
+            n = comptes_rendus.echeances()
+            if n:
+                log.info("Comptes rendus automatiques : %s envoyé(s)", n)
+        except Exception:                                # noqa: BLE001
+            log.exception("Comptes rendus automatiques en échec")
         if time.time() - dernier_calcul >= config.STATS_INTERVALLE - 5:
             precalculer()
             dernier_calcul = time.time()

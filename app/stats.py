@@ -22,9 +22,18 @@ ISSUES = ["Répondu", "Messagerie", "Abandonné", "Sans réponse"]
 
 
 # ----------------------------------------------------------------- lecture
+def libelle_instant(d) -> str:
+    return f"{d:%d/%m/%Y} {d.hour} h" + (f"{d:%M}" if d.minute else "")
+
+
 def bornes(periode: str, fuseau: str, du: str = "", au: str = ""):
     maintenant = datetime.now(ZoneInfo(fuseau or "Europe/Paris")).replace(tzinfo=None, microsecond=0)
-    if du and au:
+    if du and au and ("T" in du or "T" in au):     # période personnalisée avec les heures (12/12 8 h → 14/12 18 h)
+        debut, fin = datetime.fromisoformat(du), datetime.fromisoformat(au)
+        if fin <= debut:
+            debut, fin = fin, debut
+        libelle = f"du {libelle_instant(debut)} au {libelle_instant(fin)}"
+    elif du and au:
         debut = datetime.fromisoformat(du)
         fin = datetime.fromisoformat(au) + timedelta(days=1)
         libelle = f"du {debut:%d/%m/%Y} au {(fin - timedelta(days=1)):%d/%m/%Y}"

@@ -9,7 +9,7 @@
   <div class="carte">
     <h2>Journal d'appels</h2>
     <p class="discret">Tous les appels importés : date, type, appelant (empreinte, jamais le numéro), parcours entre services, durée, statut, langue et synthèse anonymisée. Fichier CSV lisible par Excel.</p>
-    <div><a class="btn" href="/h/{{ h.id }}/journal.csv">Télécharger le CSV</a></div>
+    {% with action='/h/' ~ h.id ~ '/journal.csv', bouton='Télécharger le CSV', memo=False %}{% include "partiels/periode.html" %}{% endwith %}
   </div>
   <div class="carte">
     <h2>Statistiques et rapports</h2>

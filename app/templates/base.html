@@ -65,5 +65,34 @@
 {% endif %}
 {% block corps %}{% endblock %}
 {% block pied %}{% if not moi %}<footer class="pub-pied"><span>© 2026 CallPlot · callplot.io</span><a href="/mentions">Mentions légales</a><a href="/mentions#confidentialite">Confidentialité</a><a href="/mentions#cgu">Conditions d'utilisation</a><a href="/support">Support</a></footer>{% endif %}{% endblock %}
+<script>
+/* Période « Personnalisée » : affiche les champs date et heure à côté du choix de période */
+document.querySelectorAll('select[data-perso]').forEach(function (sel) {
+  var bloc = sel.form && sel.form.querySelector('.perso-dates');
+  if (!bloc) return;
+  var maj = function () { var p = sel.value === 'perso' || sel.value === 'dates'; bloc.hidden = !p;
+    bloc.querySelectorAll('input').forEach(function (i) { i.required = p; }); };
+  sel.addEventListener('change', maj); maj();
+});
+/* La période choisie suit la personne d'une page de pilotage à l'autre (même mémoire que le tableau de bord) */
+document.querySelectorAll('form[data-memo]').forEach(function (f) {
+  var cle = 'callplot-periode';
+  if (!location.search) {
+    try { var sv = new URLSearchParams(sessionStorage.getItem(cle) || ''), q = new URLSearchParams();
+      if (sv.get('du') && sv.get('au')) { q.set('du', sv.get('du')); q.set('au', sv.get('au')); }
+      else if (sv.get('periode')) q.set('periode', sv.get('periode'));
+      if (q.toString()) { location.replace('?' + q.toString()); return; } } catch (e) {}
+  }
+  var memoriser = function () {
+    try { var d = new FormData(f), g = new URLSearchParams(sessionStorage.getItem(cle) || '');
+      g.delete('periode'); g.delete('du'); g.delete('au');
+      if (d.get('periode') === 'dates') { g.set('du', d.get('du')); g.set('au', d.get('au')); }
+      else if (d.get('periode') !== 'tout') g.set('periode', d.get('periode'));
+      sessionStorage.setItem(cle, g.toString()); } catch (e) {}
+  };
+  if (location.search) memoriser();
+  f.addEventListener('submit', memoriser);
+});
+</script>
 </body>
 </html>

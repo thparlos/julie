@@ -256,3 +256,16 @@ form.en-ligne{display:inline}
 .liste-notifs a{display:flex;gap:12px;padding:14px 20px;border-top:1px solid var(--ligne);text-decoration:none;color:var(--encre)}
 .liste-notifs a:hover{background:var(--fond)}
 .liste-notifs a:not(.non-lue) strong{font-weight:500}
+.detail-tech{margin-top:6px;font-size:12.5px;color:var(--gris,#5b6b68)}
+.detail-tech summary{cursor:pointer}
+/* Comptes rendus */
+.grille-form{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));gap:12px 16px;align-items:end;margin:8px 0}
+.perso-dates{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.perso-dates[hidden]{display:none}
+.cr-points li{margin:4px 0}
+.cr-actions{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+summary.btn3,summary.btn2{list-style:none;display:inline-flex;align-items:center}
+summary.btn3::-webkit-details-marker{display:none}
+.filtres-periode{display:flex;flex-wrap:wrap;gap:12px;align-items:flex-end;margin:4px 0 16px}
+.filtres-periode .champ{min-width:200px}
+.pastille-menu{margin-left:auto;min-width:20px;height:20px;padding:0 6px;border-radius:10px;background:#d1453b;color:#fff;font-size:11.5px;font-weight:700;display:inline-grid;place-items:center;line-height:1}

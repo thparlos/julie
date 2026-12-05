@@ -1,0 +1,71 @@
+{% extends "hotel_base.html" %}
+{% block titre %}{{ doc.titre }}{% endblock %}
+{% block contenu %}
+<div class="entete"><div class="t"><h1>{{ doc.titre }}</h1>
+  <p class="question">{{ c.organisation }} · généré le {{ c.genere_le }}{% if doc.auteur %} par {{ doc.auteur }}{% elif doc.programme_id %} (envoi automatique){% endif %}</p></div>
+  <div class="cr-actions">
+    <a class="btn" href="/h/{{ h.id }}/documents/{{ doc.id }}/pdf">Télécharger en PDF</a>
+    <details class="menu-det"><summary class="btn2">Envoyer par e-mail</summary>
+      <div class="deroulant" style="right:0;top:48px;padding:12px">
+        <form method="post" action="/h/{{ h.id }}/documents/{{ doc.id }}/envoyer" class="pile">
+          <label class="champ">Destinataires (séparés par des virgules)<input type="text" name="destinataires" value="{{ moi.email }}" required></label>
+          <button class="btn petit">Envoyer le PDF</button></form></div></details>
+  </div></div>
+{% if info %}<div class="alerte ok">{{ info }}</div>{% endif %}{% if erreur %}<div class="alerte ko">{{ erreur }}</div>{% endif %}
+{% if c.test %}<div class="alerte info">Le standard n'a encore reçu aucun appel extérieur : les appels internes de test sont comptés.</div>{% endif %}
+
+<div class="carte">
+  <h2>Points d'attention</h2>
+  <ul class="cr-points">{% for p in c.points %}<li>{{ p }}</li>{% endfor %}</ul>
+</div>
+
+<div class="carte">
+  <h2>Chiffres clés</h2>
+  <div class="tuiles">
+  {% for t in c.tuiles %}
+    <div class="tuile"><span class="lib">{{ t.nom }}</span><span class="val" style="font-size:22px">{{ t.texte }}</span>
+      <span class="evo">{% if t.ev is not none %}{% set mieux = (t.ev > 0) != (t.inverse or false) %}<span class="{{ 'mieux' if mieux and t.ev != 0 else ('moins' if t.ev != 0 else '') }}">{{ '+' if t.ev > 0 }}{{ t.ev }}{{ ' pts' if t.points else ' %' }}</span> vs période précédente{% else %}&nbsp;{% endif %}</span></div>
+  {% endfor %}
+  </div>
+</div>
+
+{% if c.telephones %}
+<div class="carte">
+  <h2>Par téléphone</h2>
+  <div class="tableau"><table class="stack"><thead><tr><th>Téléphone ou groupe</th><th>Reçus</th><th>Décrochés</th><th>Taux</th><th>Objectif</th></tr></thead><tbody>
+  {% for t in c.telephones %}<tr><td><strong>{{ t.nom }}</strong></td><td>{{ t.recus }}</td><td>{{ t.decroches }}</td>
+    <td>{% if t.taux is not none %}<span class="{{ 'moins' if t.sous_objectif else '' }}">{{ t.taux }} %</span>{% else %}—{% endif %}</td><td class="discret">{{ t.objectif }} %</td></tr>{% endfor %}
+  </tbody></table></div>
+</div>
+{% endif %}
+
+<div class="carte">
+  <h2>Transferts</h2>
+  {% if c.transferts.total %}
+  <p>{{ c.transferts.total }} transfert(s), dont <strong>{{ c.transferts.aboutis }} %</strong> ont abouti à une personne.</p>
+  {% if c.transferts.principaux %}<div class="tableau"><table><thead><tr><th>De</th><th>Vers</th><th>Nombre</th></tr></thead><tbody>
+    {% for x in c.transferts.principaux %}<tr><td>{{ x.de }}</td><td>{{ x.vers }}</td><td>{{ x.n }}</td></tr>{% endfor %}</tbody></table></div>{% endif %}
+  {% else %}<p class="discret">Aucun transfert sur la période.</p>{% endif %}
+  {% if c.creneaux %}<h3>Créneaux avec le plus d'appels manqués</h3>
+  <ul>{% for x in c.creneaux %}<li>{{ x.libelle }} : {{ x.n }} appel(s) manqué(s)</li>{% endfor %}</ul>{% endif %}
+</div>
+
+<div class="carte">
+  <h2>Sujets d'appel et langues</h2>
+  {% set cv = c.conversations %}
+  {% if not cv.active %}<p class="discret">L'analyse des conversations est désactivée : activez-la dans <a href="/h/{{ h.id }}/reglages#analyse">Réglages</a> pour voir ici les sujets d'appel, les questions sans réponse et les langues.</p>
+  {% elif not cv.analyses %}<p class="discret">Aucune conversation analysée sur la période.</p>
+  {% else %}
+  <p>{{ cv.analyses }} conversation(s) analysée(s).</p>
+  {% if cv.sujets %}<div class="tableau"><table><thead><tr><th>Sujet</th><th>Appels</th><th>Évolution</th></tr></thead><tbody>
+    {% for s in cv.sujets %}<tr><td>{{ s.sujet }}</td><td>{{ s.n }}</td><td class="discret">{% if s.ev is not none %}{{ '+' if s.ev > 0 }}{{ s.ev }} %{% else %}nouveau{% endif %}</td></tr>{% endfor %}</tbody></table></div>{% endif %}
+  {% if cv.sans_reponse %}<h3>Questions restées sans réponse</h3><ul>{% for s in cv.sans_reponse %}<li>{{ s.sujet }} ({{ s.n }})</li>{% endfor %}</ul>{% endif %}
+  {% if cv.langues %}<h3>Langues</h3><p>{% for x in cv.langues %}{{ x.langue }} {{ x.part }} %{{ ', ' if not loop.last }}{% endfor %}</p>{% endif %}
+  {% endif %}
+</div>
+
+{% if doc.envois %}
+<div class="carte"><h2>Envois</h2><ul>{% for e in doc.envois|reverse %}<li>{{ e.le }} : {{ e.a|join(', ') }}{% if e.par %} · par {{ e.par }}{% endif %}</li>{% endfor %}</ul></div>
+{% endif %}
+<p><a class="btn3" href="/h/{{ h.id }}/rapports/{{ 'generes' if doc.genre == 'compte_rendu' else 'documents' }}">← Tous les {{ 'comptes rendus' if doc.genre == 'compte_rendu' else 'documents' }}</a></p>
+{% endblock %}

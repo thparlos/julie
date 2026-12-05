@@ -9,14 +9,15 @@ sys.path.insert(0, str(__import__("pathlib").Path(__file__).resolve().parents[1]
 import logging
 mails = []
 import emails
-emails.envoyer = lambda to, sujet, texte, bouton=None: mails.append((to, sujet, texte))
+emails.envoyer = lambda to, sujet, texte, bouton=None, pieces=None: mails.append((to, sujet, texte, pieces))
 import yeastar, collecte
+VraiClient = yeastar.Client
 
 class FauxClient:
-    def __init__(self, hote, cid, secret, timeout=15):
+    def __init__(self, hote, cid, secret, timeout=15, **kw):
         self.hote, self.client_id = yeastar.normaliser_hote(hote), cid
         if secret != "bon": raise yeastar.ErreurYeastar("Connexion refusée par Yeastar (code 20004).", 20004)
-    def fermer(self): pass
+    def fermer(self, revoquer=False): pass
     def jeton_valide(self): return "t"
     def verifier(self): return [{"nom": "Connexion à l'API", "ok": True, "detail": "ok", "aide": None}]
     def postes(self): return [{"numero": n, "nom": nom} for n, nom in [("201","Accueil"),("230","Spa"),("301","Dunes accueil")]]
@@ -87,6 +88,7 @@ with TestClient(main.app) as app:
         ns = c.execute("select * from notifications where utilisateur_id = %s order by id", (claire,)).fetchall()
     ok(any("connecté votre standard" in n["titre"] for n in ns) and any("nom technique" in (n["texte"] or "") for n in ns), "notification : standard connecté par le prestataire, noms techniques signalés")
     r = dir_.get(f"/h/{hid}/telephones"); ok('class="pastille"' in r.text and "Tout marquer comme lu" in r.text, "cloche avec pastille de notifications non lues")
+    ok('class="pastille-menu"' in r.text and 'href="/notifications"' in r.text, "onglet Notifications dans le menu latéral, avec la pastille")
     r = dir_.get(f"/notifications/{ns[0]['id']}", follow_redirects=False)
     ok(r.status_code == 303 and r.headers["location"] == f"/h/{hid}/telephones", "ouvrir une notification mène à la page concernée")
     with db.proprio() as c: ok(c.execute("select lu_le from notifications where id = %s", (ns[0]["id"],)).fetchone()["lu_le"] is not None, "notification ouverte : marquée comme lue")
@@ -346,5 +348,89 @@ with TestClient(main.app) as app:
         a2 = c.execute("select archive_le, secret_chiffre from pbx_connexions where id = %s", (cx2,)).fetchone()
     ok(a2["archive_le"] is not None and a2["secret_chiffre"] is None, "ancien standard propre archivé, clés effacées")
     ok("ancien(s) standard(s) archivé(s)" in dir_.get(f"/h/{hid}/standard").text, "standards archivés signalés")
+    # Période personnalisée (dates et heures) : statistiques, journal, export
+    r = dir_.get(f"/h/{hid}/stats.json", params={"du": "2026-12-04T10:00", "au": "2026-12-04T10:12"})
+    ok(r.status_code == 200 and r.json()["contexte"]["periode"] == "du 04/12/2026 10 h au 04/12/2026 10 h12", f"statistiques sur une période avec heures ({r.json()['contexte']['periode']})")
+    tous = dir_.get(f"/h/{hid}/stats.json", params={"du": "2026-12-04", "au": "2026-12-04"}).json()["contexte"]["appels"]
+    ok(r.json()["contexte"]["appels"] < tous, "les heures restreignent bien la période")
+    ok(dir_.get(f"/h/{hid}/stats.json", params={"du": "2026-12-04T10:00x", "au": "2026-12-04"}).status_code == 400, "date invalide refusée")
+    ok("Personnalisée (dates et heures)" in dir_.get(f"/h/{hid}/tableau/telephonie").text, "choix Personnalisée sur les pages de statistiques")
+    r = dir_.get(f"/h/{hid}/journal", params={"periode": "dates", "du": "2026-12-04T10:14", "au": "2026-12-04T10:16"})
+    ok("du 04/12/2026 10 h14 au 04/12/2026 10 h16" in r.text and "journal.csv?du=2026-12-04T10%3A14" in r.text, "journal filtré par dates et heures, export CSV de la même période")
+    csv_ = dir_.get(f"/h/{hid}/journal.csv", params={"du": "2026-12-04T10:14", "au": "2026-12-04T10:16"})
+    ok(csv_.text.count("\n") == 2 and "20261204-1014" in csv_.headers["content-disposition"], "export CSV limité à la période")
+    ok(dir_.get(f"/h/{hid}/journal", params={"periode": "7j", "du": "2026-12-04T10:14", "au": "2026-12-04T10:16"}).text.count("7 derniers jours") >= 1, "raccourci choisi : les dates laissées dans le formulaire sont ignorées")
+    ok("Personnalisée (dates et heures)" in dir_.get(f"/h/{hid}/export").text, "export : choix de la période")
+    # Comptes rendus automatiques
+    import comptes_rendus as cr
+    from datetime import datetime as _dt
+    d, f, lib = cr.periode("semaine", "Europe/Paris", _dt(2026, 12, 9, 10, 0))
+    ok((d, f) == (_dt(2026, 11, 30), _dt(2026, 12, 7)), f"semaine précédente : du lundi au lundi ({lib})")
+    d, f, lib = cr.periode("mois", "Europe/Paris", _dt(2026, 12, 1, 7, 0))
+    ok((d, f, lib) == (_dt(2026, 11, 1), _dt(2026, 12, 1), "novembre 2026"), "mois précédent")
+    ok(cr.prochaine_echeance("hebdo", "Europe/Paris", _dt(2026, 12, 9, 10)) == _dt(2026, 12, 14, 7), "prochain envoi hebdo : lundi 7 h")
+    ok(cr.prochaine_echeance("mensuel", "Europe/Paris", _dt(2026, 12, 1, 6)) == _dt(2026, 12, 1, 7), "prochain envoi mensuel : le 1er à 7 h")
+    ok("Comptes rendus automatiques" in dir_.get(f"/h/{hid}/rapports/automatiques").text, "page Comptes rendus automatiques")
+    dir_.post(f"/h/{hid}/comptes-rendus/programmes", data={"nom": "Point hebdo", "frequence": "hebdo", "destinataires": "direction@hotel.test, pas-une-adresse"})
+    with db.proprio() as c: prog = c.execute("select * from comptes_rendus_programmes where hotel_id = %s", (hid,)).fetchone()
+    ok(prog and list(prog["destinataires"]) == ["direction@hotel.test"] and prog["actif"], "envoi hebdo programmé, adresses invalides écartées")
+    n0 = len(mails)
+    r = dir_.post(f"/h/{hid}/comptes-rendus/maintenant", data={"periode": "perso", "du": "2026-12-04T00:00", "au": "2026-12-05T00:00", "destinataires": "claire@hotel.test"}, follow_redirects=False)
+    ok(r.status_code == 303 and "/documents/" in r.headers["location"], "compte rendu ponctuel sur une période personnalisée")
+    doc_url = r.headers["location"].split("?")[0]
+    envoi = mails[n0:]
+    ok(len(envoi) == 1 and envoi[0][3] and envoi[0][3][0][1][:4] == b"%PDF" and "Compte rendu" in envoi[0][1], "compte rendu envoyé par e-mail avec le PDF en pièce jointe")
+    r = dir_.get(doc_url); ok("Chiffres clés" in r.text and "Appels reçus" in r.text and "Points d'attention" in r.text and "du 04/12/2026 0 h au 05/12/2026 0 h" in r.text, "compte rendu consultable en ligne")
+    with db.proprio() as c: contenu = c.execute("select contenu from documents where id = %s", (int(doc_url.rsplit("/", 1)[1]),)).fetchone()["contenu"]
+    ok(contenu["tuiles"][0]["valeur"] >= 1, f"compte rendu calculé sur les vrais appels ({contenu['tuiles'][0]['valeur']} reçus)")
+    r = dir_.get(doc_url + "/pdf"); ok(r.headers["content-type"] == "application/pdf" and r.content[:4] == b"%PDF", "téléchargement en PDF")
+    dir_.post(doc_url + "/envoyer", data={"destinataires": "associe@hotel.test"})
+    ok(mails[-1][0] == "associe@hotel.test" and mails[-1][3], "bouton Envoyer par e-mail")
+    ok("Envoyer par e-mail" in dir_.get(f"/h/{hid}/rapports/generes").text, "onglet Comptes rendus générés")
+    ok(pre.get(doc_url, follow_redirects=False).status_code in (303, 403), "le prestataire Intégration n'accède pas aux comptes rendus")
+    with db.proprio() as c: c.execute("update comptes_rendus_programmes set prochain = now() - interval '1 minute' where id = %s", (prog["id"],))
+    n0 = len(mails)
+    ok(cr.echeances() == 1 and mails[n0][0] == "direction@hotel.test", "envoi automatique à l'échéance")
+    with db.proprio() as c:
+        p2 = c.execute("select prochain from comptes_rendus_programmes where id = %s", (prog["id"],)).fetchone()["prochain"]
+        nb = c.execute("select count(*) n from documents where programme_id = %s", (prog["id"],)).fetchone()["n"]
+        nt = c.execute("select count(*) n from notifications where hotel_id = %s and titre like 'Compte rendu envoyé%%'", (hid,)).fetchone()["n"]
+    ok(nb == 1 and nt >= 1 and p2 > __import__("datetime").datetime.now(__import__("datetime").timezone.utc), "compte rendu rangé, notification, prochaine échéance planifiée")
+    ok(cr.echeances() == 0, "pas de double envoi")
+    dir_.post(f"/h/{hid}/comptes-rendus/programmes/{prog['id']}/supprimer")
+    with db.proprio() as c: ok(c.execute("select count(*) n from documents where programme_id is null and hotel_id = %s", (hid,)).fetchone()["n"] >= 2, "envoi supprimé, comptes rendus gardés")
     r = pre.get("/"); ok(r.url.path == f"/h/{hp}" and "Espace prestataire" not in r.text, "prestataire qui est aussi client : agit comme un client")
+# Jeton Yeastar : un seul, réutilisé (même après redémarrage), libéré à la fin ; erreurs lisibles
+import httpx
+appels_y = {"get_token": 0, "del_token": 0, "liste": 0}
+reponses = {"token": 0, "liste_10004": False}
+def yeastar_simule(req):
+    if req.url.path.endswith("/get_token"):
+        appels_y["get_token"] += 1
+        return httpx.Response(200, json={"errcode": reponses["token"], "access_token": f"jeton{appels_y['get_token']}", "access_token_expire_time": 1800})
+    if req.url.path.endswith("/del_token"):
+        appels_y["del_token"] += 1; return httpx.Response(200, json={"errcode": 0})
+    appels_y["liste"] += 1
+    if reponses["liste_10004"]:
+        reponses["liste_10004"] = False; return httpx.Response(200, json={"errcode": 10004})
+    return httpx.Response(200, json={"errcode": 0, "total_number": 1, "data": []})
+def vrai(**kw):
+    c = VraiClient("x.yeastarcloud.com", "id", "secret", **kw)
+    c.http = httpx.Client(base_url="https://x.yeastarcloud.com/openapi/v1.0/", transport=httpx.MockTransport(yeastar_simule))
+    return c
+garde = {}
+c1 = vrai(sauver=lambda j, e: garde.update(j=j, e=e))
+c1.requete("extension/list"); c1.requete("/openapi/v2.0/cdr/list"); c1.verifier()
+ok(appels_y["get_token"] == 1 and garde["j"] == "jeton1", "un seul jeton Yeastar pour plusieurs lectures et la vérification")
+c2 = vrai(jeton=garde["j"], expire=garde["e"]); c2.requete("extension/list")
+ok(appels_y["get_token"] == 1, "après un redémarrage, le jeton gardé est réutilisé (aucun nouveau jeton)")
+reponses["liste_10004"] = True; c2.requete("extension/list")
+ok(appels_y["get_token"] == 2, "jeton expiré côté Yeastar : un nouveau jeton, une seule fois")
+c2.fermer(revoquer=True); ok(appels_y["del_token"] == 1 and c2.jeton is None, "jeton libéré auprès de Yeastar")
+reponses["token"] = 60002
+try:
+    vrai().jeton_valide(); ok(False, "60002 aurait dû échouer")
+except yeastar.ErreurYeastar as e:
+    ok("code" not in str(e) and "30 minutes" in str(e) and "60002" in e.technique, "limite de 8 jetons : message lisible, code dans le détail")
+ok("Rien à faire" in main._erreur_en_deux("Connexion refusée par Yeastar (code 60002). Consultez la liste des codes d'erreur Yeastar.")[0], "ancienne erreur enregistrée : traduite en message lisible")
 print("Tous les tests sont passés.")

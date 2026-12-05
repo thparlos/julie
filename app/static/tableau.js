@@ -290,7 +290,7 @@
   }
   function charger() {
     var p = params();
-    if (!p) { etat.textContent = "Choisissez les deux dates."; return; }
+    if (!p) { etat.textContent = "Choisissez la date et l'heure de début et de fin."; return; }
     var q = new URLSearchParams(p); q.delete("onglet");
     history.replaceState(null, "", "?" + p.toString());
     document.querySelectorAll(".onglets a").forEach(function (a) { var t = new URLSearchParams(p); t.set("onglet", a.dataset.onglet); a.href = "?" + t.toString(); });
@@ -310,6 +310,8 @@
   // filtres repris de l'adresse
   var u = new URLSearchParams(location.search);
   if (!location.search) { try { var sv = sessionStorage.getItem("callplot-periode"); if (sv) u = new URLSearchParams(sv); } catch (e) {} }
+  // anciennes dates sans heure (2026-12-12) : complétées pour le champ date et heure
+  ["du", "au"].forEach(function (k) { var v = u.get(k); if (v && v.indexOf("T") < 0) u.set(k, v + (k === "du" ? "T00:00" : "T23:59")); });
   ["periode", "type", "du", "au"].forEach(function (k) { if (u.get(k) && form[k]) form[k].value = u.get(k); });
   if (u.get("du") && u.get("au")) form.periode.value = "dates";
   if (u.get("comparer") === "non") form.comparer.checked = false;

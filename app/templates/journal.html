@@ -2,16 +2,17 @@
 {% block titre %}Journal d'appels · {{ h.nom }}{% endblock %}
 {% block contenu %}
 <div class="entete"><div class="t"><h1>Journal d'appels</h1><p class="question">Chaque appel, son parcours entre les services et sa synthèse.</p></div>
-  <a class="btn2" href="/h/{{ h.id }}/journal.csv">Exporter en CSV</a></div>
+  <a class="btn2" href="/h/{{ h.id }}/journal.csv{{ requete }}">Exporter en CSV</a></div>
 {% if not cx or not cx.connecte_le %}
 {% include "partiels/non_connecte.html" %}
 {% else %}
 {% include "partiels/collecte.html" %}
+{% with action=None, bouton='Afficher', memo=True %}{% include "partiels/periode.html" %}{% endwith %}
 <div class="carte plat">
-  <div class="ligne" style="padding:16px 20px"><h2 class="pousse">{{ appels|length }} appel(s) les plus récents</h2>
+  <div class="ligne" style="padding:16px 20px"><h2 class="pousse">{% if per.periode == 'tout' %}{{ appels|length }} appel(s) les plus récents{% else %}{{ appels|length }}{% if appels|length >= limite %}+{% endif %} appel(s) · {{ per.libelle }}{% endif %}</h2>
     <span class="discret">{% if derniere and derniere.fin %}Mis à jour le {{ derniere.fin.strftime('%d/%m à %H:%M') }}{% endif %}</span></div>
   {% include "partiels/appels.html" %}
 </div>
-<p class="discret">Les 200 derniers appels sont affichés ; l'export CSV contient tout le journal. Les numéros des appelants ne sont jamais conservés : « Client #a1f3 » est une empreinte qui permet de repérer les rappels.</p>
+<p class="discret">{% if per.periode == 'tout' %}Les 200 derniers appels sont affichés ; l'export CSV contient tout le journal.{% else %}L'export CSV contient tous les appels de la période choisie.{% endif %} Les numéros des appelants ne sont jamais conservés : « Client #a1f3 » est une empreinte qui permet de repérer les rappels.</p>
 {% endif %}
 {% endblock %}
