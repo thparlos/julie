@@ -19,8 +19,8 @@ import stats
 
 log = logging.getLogger("julie.comptes_rendus")
 
-FREQUENCES = {"hebdo": "Chaque semaine (le lundi, semaine précédente)",
-              "mensuel": "Chaque mois (le 1er, mois précédent)"}
+FREQUENCES = {"hebdo": "Chaque semaine (lundi 7 h)",
+              "mensuel": "Chaque mois (le 1er à 7 h)"}
 PERIODES_IMMEDIATES = {"semaine": "La semaine dernière (lundi à dimanche)", "mois": "Le mois dernier",
                        "7j": "Les 7 derniers jours", "30j": "Les 30 derniers jours"}
 HEURE_ENVOI = 7          # heure locale de l'envoi automatique
@@ -356,7 +356,7 @@ def envoyer(c, doc, destinataires: list[str], par: str | None = None) -> None:
                        + (f"\nEnvoyé par {par}.\n" if par else ""),
                        bouton="Voir le compte rendu", pieces=[fichier])
     c.execute("update documents set envois = envois || %s::jsonb where id = %s",
-              (json.dumps([{"le": datetime.now().isoformat(timespec="minutes"), "a": destinataires, "par": par}]), doc["id"]))
+              (json.dumps([{"le": datetime.now(ZoneInfo("Europe/Paris")).strftime("%d/%m/%Y à %H:%M"), "a": destinataires, "par": par}]), doc["id"]))
 
 
 def echeances() -> int:
