@@ -1,0 +1,23 @@
+{% extends "hotel_base.html" %}
+{% block titre %}Vue d'ensemble · {{ h.nom }}{% endblock %}
+{% block contenu %}
+<div class="entete"><div class="t"><h1>Vue d'ensemble</h1><p class="question">L'essentiel de l'activité téléphonique de {{ h.nom }}, en un coup d'œil.</p></div></div>
+{% if not cx or not cx.connecte_le %}
+{% include "partiels/non_connecte.html" %}
+{% else %}
+{% include "partiels/collecte.html" %}
+{% include "partiels/filtres.html" %}
+<div id="etat" class="discret" role="status">Chargement des statistiques…</div>
+<div id="cartes" class="cartes" data-hotel="{{ h.id }}" data-onglet="ensemble" data-ids="{{ cartes_ids }}"></div>
+<details id="absentes" class="carte absentes" hidden><summary><strong>Pas encore assez de données</strong> <span class="discret" id="nb-absentes"></span></summary><ul></ul></details>
+<div class="carte plat">
+  <div class="ligne" style="padding:16px 20px"><h2 class="pousse">Derniers appels</h2>
+    <span class="discret">{% if derniere and derniere.fin %}Mis à jour le {{ derniere.fin.strftime('%d/%m à %H:%M') }}{% endif %}</span>
+    <a class="btn2 petit" href="/h/{{ h.id }}/journal">Tout le journal</a></div>
+  {% include "partiels/appels.html" %}
+</div>
+<p class="discret">Les numéros des appelants ne sont pas conservés : « Client #a1f3 » est une empreinte qui permet de repérer les rappels.</p>
+<script src="/static/vendor/echarts-6.1.0.min.js"></script>
+<script src="/static/tableau.js"></script>
+{% endif %}
+{% endblock %}

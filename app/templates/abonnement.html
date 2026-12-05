@@ -1,0 +1,87 @@
+{% extends "hotel_base.html" %}
+{% block titre %}Paiement et abonnement · {{ h.nom }}{% endblock %}
+{% block contenu %}
+<div class="entete"><div class="t"><h1>Paiement et abonnement</h1><p class="question">La formule de l'organisation, sa consommation et ses paiements.</p></div><span class="demo-tag">Paiement simulé : aucun débit</span></div>
+{% if info %}<div class="alerte ok">{{ info }}</div>{% endif %}
+<nav class="onglets" aria-label="Rubriques">
+  {% for k, v in [('abo', 'Mon abonnement'), ('formules', 'Formules'), ('factures', 'Paiements')] %}
+  <a href="?vue={{ k }}" class="{{ 'actif' if vue == k }}"{% if vue == k %} aria-current="page"{% endif %}>{{ v }}</a>{% endfor %}
+</nav>
+{% if vue == 'abo' %}
+  {% if abo.statut == 'termine' %}
+  <div class="carte"><div class="carte-tete"><h2>{{ abo.libelle }} le {{ abo.termine }}</h2><span class="badge ko">Accès suspendu</span></div>
+    <p>L'accès à l'espace est suspendu, sauf cette page et l'export. <strong>Souscrire une formule rouvre tout immédiatement</strong>, avec l'historique intact.</p>
+    <dl class="def"><dt>Vos données</dt><dd>Conservées jusqu'au <strong>{{ abo.suppression }}</strong> (90 jours), puis supprimées. Un e-mail vous prévient 30 jours et 7 jours avant.</dd>
+      <dt>Export</dt><dd>Toujours possible pendant ces 90 jours, depuis <a href="/h/{{ h.id }}/export">Exporter mes données</a>.</dd>
+      <dt>Factures</dt><dd>Conservées 10 ans.</dd></dl>
+    <div class="ligne"><a class="btn" href="?vue=formules">Choisir une formule</a><a class="btn2" href="/h/{{ h.id }}/export">Exporter mes données</a></div></div>
+  {% else %}
+  <div class="grille2">
+    <div class="carte"><div class="carte-tete"><h2>{{ 'Essai gratuit' if abo.statut == 'essai' else 'Formule ' ~ abo.formule.nom }}</h2>
+      <span class="badge {{ abo.classe }}">{{ 'Essai en cours' if abo.statut == 'essai' else 'Active' }}</span></div>
+      <dl class="def">
+      {% if abo.statut == 'essai' %}
+        <dt>Fin de l'essai</dt><dd>{{ abo.fin }} ({{ abo.jours }} jour(s) restant(s))</dd>
+        <dt>Montant</dt><dd>Gratuit, sans carte bancaire</dd>
+        <dt>Ensuite</dt><dd>Choisissez une formule avant la fin : sinon seuls le paiement et l'export restent accessibles.</dd>
+      {% else %}
+        <dt>Montant</dt><dd>{{ euros(abo.formule.prix) }} HT par mois ({{ euros(abo.formule.prix * 1.2) }} TTC)</dd>
+        <dt>Périodicité</dt><dd>Mensuelle</dd>
+        <dt>Client depuis</dt><dd>{{ date_fr(h.abonne_le) if h.abonne_le else 'avant la mise en place des abonnements' }}</dd>
+      {% endif %}
+      </dl>
+      <div class="ligne"><a class="btn{{ '2' if abo.statut == 'actif' }}" href="?vue=formules">{{ 'Changer de formule' if abo.statut == 'actif' else 'Choisir une formule' }}</a></div>
+    </div>
+    <div class="carte"><div class="carte-tete"><h2>Heures d'analyse</h2><span class="i" tabindex="0" data-t="Les heures couvrent la transcription et la synthèse des conversations. Les statistiques téléphoniques sont illimitées.">i</span></div>
+      <div class="tuile" style="border:0;padding:0"><span class="val">{{ '%.1f'|format(abo.utilisees)|replace('.', ',') }} h <small style="font-size:16px;color:var(--gris);font-weight:500">/ {{ '%.0f'|format(abo.quota) }} h</small></span>
+        <span class="lib">{{ "incluses dans l'essai" if abo.statut == 'essai' else 'incluses ce mois-ci' }}{% if not h.transcription %} · analyse des conversations désactivée{% endif %}</span></div>
+      <div class="jauge" role="img" aria-label="{{ '%.0f'|format(abo.pct * 100) }} % utilisés"><i style="width:{{ [abo.pct * 100, 100]|min }}%;background:{{ 'var(--ko)' if abo.pause else ('#E0A030' if abo.pct >= 0.8 else 'var(--accent)') }}"></i></div>
+      {% if abo.statut == 'essai' %}
+        <p class="discret">L'essai comprend 5 h d'analyse. Une fois utilisées, l'analyse se met en pause jusqu'à la souscription ; les statistiques continuent.</p>
+      {% else %}
+      <form method="post" action="/h/{{ h.id }}/abonnement/plafond" class="pile" style="gap:10px">
+        <label class="case"><input type="checkbox" name="depassement" value="1"{% if h.depassement %} checked{% endif %}> Dépassement automatique : {{ euros(abo.formule.depassement) }} HT par heure au-delà du forfait</label>
+        <label class="champ" style="max-width:280px">Plafond mensuel de dépassement (€ HT)<input type="text" name="plafond" value="{{ h.plafond_euros }}" inputmode="numeric"></label>
+        <dl class="def"><dt>Hors forfait ce mois-ci</dt><dd>{{ '%.1f'|format(abo.hors_forfait)|replace('.', ',') }} h · {{ euros(abo.cout_hors_forfait) }} HT sur {{ euros(abo.plafond) }}</dd></dl>
+        <div><button class="btn2 petit">Enregistrer</button></div>
+      </form>
+      <p class="discret">Plafond atteint ou dépassement désactivé : l'analyse se met en pause jusqu'au mois suivant, les statistiques continuent. Une alerte s'affiche à 80 % et à 100 %.</p>
+      {% endif %}
+    </div>
+  </div>
+  {% endif %}
+  <div class="carte" style="border-style:dashed"><div class="carte-tete"><h2>Zone de test</h2><span class="demo-tag">Simulation</span></div>
+    <p class="discret">Pour essayer les différents cas avant le branchement du vrai paiement. Rien n'est facturé.</p>
+    <form method="post" action="/h/{{ h.id }}/abonnement/test" class="ligne">
+      <button class="btn2 petit" name="action" value="essai_j3">Essai : plus que 3 jours</button>
+      <button class="btn2 petit" name="action" value="fin_essai">Terminer l'essai maintenant</button>
+      <button class="btn2 petit" name="action" value="fin_abonnement">Terminer l'abonnement maintenant</button>
+    </form>
+  </div>
+{% elif vue == 'formules' %}
+  <p class="discret">Prix hors taxes, paiement mensuel. Statistiques et journal d'appels illimités dans toutes les formules.</p>
+  <div class="formules">
+  {% for f in FORMULES.values() %}
+    {% set actuelle = abo.statut == 'actif' and abo.formule.id == f.id %}
+    <form method="post" action="/h/{{ h.id }}/abonnement/souscrire" class="formule{{ ' actuelle' if actuelle }}">
+      {% if actuelle %}<span class="badge ok" style="align-self:flex-start">Formule actuelle</span>{% endif %}
+      <h3>{{ f.nom }}</h3><span class="discret">{{ f.pour }}</span>
+      <span class="prix">{{ f.prix }} € <small>HT / mois</small></span>
+      <ul><li><strong>{{ f.heures }} h</strong> d'analyse des conversations par mois</li><li>Statistiques et journal illimités</li><li>Rapports CallPlot</li><li>Heure supplémentaire : {{ euros(f.depassement) }} HT</li></ul>
+      <input type="hidden" name="formule" value="{{ f.id }}">
+      {% if not actuelle %}<button class="btn{{ '' if f.id == 'pro' else '2' }}" style="margin-top:auto">{{ 'Choisir' if abo.statut != 'actif' else 'Passer à cette formule' }} · payer {{ euros(f.prix * 1.2) }} TTC</button>{% endif %}
+    </form>
+  {% endfor %}
+    <div class="formule"><h3>Collectivités</h3><span class="discret">Mairies, offices de tourisme, établissements publics</span><span class="prix" style="font-size:22px">Sur devis</span>
+      <ul><li>Volume d'heures adapté</li><li>Paiement par virement ou mandat administratif</li><li>Facture déposée sur Chorus Pro</li></ul>
+      <a class="btn2" href="/support" style="margin-top:auto">Nous contacter</a></div>
+  </div>
+  <p class="discret"><span class="demo-tag">Simulation</span> Le paiement n'est pas encore branché : le bouton active la formule tout de suite, sans aucun débit. Tarifs indicatifs.</p>
+{% else %}
+  <div class="carte plat"><div class="tableau"><table class="stack"><thead><tr><th>Date</th><th>Formule</th><th class="n">Montant TTC</th><th>Statut</th></tr></thead><tbody>
+  {% for pmt in paiements %}<tr><td>{{ pmt.paye_le.strftime('%d/%m/%Y') }}</td><td>{{ FORMULES[pmt.formule].nom if pmt.formule in FORMULES else pmt.formule }}</td><td class="n">{{ euros(pmt.montant|float) }}</td><td><span class="badge neutre">Simulé</span></td></tr>
+  {% else %}<tr><td colspan="4" class="discret">Aucun paiement pour l'instant.</td></tr>{% endfor %}
+  </tbody></table></div></div>
+  <p class="discret">Les factures seront envoyées par e-mail et conservées 10 ans dès le branchement du paiement. Coordonnées de facturation : celles de la <a href="/h/{{ h.id }}/reglages">fiche Organisation</a>.</p>
+{% endif %}
+{% endblock %}

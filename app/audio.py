@@ -39,16 +39,18 @@ def _code(libelle: str) -> str:
 
 # ----------------------------------------------------------------- 1. appels à analyser
 def preparer():
+    import abonnement
     with db.proprio() as c:
+        pause = abonnement.hotels_en_pause(c)   # essai ou abonnement terminé, forfait et plafond atteints
         c.execute(
             """insert into traitements_audio (hotel_id, appel_id, duree_s, statut, maj_le)
                select a.hotel_id, a.id, a.duree_s, 'attendu', now()
                from appels a join hotels h on h.id = a.hotel_id
-               where h.transcription and a.connexion_id is not null
+               where h.transcription and a.connexion_id is not null and h.id <> all(%s::uuid[])
                  and a.importe_le >= coalesce(h.transcription_depuis, now()) - interval '1 day'
                  and exists (select 1 from etapes e where e.appel_id = a.id and e.decroche_humain
                              and coalesce(e.conversation_s, 0) >= %s)
-               on conflict (appel_id) do nothing""", (config.IA_CONVERSATION_MIN_S,))
+               on conflict (appel_id) do nothing""", (pause, config.IA_CONVERSATION_MIN_S))
 
 
 def minutes_du_jour() -> float:

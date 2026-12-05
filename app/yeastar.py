@@ -9,11 +9,11 @@ import httpx
 HOTE_RE = r"(?:[a-zA-Z0-9-]+\.)+yeastarcloud\.com"
 
 AIDE_CODES = {
-    -1: "Échec générique Yeastar : vérifiez que l'adresse IP du serveur Julie est autorisée "
+    -1: "Échec générique Yeastar : vérifiez que l'adresse IP du serveur CallPlot est autorisée "
         "(Integrations → API), qu'il n'y a pas déjà 8 connexions ouvertes et que l'ID et le secret sont à jour.",
     10005: "Accès refusé : l'application API n'a pas le droit de lire cette ressource.",
-    70004: "L'adresse IP du serveur Julie est bloquée par le PBX.",
-    70087: "L'adresse IP du serveur Julie n'est pas autorisée dans Integrations → API.",
+    70004: "L'adresse IP du serveur CallPlot est bloquée par le PBX.",
+    70087: "L'adresse IP du serveur CallPlot n'est pas autorisée dans Integrations → API.",
 }
 
 

@@ -2,8 +2,7 @@
 {% block titre %}Connexion{% endblock %}
 {% block corps %}
 <div class="etroit"><div class="carte">
-  <div class="logo">Julie</div>
-  <h1 style="font-size:24px">Connexion</h1>
+  <h1 style="font-size:24px">Connexion à CallPlot</h1>
   {% if erreur %}<div class="alerte ko">{{ erreur }}</div>{% endif %}
   {% if info %}<div class="alerte ok">{{ info }}</div>{% endif %}
   <form method="post" action="/connexion" class="carte" style="padding:0;border:0">
@@ -18,6 +17,6 @@
     <input type="email" name="email" placeholder="vous@exemple.fr" required class="pousse" aria-label="Adresse e-mail pour le lien">
     <button class="btn2">Recevoir un lien par e-mail</button>
   </form>
-  <p class="discret">Pas encore de compte ? <a href="/inscription?suite={{ suite|urlencode }}{% if suite.startswith('/invitation') %}&invite=1{% endif %}">Créer un compte</a></p>
+  <p class="discret">Pas encore de compte ? <a href="/inscription?suite={{ suite|urlencode }}{% if suite.startswith('/invitation') %}&invite=1{% endif %}">Essayer gratuitement</a></p>
 </div></div>
 {% endblock %}

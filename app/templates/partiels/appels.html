@@ -1,0 +1,18 @@
+<div class="tableau"><table class="stack">
+  <thead><tr><th>Date</th><th>Type</th><th>Appelant</th><th>Parcours</th><th>Durée</th><th>Statut</th><th>Synthèse</th></tr></thead>
+  <tbody>
+  {% for a in appels %}
+  <tr><td>{{ a.debut.strftime('%d/%m %H:%M') if a.debut else '—' }}</td>
+    <td>{{ {'Inbound':'Entrant','Outbound':'Sortant','Internal':'Interne'}.get(a.type, a.type or '—') }}</td>
+    <td>{% if a.appelant %}Client #{{ a.appelant }}{% if a.rappels %} <span class="badge att">rappel</span>{% endif %}{% else %}—{% endif %}</td>
+    <td>{{ a.parcours }}{% if a.transfere %} <span class="badge neutre">transfert</span>{% endif %}</td><td>{{ duree(a.traitement_s or a.duree_s) }}</td>
+    <td><span class="badge {{ {'Répondu':'ok','Sans réponse':'ko','Abandonné':'ko'}.get(a.statut, 'att') }}">{{ a.statut }}</span></td>
+    <td class="discret">{% if a.resume %}{% if a.langue and a.langue != 'fr' %}<span class="badge neutre">{{ a.langue|upper }}</span> {% endif %}{{ a.resume }}
+      {% elif a.analyse in ('attendu', 'en_cours') %}analyse en cours
+      {% elif a.analyse == 'absent' %}pas d'enregistrement
+      {% elif a.analyse == 'erreur' %}analyse en échec
+      {% else %}—{% endif %}</td></tr>
+  {% else %}
+  <tr><td colspan="7" class="discret">Aucun appel importé pour l'instant. La collecte passe toutes les 5 minutes.</td></tr>
+  {% endfor %}
+  </tbody></table></div>

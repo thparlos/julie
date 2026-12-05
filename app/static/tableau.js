@@ -1,4 +1,4 @@
-/* Tableau de bord Julie : lit /h/<id>/stats.json et dessine chaque carte avec ECharts.
+/* Tableau de bord CallPlot : lit /h/<id>/stats.json et dessine chaque carte avec ECharts.
    Couleurs : série #257de0, journée #84b9f3, nuit #0e3d7e, comparaison gris, grille #e7e7e7. */
 (function () {
   "use strict";
@@ -258,7 +258,9 @@
     var msg = ctx.periode + " · " + nombre(ctx.appels) + " appel(s) · calculé le " + res.calcule_le + " · actualisé toutes les 10 minutes";
     if (ctx.test) msg += ". Aucun appel entrant pour l'instant : les chiffres incluent les appels internes (PBX de test).";
     etat.textContent = msg;
-    var cartes = res.cartes.filter(function (c) { return c.onglet === ONGLET; });
+    var IDS = zone.dataset.ids ? zone.dataset.ids.split(",") : null;
+    var cartes = res.cartes.filter(function (c) { return IDS ? IDS.indexOf(c.id) >= 0 : c.onglet === ONGLET; });
+    if (IDS) cartes.sort(function (a, b) { return IDS.indexOf(a.id) - IDS.indexOf(b.id); });
     var absentes = document.getElementById("absentes"), ul = absentes.querySelector("ul");
     ul.innerHTML = "";
     var nbAbs = 0;
@@ -292,6 +294,11 @@
     var q = new URLSearchParams(p); q.delete("onglet");
     history.replaceState(null, "", "?" + p.toString());
     document.querySelectorAll(".onglets a").forEach(function (a) { var t = new URLSearchParams(p); t.set("onglet", a.dataset.onglet); a.href = "?" + t.toString(); });
+    // La période choisie suit la personne d'une page de pilotage à l'autre (menu latéral)
+    var garde = new URLSearchParams();
+    ["periode", "du", "au", "type", "comparer"].forEach(function (k) { if (p.get(k)) garde.set(k, p.get(k)); });
+    document.querySelectorAll("a[data-pilote]").forEach(function (a) { a.href = a.dataset.pilote + (garde.toString() ? "?" + garde.toString() : ""); });
+    try { sessionStorage.setItem("callplot-periode", garde.toString()); } catch (e) {}
     etat.textContent = "Chargement des statistiques…";
     fetch("/h/" + HOTEL + "/stats.json?" + q.toString(), { credentials: "same-origin" })
       .then(function (r) { if (!r.ok) throw new Error(r.status); return r.json(); })
@@ -302,6 +309,7 @@
   }
   // filtres repris de l'adresse
   var u = new URLSearchParams(location.search);
+  if (!location.search) { try { var sv = sessionStorage.getItem("callplot-periode"); if (sv) u = new URLSearchParams(sv); } catch (e) {} }
   ["periode", "type", "du", "au"].forEach(function (k) { if (u.get(k) && form[k]) form[k].value = u.get(k); });
   if (u.get("du") && u.get("au")) form.periode.value = "dates";
   if (u.get("comparer") === "non") form.comparer.checked = false;

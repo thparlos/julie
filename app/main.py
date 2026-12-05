@@ -1,8 +1,12 @@
-"""Julie AI — plateforme en ligne (tranche 1).
+"""CallPlot — plateforme en ligne (callplot.io).
 
-Comptes (mot de passe ou lien magique), espaces hôtel / prestataire, rôles par hôtel,
-invitations, intégration Yeastar (PBX propre ou mutualisé), liste des appels et chiffres clés.
+Comptes (mot de passe ou lien magique), espaces organisation / prestataire, rôles par organisation,
+invitations, intégration Yeastar (PBX propre ou mutualisé), tableau de bord, journal d'appels,
+essai gratuit et abonnement (paiement simulé pour l'instant).
+Dans le code et la base, une organisation cliente s'appelle encore « hotel » (nom historique).
 """
+import csv
+import io
 import logging
 import re
 import threading
@@ -12,10 +16,11 @@ from pathlib import Path
 from urllib.parse import quote
 
 from fastapi import FastAPI, Form, HTTPException, Request
-from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
+import abonnement
 import audio
 import collecte
 import config
@@ -31,7 +36,21 @@ log = logging.getLogger("julie")
 ICI = Path(__file__).parent
 ROLES = ("administration", "consultation", "integration")
 NOMS_ROLES = {"administration": "Administration", "consultation": "Consultation", "integration": "Intégration"}
-SERVICES_DEFAUT = ["Réception", "Réservations", "Spa", "Restaurant"]
+TYPES_ACTIVITE = {"hotellerie": "Hôtellerie", "comptabilite": "Cabinet comptable", "collectivite": "Mairie ou collectivité",
+                  "sante": "Santé", "commerce": "Commerce ou services", "autre": "Autre activité"}
+# Services proposés au départ selon l'activité ; chaque organisation les renomme ensuite librement.
+SERVICES_PAR_ACTIVITE = {"hotellerie": ["Réception", "Réservations", "Spa", "Restaurant"],
+                         "comptabilite": ["Accueil", "Comptabilité", "Social", "Juridique"],
+                         "collectivite": ["Accueil", "État civil", "Petite enfance", "Urbanisme"],
+                         "sante": ["Accueil", "Secrétariat", "Consultations"],
+                         "commerce": ["Accueil", "Commercial", "Service client"],
+                         "autre": ["Accueil", "Commercial", "Support"]}
+EXEMPLE_SERVICE = {"hotellerie": "Réception", "comptabilite": "Comptabilité", "collectivite": "Petite enfance",
+                   "sante": "Secrétariat", "commerce": "Service client", "autre": "Accueil"}
+SERVICES_DEFAUT = SERVICES_PAR_ACTIVITE["hotellerie"]
+DOMAINES_PERSO = {"gmail.com", "yahoo.fr", "yahoo.com", "hotmail.fr", "hotmail.com", "outlook.fr", "outlook.com",
+                  "live.fr", "live.com", "orange.fr", "wanadoo.fr", "free.fr", "sfr.fr", "laposte.net", "icloud.com",
+                  "gmx.fr", "gmx.com", "aol.com", "bbox.fr", "neuf.fr", "protonmail.com", "proton.me"}
 EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 
 
@@ -47,10 +66,11 @@ async def lifespan(app: FastAPI):
     db.fermer()
 
 
-app = FastAPI(title="Julie AI", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
+app = FastAPI(title="CallPlot", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
 app.mount("/static", StaticFiles(directory=ICI / "static"), name="static")
 tpl = Jinja2Templates(directory=ICI / "templates")
-tpl.env.globals.update(NOMS_ROLES=NOMS_ROLES, duree=indicateurs.duree)
+tpl.env.globals.update(NOMS_ROLES=NOMS_ROLES, duree=indicateurs.duree, TYPES_ACTIVITE=TYPES_ACTIVITE,
+                       FORMULES=abonnement.FORMULES, euros=abonnement.euros, date_fr=abonnement.date_fr)
 tpl.env.filters["roles_fr"] = lambda rs: ", ".join(NOMS_ROLES.get(r, r) for r in (rs or []))
 
 
@@ -87,8 +107,22 @@ def connecte(request: Request):
     return moi
 
 
+def mes_espaces(moi, actif=None):
+    """Organisations et entreprises de la personne, pour le sélecteur de la barre du haut."""
+    with db.web(moi["id"]) as c:
+        hs = c.execute("select id, nom from hotels order by nom").fetchall()
+        ps = c.execute("select id, nom from prestataires order by nom").fetchall()
+    return ([{"nom": h["nom"], "lien": f"/h/{h['id']}", "genre": "Organisation", "actif": str(h["id"]) == str(actif)}
+             for h in hs] +
+            [{"nom": p["nom"], "lien": f"/p/{p['id']}", "genre": "Espace prestataire", "actif": str(p["id"]) == str(actif)}
+             for p in ps])
+
+
 def page(request, gabarit, **ctx):
     ctx.setdefault("moi", utilisateur(request))
+    if ctx["moi"] and "mes_espaces" not in ctx:
+        actif = (ctx.get("h") or ctx.get("p") or {}).get("id")
+        ctx["mes_espaces"] = mes_espaces(ctx["moi"], actif)
     return tpl.TemplateResponse(request, gabarit, ctx)
 
 
@@ -107,14 +141,14 @@ def ouvrir_session(uid, suite="/"):
 
 def exiger(moi, hotel_id, role):
     if not db.role(moi["id"], hotel_id, role):
-        raise HTTPException(403, f"Cette page demande le rôle {NOMS_ROLES[role]} sur cet hôtel.")
+        raise HTTPException(403, f"Cette page demande le rôle {NOMS_ROLES[role]} sur cette organisation.")
 
 
 def hotel(hotel_id):
     with db.proprio() as c:
         h = c.execute("select * from hotels where id = %s", (hotel_id,)).fetchone()
     if not h:
-        raise HTTPException(404, "Hôtel introuvable.")
+        raise HTTPException(404, "Organisation introuvable.")
     return h
 
 
@@ -136,10 +170,32 @@ def creer_invitation(c, *, sens, cible, hotel_id, email, roles, invite_par, pres
 def services_hotel(c, hotel_id) -> list[str]:
     noms = [r["nom"] for r in c.execute("select nom from services where hotel_id = %s order by id", (hotel_id,))]
     if not noms:
-        for n in SERVICES_DEFAUT:
+        t = c.execute("select type_activite from hotels where id = %s", (hotel_id,)).fetchone()
+        noms = list(SERVICES_PAR_ACTIVITE.get(t["type_activite"] if t else "", SERVICES_DEFAUT))
+        for n in noms:
             c.execute("insert into services (hotel_id, nom) values (%s, %s) on conflict do nothing", (hotel_id, n))
-        noms = list(SERVICES_DEFAUT)
     return noms
+
+
+def siret_valide(siret: str) -> bool:
+    """14 chiffres et clé de Luhn (cas particulier de La Poste). La vérification dans Sirene viendra ensuite."""
+    if not re.fullmatch(r"\d{14}", siret):
+        return False
+    if siret.startswith("356000000"):
+        return sum(int(x) for x in siret) % 5 == 0
+    total = 0
+    for i, ch in enumerate(reversed(siret)):
+        d = int(ch) * (2 if i % 2 else 1)
+        total += d - 9 if d > 9 else d
+    return total % 10 == 0
+
+
+def creer_organisation(c, nom, uid, type_activite="hotellerie", siret=None):
+    """Nouvelle organisation, en essai gratuit de 14 jours."""
+    return c.execute("insert into hotels (nom, cree_par, type_activite, siret, abonnement, essai_fin) "
+                     "values (%s, %s, %s, %s, 'essai', now() + make_interval(days => %s)) returning id",
+                     (nom, uid, type_activite if type_activite in TYPES_ACTIVITE else "autre", siret or None,
+                      abonnement.ESSAI_JOURS)).fetchone()["id"]
 
 
 # ----------------------------------------------------------------- comptes
@@ -173,8 +229,8 @@ def lien_magique(request: Request, email: str = Form(...), suite: str = Form("/"
             jeton, empreinte = securite.nouveau_jeton()
             c.execute("insert into jetons_connexion (jeton_hash, utilisateur_id, usage, expire_le) "
                       "values (%s, %s, 'lien_magique', now() + interval '20 minutes')", (empreinte, u["id"]))
-        emails.envoyer(email, "Votre lien de connexion à Julie",
-                       f"Bonjour,\n\nCliquez sur ce lien pour vous connecter à Julie (valable 20 minutes) :\n"
+        emails.envoyer(email, "Votre lien de connexion à CallPlot",
+                       f"Bonjour,\n\nCliquez sur ce lien pour vous connecter à CallPlot (valable 20 minutes) :\n"
                        f"{config.URL}/lien/{jeton}?suite={quote(suite)}\n\n"
                        f"Si vous n'avez rien demandé, ignorez cet e-mail.", bouton="Me connecter")
     return message(request, "Vérifiez votre boîte mail",
@@ -213,9 +269,9 @@ def oubli(request: Request, email: str = Form(...)):
                 c.execute("insert into jetons_connexion (jeton_hash, utilisateur_id, usage, expire_le) "
                           "values (%s, %s, 'reinitialisation', now() + interval '1 hour')", (empreinte, u["id"]))
         if u:
-            emails.envoyer(email, "Réinitialisez votre mot de passe Julie",
+            emails.envoyer(email, "Réinitialisez votre mot de passe CallPlot",
                            f"Bonjour{' ' + u['nom'] if u['nom'] else ''},\n\nVous avez demandé à changer votre mot de "
-                           f"passe Julie. Choisissez-en un nouveau avec ce lien (valable 1 heure) :\n"
+                           f"passe CallPlot. Choisissez-en un nouveau avec ce lien (valable 1 heure) :\n"
                            f"{config.URL}/reinitialiser/{jeton}\n\n"
                            f"Si vous n'avez rien demandé, ignorez cet e-mail : votre mot de passe actuel reste valable.",
                            bouton="Choisir un nouveau mot de passe")
@@ -263,20 +319,29 @@ def reinitialiser(request: Request, jeton: str, mot_de_passe: str = Form(...)):
 
 @app.get("/inscription", response_class=HTMLResponse)
 def inscription_page(request: Request, suite: str = "/", invite: int = 0):
-    return page(request, "inscription.html", suite=suite, invite=invite)
+    return page(request, "inscription.html", suite=suite, invite=invite, domaines_perso=sorted(DOMAINES_PERSO))
 
 
 @app.post("/inscription")
 def inscription(request: Request, nom: str = Form(...), email: str = Form(...), mot_de_passe: str = Form(...),
-                type_espace: str = Form("invite"), nom_espace: str = Form(""), suite: str = Form("/")):
+                type_espace: str = Form("invite"), nom_espace: str = Form(""), type_activite: str = Form("hotellerie"),
+                siret: str = Form(""), suite: str = Form("/")):
     email, nom, nom_espace = email.strip().lower(), nom.strip(), nom_espace.strip()
-    ctx = dict(suite=suite, invite=int(type_espace == "invite"), nom=nom, email=email, nom_espace=nom_espace)
+    siret = re.sub(r"\s", "", siret)
+    if type_espace == "hotel":
+        type_espace = "organisation"
+    ctx = dict(suite=suite, invite=int(type_espace == "invite"), nom=nom, email=email, nom_espace=nom_espace,
+               type_espace=type_espace, type_activite=type_activite, siret=siret, domaines_perso=sorted(DOMAINES_PERSO))
     if not EMAIL_RE.match(email):
         return page(request, "inscription.html", erreur="Adresse e-mail invalide.", **ctx)
     if len(mot_de_passe) < 10:
         return page(request, "inscription.html", erreur="Le mot de passe doit faire au moins 10 caractères.", **ctx)
-    if type_espace in ("hotel", "prestataire") and not nom_espace:
-        return page(request, "inscription.html", erreur="Indiquez le nom de votre hôtel ou de votre entreprise.", **ctx)
+    if type_espace in ("organisation", "prestataire") and not nom_espace:
+        return page(request, "inscription.html", erreur="Indiquez le nom de votre organisation ou de votre entreprise.",
+                    **ctx)
+    if type_espace in ("organisation", "prestataire") and not siret_valide(siret):
+        return page(request, "inscription.html", erreur="Le numéro SIRET doit compter 14 chiffres valides "
+                    "(il figure sur votre extrait Kbis ou sur annuaire-entreprises.data.gouv.fr).", **ctx)
     with db.proprio() as c:
         existe = c.execute("select id, mot_de_passe_hash from utilisateurs where lower(email) = %s", (email,)).fetchone()
         if existe and existe["mot_de_passe_hash"]:
@@ -290,9 +355,8 @@ def inscription(request: Request, nom: str = Form(...), email: str = Form(...), 
             uid = c.execute("insert into utilisateurs (email, nom, mot_de_passe_hash) values (%s, %s, %s) returning id",
                             (email, nom, h)).fetchone()["id"]
         suite_finale = suite
-        if type_espace == "hotel":
-            hid = c.execute("insert into hotels (nom, cree_par) values (%s, %s) returning id", (nom_espace, uid)
-                            ).fetchone()["id"]
+        if type_espace == "organisation":
+            hid = creer_organisation(c, nom_espace, uid, type_activite, siret)
             c.execute("insert into membres_hotel (hotel_id, user_id, roles) values (%s, %s, %s)",
                       (hid, uid, list(ROLES)))
             suite_finale = f"/h/{hid}"
@@ -305,9 +369,11 @@ def inscription(request: Request, nom: str = Form(...), email: str = Form(...), 
         jeton, empreinte = securite.nouveau_jeton()
         c.execute("insert into jetons_connexion (jeton_hash, utilisateur_id, usage, expire_le) "
                   "values (%s, %s, 'verification', now() + interval '3 days')", (empreinte, uid))
-    emails.envoyer(email, "Confirmez votre adresse e-mail Julie",
-                   f"Bonjour {nom},\n\nConfirmez votre adresse en cliquant sur ce lien :\n{config.URL}/lien/{jeton}\n",
-                   bouton="Confirmer mon adresse")
+    essai = (f"\n\nVotre essai gratuit de {abonnement.ESSAI_JOURS} jours commence aujourd'hui, sans carte bancaire. "
+             f"Il comprend {abonnement.ESSAI_HEURES} h d'analyse des conversations.") if type_espace == "organisation" else ""
+    emails.envoyer(email, "Confirmez votre adresse e-mail CallPlot",
+                   f"Bonjour {nom},\n\nBienvenue sur CallPlot. Confirmez votre adresse en cliquant sur ce lien :\n"
+                   f"{config.URL}/lien/{jeton}{essai}\n", bouton="Confirmer mon adresse")
     return ouvrir_session(uid, suite_finale)
 
 
@@ -337,7 +403,9 @@ def changer_mdp(request: Request, mot_de_passe: str = Form(...)):
 # ----------------------------------------------------------------- espaces
 @app.get("/", response_class=HTMLResponse)
 def espaces(request: Request):
-    moi = connecte(request)
+    moi = utilisateur(request)
+    if not moi:
+        return page(request, "accueil.html")
     with db.web(moi["id"]) as c:
         hotels = c.execute("select id, nom, a_role(id,'administration') adm, a_role(id,'consultation') con, "
                            "a_role(id,'integration') integ from hotels order by nom").fetchall()
@@ -355,11 +423,10 @@ def espaces(request: Request):
 
 
 @app.post("/espaces/hotel")
-def nouvel_hotel(request: Request, nom: str = Form(...)):
+def nouvel_hotel(request: Request, nom: str = Form(...), type_activite: str = Form("autre")):
     moi = connecte(request)
     with db.proprio() as c:
-        hid = c.execute("insert into hotels (nom, cree_par) values (%s, %s) returning id", (nom.strip(), moi["id"])
-                        ).fetchone()["id"]
+        hid = creer_organisation(c, nom.strip(), moi["id"], type_activite)
         c.execute("insert into membres_hotel (hotel_id, user_id, roles) values (%s, %s, %s)", (hid, moi["id"], list(ROLES)))
     raise Redirection(f"/h/{hid}")
 
@@ -374,12 +441,54 @@ def nouveau_prestataire(request: Request, nom: str = Form(...)):
     raise Redirection(f"/p/{pid}")
 
 
-# ----------------------------------------------------------------- hôtel
-def contexte_hotel(moi, hid):
+# ----------------------------------------------------------------- organisation
+def alertes_abonnement(h, abo, admin):
+    hid, a = h["id"], []
+    if abo["statut"] == "essai" and abo["jours"] <= 3:
+        a.append({"classe": "att", "texte": f"<strong>Votre essai gratuit se termine dans {abo['jours']} jour(s)</strong> "
+                  f"(le {abo['fin']}). Ensuite, seuls le paiement et l'export resteront accessibles jusqu'à la souscription.",
+                  "lien": f"/h/{hid}/abonnement?vue=formules" if admin else None, "bouton": "Choisir une formule"})
+    if not h["transcription"] or abo["statut"] == "termine":
+        return a
+    u, q = abo["utilisees"], abo["quota"]
+    hfr = lambda x: f"{x:.1f} h".replace(".", ",")
+    if abo["pause"]:
+        cause = (f"Les {abonnement.ESSAI_HEURES} h de l'essai sont utilisées." if abo["statut"] == "essai" else
+                 f"Forfait de {q:.0f} h et plafond de dépassement atteints.")
+        a.append({"classe": "ko", "texte": f"<strong>Analyse des conversations en pause.</strong> {cause} Les statistiques "
+                  f"continuent ; les nouveaux appels ne sont pas résumés.",
+                  "lien": f"/h/{hid}/abonnement" if admin else None, "bouton": "Voir mon abonnement"})
+    elif abo["statut"] == "actif" and abo["hors_forfait"] > 0:
+        a.append({"classe": "info", "texte": f"<strong>Forfait dépassé : {hfr(u)} utilisées sur {q:.0f} h.</strong> "
+                  f"{hfr(abo['hors_forfait'])} supplémentaires, soit {abonnement.euros(abo['cout_hors_forfait'])} HT "
+                  f"sur un plafond de {abonnement.euros(abo['plafond'])} par mois.",
+                  "lien": f"/h/{hid}/abonnement" if admin else None, "bouton": "Modifier le plafond"})
+    elif q and abo["pct"] >= 0.8:
+        a.append({"classe": "att", "texte": f"<strong>{hfr(u)} d'analyse utilisées sur {q:.0f} h "
+                  f"({abo['pct']:.0%}).</strong> " + ("Au-delà, l'analyse se met en pause jusqu'à la souscription."
+                  if abo["statut"] == "essai" else "Au-delà, chaque heure est facturée selon votre formule, dans la "
+                  "limite de votre plafond."), "lien": f"/h/{hid}/abonnement" if admin else None,
+                  "bouton": "Voir ma consommation"})
+    return a
+
+
+def contexte_hotel(moi, hid, libre=False):
+    """Rôles, abonnement et alertes de l'organisation. libre=True pour les pages ouvertes même accès suspendu."""
     roles = db.roles(moi["id"], hid)
     if not roles:
-        raise HTTPException(403, "Vous n'avez pas accès à cet hôtel.")
-    return {"h": hotel(hid), "roles": roles, "roles_libelle": ", ".join(NOMS_ROLES[r] for r in ROLES if r in roles)}
+        raise HTTPException(403, "Vous n'avez pas accès à cette organisation.")
+    h = hotel(hid)
+    admin = "administration" in roles
+    concerne = admin or "consultation" in roles       # un prestataire en Intégration seule n'est pas concerné
+    with db.proprio() as c:
+        abo = abonnement.etat(h, abonnement.heures_utilisees(c, hid))
+    bloque = abo["bloque"] and concerne
+    if bloque and not libre:
+        raise Redirection(f"/h/{hid}/abonnement" if admin else f"/h/{hid}/export")
+    abo["lien"] = f"/h/{hid}/abonnement" if admin else None
+    return {"h": h, "roles": roles, "roles_libelle": ", ".join(NOMS_ROLES[r] for r in ROLES if r in roles),
+            "abo": abo if concerne else None, "bloque": bloque,
+            "alertes": alertes_abonnement(h, abo, admin) if concerne else []}
 
 
 def connexion_de_l_hotel(c, hid):
@@ -390,16 +499,7 @@ def connexion_de_l_hotel(c, hid):
         (hid, hid, hid)).fetchone()
 
 
-ONGLETS = {"telephonie": "Téléphonie", "transferts": "Transferts et décroché",
-           "conversationnel": "Conversationnel", "multilingue": "Multilingue"}
-
-
-@app.get("/h/{hid}", response_class=HTMLResponse)
-def tableau(request: Request, hid: str, onglet: str = "telephonie"):
-    moi = connecte(request)
-    ctx = contexte_hotel(moi, hid)
-    if "consultation" not in ctx["roles"]:
-        raise Redirection(f"/h/{hid}/integration")
+def etat_connexion(hid):
     with db.proprio() as c:
         cx = connexion_de_l_hotel(c, hid)
         derniere = c.execute("select fin, erreur from collectes where connexion_id = %s order by id desc limit 1",
@@ -407,10 +507,170 @@ def tableau(request: Request, hid: str, onglet: str = "telephonie"):
         invitation = c.execute("select email, expire_le from invitations where hotel_id = %s and cible = 'prestataire' "
                                "and sens = 'hotel_invite' and accepte_le is null and expire_le > now() "
                                "order by expire_le desc limit 1", (hid,)).fetchone()
-    onglet = onglet if onglet in ONGLETS else "telephonie"
-    return page(request, "hotel.html", moi=moi, **ctx, cx=cx, derniere=derniere, invitation=invitation,
-                appels=indicateurs.appels(moi["id"], hid) if onglet == "telephonie" else [],
-                onglets=ONGLETS, onglet=onglet, periodes=stats.PERIODES, menu="tableau")
+    return {"cx": cx, "derniere": derniere, "invitation": invitation}
+
+
+# Pages du tableau de bord : adresse → (onglet des statistiques, titre, question à laquelle la page répond)
+ONGLETS = {"telephonie": ("telephonie", "Téléphonie", "Combien d'appels, à quelle heure, et combien sont décrochés ?"),
+           "conversations": ("conversationnel", "Conversations",
+                             "De quoi parlent vos appelants, et obtiennent-ils une réponse ?"),
+           "transferts": ("transferts", "Transferts", "Les appels transférés aboutissent-ils au bon service ?"),
+           "multilingue": ("multilingue", "Analyse multilingue", "Dans quelles langues vous appelle-t-on ?")}
+ANCIENS_ONGLETS = {v[0]: k for k, v in ONGLETS.items()}
+CARTES_ENSEMBLE = "tel-tuiles,tel-volume,tr-tuiles,cv-sujets"
+
+
+def pilotage(request, hid):
+    moi = connecte(request)
+    ctx = contexte_hotel(moi, hid)
+    if "consultation" not in ctx["roles"]:
+        raise Redirection(f"/h/{hid}/integration")
+    return moi, ctx
+
+
+@app.get("/h/{hid}", response_class=HTMLResponse)
+def ensemble(request: Request, hid: str, onglet: str = ""):
+    if onglet in ANCIENS_ONGLETS:            # anciennes adresses /h/<id>?onglet=…
+        raise Redirection(f"/h/{hid}/tableau/{ANCIENS_ONGLETS[onglet]}")
+    moi, ctx = pilotage(request, hid)
+    return page(request, "ensemble.html", moi=moi, **ctx, **etat_connexion(hid), periodes=stats.PERIODES,
+                appels=indicateurs.appels(moi["id"], hid, 8), cartes_ids=CARTES_ENSEMBLE, menu="ensemble")
+
+
+@app.get("/h/{hid}/tableau/{vue}", response_class=HTMLResponse)
+def tableau(request: Request, hid: str, vue: str):
+    if vue not in ONGLETS:
+        raise HTTPException(404, "Cette page n'existe pas.")
+    moi, ctx = pilotage(request, hid)
+    onglet, titre, question = ONGLETS[vue]
+    return page(request, "hotel.html", moi=moi, **ctx, **etat_connexion(hid), onglet=onglet, titre=titre,
+                question=question, periodes=stats.PERIODES, menu=onglet)
+
+
+@app.get("/h/{hid}/journal", response_class=HTMLResponse)
+def journal(request: Request, hid: str):
+    moi, ctx = pilotage(request, hid)
+    return page(request, "journal.html", moi=moi, **ctx, **etat_connexion(hid),
+                appels=indicateurs.appels(moi["id"], hid, 200), menu="journal")
+
+
+def exiger_export(moi, hid):
+    ctx = contexte_hotel(moi, hid, libre=True)
+    exiger(moi, hid, "consultation")
+    fin = (ctx["abo"] or {}).get("export_jusquau")
+    if fin and fin < datetime.now(timezone.utc):
+        raise HTTPException(410, "Le délai d'export de 90 jours après la fin de l'abonnement est passé.")
+    return ctx
+
+
+@app.get("/h/{hid}/journal.csv")
+def journal_csv(request: Request, hid: str):
+    moi = connecte(request)
+    ctx = exiger_export(moi, hid)
+    sortie = io.StringIO()
+    w = csv.writer(sortie, delimiter=";")
+    w.writerow(["Date", "Type", "Appelant (empreinte)", "Rappel", "Parcours", "Transfert", "Durée (s)", "Statut",
+                "Langue", "Synthèse"])
+    for a in indicateurs.appels(moi["id"], hid, 1_000_000):
+        w.writerow([a["debut"].strftime("%Y-%m-%d %H:%M:%S") if a["debut"] else "", a["type"] or "",
+                    a["appelant"] or "", "oui" if a.get("rappels") else "", a["parcours"] or "",
+                    "oui" if a.get("transfere") else "", a.get("traitement_s") or a.get("duree_s") or "",
+                    a["statut"] or "", a.get("langue") or "", a.get("resume") or ""])
+    nom = re.sub(r"[^A-Za-z0-9]+", "-", ctx["h"]["nom"]).strip("-").lower() or "organisation"
+    return Response("\ufeff" + sortie.getvalue(), media_type="text/csv; charset=utf-8",
+                    headers={"Content-Disposition": f'attachment; filename="callplot-journal-{nom}.csv"'})
+
+
+@app.get("/h/{hid}/export", response_class=HTMLResponse)
+def export(request: Request, hid: str):
+    moi = connecte(request)
+    ctx = exiger_export(moi, hid)
+    return page(request, "export.html", moi=moi, **ctx, menu="export")
+
+
+@app.get("/h/{hid}/rapports", response_class=HTMLResponse)
+@app.get("/h/{hid}/rapports/{vue}", response_class=HTMLResponse)
+def rapports(request: Request, hid: str, vue: str = "analyse", q: str = ""):
+    if vue not in ("analyse", "historique", "documents"):
+        raise HTTPException(404, "Cette page n'existe pas.")
+    moi, ctx = pilotage(request, hid)
+    return page(request, "rapports.html", moi=moi, **ctx, vue=vue, q=q.strip()[:300], menu=vue)
+
+
+# ----------------------------------------------------------------- abonnement (paiement simulé)
+@app.get("/h/{hid}/abonnement", response_class=HTMLResponse)
+def abonnement_page(request: Request, hid: str, vue: str = "abo", info: str = ""):
+    moi = connecte(request)
+    ctx = contexte_hotel(moi, hid, libre=True)
+    exiger(moi, hid, "administration")
+    with db.proprio() as c:
+        paiements = c.execute("select formule, montant, paye_le from paiements_simules where hotel_id = %s "
+                              "order by paye_le desc", (hid,)).fetchall()
+    return page(request, "abonnement.html", moi=moi, **ctx, vue=vue if vue in ("abo", "formules", "factures") else "abo",
+                info=info, paiements=paiements, menu="abonnement")
+
+
+@app.post("/h/{hid}/abonnement/souscrire")
+def souscrire(request: Request, hid: str, formule: str = Form(...)):
+    moi = connecte(request)
+    exiger(moi, hid, "administration")
+    f = abonnement.FORMULES.get(formule)
+    if not f:
+        raise HTTPException(400, "Formule inconnue.")
+    h = hotel(hid)
+    with db.proprio() as c:
+        c.execute("update hotels set abonnement = 'actif', formule = %s, abonne_le = coalesce(abonne_le, now()), "
+                  "termine_le = null where id = %s", (formule, hid))
+        c.execute("insert into paiements_simules (hotel_id, formule, montant, paye_par) values (%s, %s, %s, %s)",
+                  (hid, formule, round(f["prix"] * 1.2, 2), moi["id"]))
+    emails.envoyer(moi["email"], f"Votre formule CallPlot {f['nom']} est active",
+                   f"Bonjour,\n\nMerci ! La formule {f['nom']} est active pour {h['nom']} : {f['heures']} h d'analyse "
+                   f"par mois, {abonnement.euros(f['prix'])} HT par mois.\n\nCe paiement est une simulation : aucun "
+                   f"montant n'a été prélevé.\n\nVotre abonnement :\n{config.URL}/h/{hid}/abonnement\n",
+                   bouton="Voir mon abonnement")
+    raise Redirection(f"/h/{hid}/abonnement?info=" + quote(f"Paiement confirmé (simulation) : la formule {f['nom']} est "
+                                                           f"active et tout l'espace est rouvert."))
+
+
+@app.post("/h/{hid}/abonnement/plafond")
+def plafond(request: Request, hid: str, plafond: str = Form("0"), depassement: str = Form("")):
+    moi = connecte(request)
+    exiger(moi, hid, "administration")
+    v = plafond.strip().replace("€", "").strip()
+    if not v.isdigit() or int(v) > 10000:
+        raise Redirection(f"/h/{hid}/abonnement?info=" + quote("Plafond invalide : indiquez un montant entre 0 et 10 000 €."))
+    with db.proprio() as c:
+        c.execute("update hotels set plafond_euros = %s, depassement = %s where id = %s", (int(v), depassement == "1", hid))
+    raise Redirection(f"/h/{hid}/abonnement?info=" + quote("Dépassement et plafond enregistrés."))
+
+
+@app.post("/h/{hid}/abonnement/test")
+def abonnement_test(request: Request, hid: str, action: str = Form(...)):
+    """Raccourcis de test (paiement simulé) : terminer l'essai ou l'abonnement pour voir l'accès suspendu."""
+    moi = connecte(request)
+    exiger(moi, hid, "administration")
+    with db.proprio() as c:
+        if action == "fin_essai":
+            c.execute("update hotels set abonnement = 'essai', essai_fin = now() where id = %s", (hid,))
+        elif action == "fin_abonnement":
+            c.execute("update hotels set abonnement = 'termine', termine_le = now() where id = %s", (hid,))
+        elif action == "essai_j3":
+            c.execute("update hotels set abonnement = 'essai', essai_fin = now() + interval '2 days 20 hours' "
+                      "where id = %s", (hid,))
+        else:
+            raise HTTPException(400, "Action inconnue.")
+    raise Redirection(f"/h/{hid}/abonnement")
+
+
+# ----------------------------------------------------------------- pages générales
+@app.get("/support", response_class=HTMLResponse)
+def support(request: Request):
+    return page(request, "support.html", menu="support")
+
+
+@app.get("/mentions", response_class=HTMLResponse)
+def mentions(request: Request):
+    return page(request, "mentions.html")
 
 
 @app.get("/h/{hid}/stats.json")
@@ -436,17 +696,18 @@ def stats_json(request: Request, hid: str, periode: str = "7j", comparer: str = 
 
 
 @app.get("/h/{hid}/reglages", response_class=HTMLResponse)
-def reglages(request: Request, hid: str, enregistre: int = 0, erreur: str = ""):
+def reglages(request: Request, hid: str, enregistre: int = 0, erreur: str = "", info: str = ""):
     moi = connecte(request)
     ctx = contexte_hotel(moi, hid)
     exiger(moi, hid, "administration")
     with db.proprio() as c:
         r = c.execute("select objectif_decroche, jour_debut, jour_fin, transcription, transcription_depuis "
                       "from hotels where id = %s", (hid,)).fetchone()
+        services_hotel(c, hid)
         services = c.execute("select id, nom, objectif_decroche from services where hotel_id = %s order by nom",
                              (hid,)).fetchall()
     return page(request, "reglages.html", moi=moi, **ctx, r=r, services=services, enregistre=enregistre,
-                erreur=erreur, menu="reglages", ia_active=config.IA_ACTIVE, conso=audio.consommation(hid),
+                erreur=erreur, info=info, menu="reglages", ia_active=config.IA_ACTIVE, conso=audio.consommation(hid),
                 prix_minute=config.IA_PRIX_MINUTE)
 
 
@@ -480,6 +741,44 @@ async def enregistrer_reglages(request: Request, hid: str):
     raise Redirection(f"/h/{hid}/reglages?enregistre=1")
 
 
+@app.post("/h/{hid}/organisation")
+def enregistrer_organisation(request: Request, hid: str, nom: str = Form(...), type_activite: str = Form("autre"),
+                             siret: str = Form(""), adresse: str = Form("")):
+    moi = connecte(request)
+    exiger(moi, hid, "administration")
+    siret = re.sub(r"\s", "", siret)
+    if not nom.strip():
+        raise Redirection(f"/h/{hid}/reglages?erreur=" + quote("Le nom de l'organisation est obligatoire."))
+    if siret and not siret_valide(siret):
+        raise Redirection(f"/h/{hid}/reglages?erreur=" + quote("Le numéro SIRET doit compter 14 chiffres valides."))
+    with db.proprio() as c:
+        c.execute("update hotels set nom = %s, type_activite = %s, siret = %s, adresse = %s where id = %s",
+                  (nom.strip()[:120], type_activite if type_activite in TYPES_ACTIVITE else "autre", siret or None,
+                   adresse.strip()[:300] or None, hid))
+    raise Redirection(f"/h/{hid}/reglages?info=" + quote("Fiche de l'organisation enregistrée."))
+
+
+@app.post("/h/{hid}/services")
+async def enregistrer_services(request: Request, hid: str):
+    """Renommer ou ajouter des services : chaque organisation choisit ses propres mots."""
+    moi = connecte(request)
+    exiger(moi, hid, "administration")
+    f = await request.form()
+    with db.proprio() as c:
+        existants = {str(r["id"]): r["nom"] for r in c.execute("select id, nom from services where hotel_id = %s", (hid,))}
+        noms = set(existants.values())
+        for sid, ancien in existants.items():
+            nouveau = str(f.get(f"nom_{sid}", ancien)).strip()[:60]
+            if nouveau and nouveau != ancien and nouveau not in noms:
+                c.execute("update services set nom = %s where id = %s and hotel_id = %s", (nouveau, sid, hid))
+                noms.discard(ancien); noms.add(nouveau)
+        n = str(f.get("nouveau") or "").strip()[:60]
+        if n and n not in noms:
+            c.execute("insert into services (hotel_id, nom) values (%s, %s)", (hid, n))
+        c.execute("delete from stats_cache where hotel_id = %s", (hid,))
+    raise Redirection(f"/h/{hid}/reglages?info=" + quote("Services enregistrés."))
+
+
 @app.get("/h/{hid}/standard", response_class=HTMLResponse)
 def standard(request: Request, hid: str, envoye: int = 0):
     moi = connecte(request)
@@ -504,9 +803,9 @@ def inviter_prestataire(request: Request, hid: str, email: str = Form(...)):
                                  roles=["integration"], invite_par=moi["id"])
     emails.envoyer(email, f"{h['nom']} vous invite à connecter son standard téléphonique",
                    f"Bonjour,\n\n{moi['nom'] or moi['email']} ({h['nom']}) vous demande de connecter son PBX Yeastar "
-                   f"à Julie. Vous aurez le rôle Intégration sur cet hôtel : vous configurez la connexion et les "
-                   f"postes, sans accès aux appels ni aux comptes rendus.\n\nAccepter l'invitation (valable 7 jours) :\n"
-                   f"{lien_}\n\nSi vous avez déjà un compte Julie, cet hôtel s'ajoutera à vos espaces.",
+                   f"à CallPlot. Vous aurez le rôle Intégration sur cette organisation : vous configurez la connexion et "
+                   f"nommez les postes, sans accès aux appels ni aux synthèses.\n\nAccepter l'invitation (valable 7 jours) :\n"
+                   f"{lien_}\n\nSi vous avez déjà un compte CallPlot, cette organisation s'ajoutera à vos espaces.",
                    bouton="Voir l'invitation")
     raise Redirection(f"/h/{hid}/standard?envoye=1")
 
@@ -557,6 +856,7 @@ def integration(request: Request, hid: str, etape: int = 1, cx: int | None = Non
             donnees["controles"] = [{"nom": "Connexion à l'API", "ok": False, "detail": str(e), "aide": yeastar.aide(e.code)}]
     if etape == 4:
         donnees.update(liste_postes(hid, connexion_))
+        donnees["exemple_service"] = EXEMPLE_SERVICE.get(ctx["h"]["type_activite"], "Accueil")
     return page(request, "integration.html", moi=moi, **ctx, etape=etape, cx=connexion_, prestas=prestas,
                 mutualisees=mutualisees, erreur=erreur, menu="integration", seul_integ="consultation" not in ctx["roles"],
                 **donnees)
@@ -571,7 +871,7 @@ def autorisation(request: Request, hid: str, mode: str = Form("propre"), hote: s
     if mode == "existante":
         cx = connexion_utilisable(moi, hid, int(connexion_id or 0))
         if not cx:
-            raise HTTPException(403, "Cette connexion PBX n'est pas utilisable pour cet hôtel.")
+            raise HTTPException(403, "Cette connexion PBX n'est pas utilisable pour cette organisation.")
         raise Redirection(f"/h/{hid}/integration?etape=3&cx={cx['id']}")
     try:
         hote_n = yeastar.normaliser_hote(hote)
@@ -585,7 +885,7 @@ def autorisation(request: Request, hid: str, mode: str = Form("propre"), hote: s
     with db.proprio() as c:
         if mode == "mutualise":
             if prestataire_id not in {str(p["id"]) for p in prestataires_avec_acces(moi, hid)}:
-                raise HTTPException(403, "Choisissez une entreprise prestataire qui a accès à cet hôtel.")
+                raise HTTPException(403, "Choisissez une entreprise prestataire qui a accès à cette organisation.")
             cx_id = c.execute("insert into pbx_connexions (prestataire_id, nom, hote, client_id, secret_chiffre) "
                               "values (%s, %s, %s, %s, %s) returning id",
                               (prestataire_id, nom.strip() or "PBX mutualisé", hote_n, client_id.strip(),
@@ -598,7 +898,7 @@ def autorisation(request: Request, hid: str, mode: str = Form("propre"), hote: s
                           (hote_n, client_id.strip(), securite.chiffrer(secret), cx_id))
             else:
                 cx_id = c.execute("insert into pbx_connexions (hotel_id, nom, hote, client_id, secret_chiffre) "
-                                  "values (%s, 'PBX de l''hôtel', %s, %s, %s) returning id",
+                                  "values (%s, 'PBX de l''organisation', %s, %s, %s) returning id",
                                   (hid, hote_n, client_id.strip(), securite.chiffrer(secret))).fetchone()["id"]
     collecte.oublier(cx_id)
     raise Redirection(f"/h/{hid}/integration?etape=3&cx={cx_id}")
@@ -677,13 +977,15 @@ async def enregistrer_postes(request: Request, hid: str):
     if "consultation" not in db.roles(moi["id"], hid) or premiere:
         for adresse in emails_admins(hid):
             if adresse != moi["email"]:
-                emails.envoyer(adresse, f"Le standard de {h['nom']} est connecté à Julie",
+                emails.envoyer(adresse, f"Le standard de {h['nom']} est connecté à CallPlot",
                                f"Bonjour,\n\n{moi['nom'] or moi['email']} a terminé la connexion de votre standard. "
-                               f"Vos appels apparaissent dans Julie au fil de l'eau :\n{config.URL}/h/{hid}\n",
-                               bouton="Voir les appels")
+                               f"Il reste une étape de votre côté : vérifier à quel service correspond chaque "
+                               f"téléphone.\n{config.URL}/h/{hid}/integration?etape=4\n\n"
+                               f"Vos appels apparaissent ensuite dans CallPlot au fil de l'eau.",
+                               bouton="Associer mes téléphones")
     return message(request, f"Standard connecté · {h['nom']}",
                    f"{len(postes)} poste(s) et {len(numeros)} numéro(s) attribués. Les appels arrivent dans "
-                   f"quelques minutes. La direction de l'hôtel a été prévenue.", f"/h/{hid}" if
+                   f"quelques minutes. Les administrateurs de l'organisation ont été prévenus.", f"/h/{hid}" if
                    "consultation" in db.roles(moi["id"], hid) else "/", "Continuer")
 
 
@@ -752,8 +1054,8 @@ async def inviter_personne(request: Request, hid: str):
     with db.proprio() as c:
         lien_ = creer_invitation(c, sens="hotel_invite", cible="personne", hotel_id=hid, email=email, roles=roles,
                                  invite_par=moi["id"])
-    emails.envoyer(email, f"Invitation à rejoindre {h['nom']} sur Julie",
-                   f"Bonjour,\n\n{moi['nom'] or moi['email']} vous invite sur l'espace de {h['nom']} dans Julie "
+    emails.envoyer(email, f"Invitation à rejoindre {h['nom']} sur CallPlot",
+                   f"Bonjour,\n\n{moi['nom'] or moi['email']} vous invite sur l'espace de {h['nom']} dans CallPlot "
                    f"(rôles : {', '.join(NOMS_ROLES[r] for r in roles)}).\n\nAccepter (valable 7 jours) :\n{lien_}\n",
                    bouton="Voir l'invitation")
     raise Redirection(f"/h/{hid}/membres?envoye=1")
@@ -793,26 +1095,25 @@ def prestataire(request: Request, pid: str, envoye: int = 0, erreur: str = ""):
 
 @app.post("/p/{pid}/proposer")
 def proposer(request: Request, pid: str, nom_hotel: str = Form(...), email: str = Form(...),
-             consultation: str = Form("")):
+             consultation: str = Form(""), type_activite: str = Form("autre")):
     moi = connecte(request)
     if not db.membre_prestataire(moi["id"], pid):
         raise HTTPException(403, "Vous n'êtes pas membre de cette entreprise.")
     email = email.strip().lower()
     if not EMAIL_RE.match(email) or not nom_hotel.strip():
-        raise Redirection(f"/p/{pid}?erreur={quote('Indiquez le nom de l’hôtel et un e-mail valide.')}")
+        raise Redirection(f"/p/{pid}?erreur={quote('Indiquez le nom de l’organisation et un e-mail valide.')}")
     roles = ["integration", "consultation"] if consultation else ["integration"]
     with db.proprio() as c:
         p = c.execute("select nom from prestataires where id = %s", (pid,)).fetchone()
-        hid = c.execute("insert into hotels (nom, cree_par) values (%s, %s) returning id",
-                        (nom_hotel.strip(), moi["id"])).fetchone()["id"]
+        hid = creer_organisation(c, nom_hotel.strip(), moi["id"], type_activite)
         c.execute("insert into acces_prestataire (hotel_id, prestataire_id, roles, statut) values (%s, %s, %s, 'en_attente')",
                   (hid, pid, roles))
         lien_ = creer_invitation(c, sens="prestataire_propose", cible="personne", hotel_id=hid, email=email,
                                  roles=list(ROLES), invite_par=moi["id"], prestataire_id=pid)
     acces = "connecter votre standard et consulter vos appels" if consultation else "connecter votre standard"
-    emails.envoyer(email, f"{p['nom']} vous propose Julie pour {nom_hotel.strip()}",
-                   f"Bonjour,\n\n{p['nom']}, votre prestataire téléphonique, vous propose Julie, l'analyse des appels "
-                   f"de votre hôtel. Il demande l'accès pour {acces}.\n\nRien n'est connecté ni importé tant que vous "
+    emails.envoyer(email, f"{p['nom']} vous propose CallPlot pour {nom_hotel.strip()}",
+                   f"Bonjour,\n\n{p['nom']}, votre prestataire téléphonique, vous propose CallPlot, l'analyse des appels "
+                   f"de votre organisation. Il demande l'accès pour {acces}.\n\nRien n'est connecté ni importé tant que vous "
                    f"n'avez pas accepté. Voir la demande (valable 7 jours) :\n{lien_}\n",
                    bouton="Voir la demande")
     raise Redirection(f"/p/{pid}?envoye=1")

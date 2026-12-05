@@ -1,0 +1,1 @@
+{% if derniere and derniere.erreur %}<div class="alerte ko"><span class="pousse"><strong>La dernière synchronisation avec le standard a échoué.</strong> {{ derniere.erreur }} Les appels manqués seront récupérés dès le rétablissement.</span>{% if 'administration' in roles %}<a class="btn2 petit" href="/h/{{ h.id }}/standard">Voir l'intégration</a>{% endif %}</div>{% endif %}

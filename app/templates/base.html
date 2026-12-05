@@ -2,19 +2,50 @@
 <html lang="fr">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>{% block titre %}Julie{% endblock %} · Julie</title>
+<title>{% block titre %}CallPlot{% endblock %} · CallPlot</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect width='24' height='24' rx='6' fill='%230F6B66'/%3E%3Cpath d='M6 16l4-5 3 3 5-7' stroke='white' stroke-width='2.2' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
+{% macro logo() %}<svg width="26" height="26" viewBox="0 0 24 24" aria-hidden="true"><rect width="24" height="24" rx="6" fill="#0F6B66"/><path d="M6 16l4-5 3 3 5-7" stroke="#fff" stroke-width="2.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="mot">CallPlot</span>{% endmacro %}
 {% if moi %}
-<header class="barre">
-  <a class="logo" href="/">Julie</a>
-  <span class="espace">{% block espace %}{% endblock %}</span>
-  <a href="/" class="btn2" style="min-height:38px">Mes espaces</a>
-  <a href="/compte">{{ moi.nom or moi.email }}</a>
-  <form method="post" action="/deconnexion"><button class="lien-bouton">Se déconnecter</button></form>
+<header class="haut">
+  {% block burger %}{% endblock %}
+  <a class="logo" href="{{ '/h/' ~ h.id if h is defined and h else '/' }}">{{ logo() }}</a>
+  {% if mes_espaces %}
+  <details class="menu-det">
+    <summary class="selhotel" aria-label="Changer d'organisation"><span>{% if h is defined and h %}{{ h.nom }}{% elif p is defined and p %}{{ p.nom }}{% else %}Mes espaces{% endif %}</span>▾</summary>
+    <div class="deroulant" style="left:0;right:auto;top:46px">
+      <div class="discret" style="padding:6px 12px">Vos espaces</div>
+      {% for e in mes_espaces %}
+      <a href="{{ e.lien }}"><span><strong>{{ e.nom }}</strong><br><span class="discret">{{ e.genre }}</span></span>{% if e.actif %}<span style="margin-left:auto">✓</span>{% endif %}</a>
+      {% endfor %}
+      <div class="sep"></div><a href="/">Voir tous mes espaces</a>
+    </div>
+  </details>
+  {% endif %}
+  <span class="esp"></span>
+  {% if abo is defined and abo %}
+    {% if abo.lien %}<a href="{{ abo.lien }}" style="text-decoration:none" title="Voir l'abonnement">{% endif %}<span class="badge {{ abo.classe }}" style="font-size:12.5px;padding:5px 12px">{{ abo.libelle }}</span>{% if abo.lien %}</a>{% endif %}
+  {% endif %}
+  <details class="menu-det">
+    <summary class="icone-btn" aria-label="Menu personnel"><span class="avatar">{{ ((moi.nom or moi.email)[:1])|upper }}</span></summary>
+    <div class="deroulant" style="width:280px;top:46px">
+      <div style="padding:8px 12px"><strong>{{ moi.nom or '' }}</strong><br><span class="discret">{{ moi.email }}</span></div>
+      <div class="sep"></div>
+      <a href="/compte">Mon profil</a><a href="/">Changer d'espace</a><a href="/support">Aide et support</a>
+      <div class="sep"></div>
+      <form method="post" action="/deconnexion"><button class="item" style="display:flex;padding:10px 12px;border:0;background:none;width:100%;cursor:pointer;font-size:14px">Se déconnecter</button></form>
+    </div>
+  </details>
+</header>
+{% else %}
+<header class="pub-haut">
+  <a class="logo" href="/">{{ logo() }}</a><span class="esp"></span>
+  <a class="btn3" href="/connexion">Se connecter</a><a class="btn petit" href="/inscription">Essai gratuit</a>
 </header>
 {% endif %}
 {% block corps %}{% endblock %}
+{% block pied %}{% if not moi %}<footer class="pub-pied"><span>© 2026 CallPlot · callplot.io</span><a href="/mentions">Mentions légales</a><a href="/mentions#confidentialite">Confidentialité</a><a href="/mentions#cgu">Conditions d'utilisation</a><a href="/support">Support</a></footer>{% endif %}{% endblock %}
 </body>
 </html>

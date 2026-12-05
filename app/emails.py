@@ -24,7 +24,9 @@ _URL_RE = re.compile(r"https?://[^\s<>\"]+")
 
 def _expediteur() -> tuple[str, str]:
     nom, adresse = parseaddr(config.EXPEDITEUR)
-    return nom or "Julie", adresse or config.SMTP_UTILISATEUR
+    if not nom or nom.lower().startswith("julie"):    # ancien nom du produit dans JULIE_EXPEDITEUR
+        nom = "CallPlot"
+    return nom, adresse or config.SMTP_UTILISATEUR
 
 
 def _html(sujet: str, texte: str, bouton: str | None) -> str:
@@ -39,18 +41,18 @@ def _html(sujet: str, texte: str, bouton: str | None) -> str:
             if lien_bouton and ligne.strip() == lien_bouton:
                 continue  # remplacé par le bouton
             echappe = html.escape(ligne)
-            echappe = _URL_RE.sub(lambda m: f'<a href="{m.group(0)}" style="color:#4f46e5">{m.group(0)}</a>', echappe)
+            echappe = _URL_RE.sub(lambda m: f'<a href="{m.group(0)}" style="color:#0F6B66">{m.group(0)}</a>', echappe)
             lignes.append(echappe)
         if any(l.strip() for l in lignes):
             blocs.append('<p style="margin:0 0 16px">' + "<br>".join(lignes) + "</p>")
         if lien_bouton and lien_bouton in para:
             u = html.escape(lien_bouton, quote=True)
             blocs.append(
-                f'<p style="margin:8px 0 24px"><a href="{u}" style="display:inline-block;background:#4f46e5;'
+                f'<p style="margin:8px 0 24px"><a href="{u}" style="display:inline-block;background:#0F6B66;'
                 f'color:#ffffff;text-decoration:none;padding:12px 22px;border-radius:8px;font-weight:600">'
                 f'{html.escape(bouton)}</a></p>'
                 f'<p style="margin:0 0 16px;font-size:13px;color:#6b7280">Si le bouton ne marche pas, copiez ce lien '
-                f'dans votre navigateur :<br><a href="{u}" style="color:#4f46e5;word-break:break-all">{u}</a></p>')
+                f'dans votre navigateur :<br><a href="{u}" style="color:#0F6B66;word-break:break-all">{u}</a></p>')
             lien_bouton = None
     return (
         '<!doctype html><html lang="fr"><head><meta charset="utf-8">'
@@ -59,10 +61,10 @@ def _html(sujet: str, texte: str, bouton: str | None) -> str:
         '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="padding:24px 12px">'
         '<tr><td align="center"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" '
         'style="max-width:560px;background:#ffffff;border-radius:12px;padding:32px;font-size:15px;line-height:1.5">'
-        '<tr><td><div style="font-size:22px;font-weight:700;color:#4f46e5;margin-bottom:24px">Julie</div>'
+        '<tr><td><div style="font-size:22px;font-weight:700;color:#0F6B66;margin-bottom:24px">CallPlot</div>'
         + "".join(blocs) +
         '</td></tr></table><p style="font-size:12px;color:#9ca3af;margin-top:16px">'
-        'E-mail automatique envoyé par Julie. Merci de ne pas y répondre.</p></td></tr></table></body></html>')
+        'E-mail automatique envoyé par CallPlot. Merci de ne pas y répondre.</p></td></tr></table></body></html>')
 
 
 def composer(destinataire: str, sujet: str, texte: str, bouton: str | None = None) -> EmailMessage:
@@ -74,7 +76,7 @@ def composer(destinataire: str, sujet: str, texte: str, bouton: str | None = Non
     msg["Date"] = formatdate(localtime=True)
     msg["Message-ID"] = make_msgid(domain=adresse.rsplit("@", 1)[-1] if "@" in adresse else None)
     msg["Auto-Submitted"] = "auto-generated"
-    msg.set_content(texte.rstrip() + "\n\n-- \nJulie · " + config.URL + "\n")
+    msg.set_content(texte.rstrip() + "\n\n-- \nCallPlot · " + config.URL + "\n")
     msg.add_alternative(_html(sujet, texte, bouton), subtype="html")
     return msg
 
@@ -117,7 +119,7 @@ if __name__ == "__main__":
     if len(sys.argv) != 2 or not config.SMTP_HOTE:
         sys.exit("Usage : python emails.py vous@exemple.fr  (et JULIE_SMTP_HOTE doit être rempli dans julie.env)")
     print(f"Serveur {config.SMTP_HOTE}:{config.SMTP_PORT}, compte {config.SMTP_UTILISATEUR}, expéditeur {config.EXPEDITEUR}")
-    _expedier(composer(sys.argv[1], "Test d'envoi Julie",
-                       "Bonjour,\n\nCet e-mail confirme que Julie sait envoyer des messages.\n\n"
-                       f"{config.URL}/connexion\n\nBonne journée !", "Ouvrir Julie"))
+    _expedier(composer(sys.argv[1], "Test d'envoi CallPlot",
+                       "Bonjour,\n\nCet e-mail confirme que CallPlot sait envoyer des messages.\n\n"
+                       f"{config.URL}/connexion\n\nBonne journée !", "Ouvrir CallPlot"))
     print(f"E-mail envoyé à {sys.argv[1]}. Regardez aussi dans les indésirables.")

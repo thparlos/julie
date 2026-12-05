@@ -274,7 +274,7 @@ def telephonie(A, B, tous, debut, fin, r):
         res.append(carte("tel-numeros", o, "Par numéro appelé", "barres", horizontal=True,
                          categories=[k for k, _ in cd.most_common(12)], series=[{"nom": "Appels", "valeurs": [v for _, v in cd.most_common(12)]}]))
     else:
-        res.append(absente("tel-numeros", o, "Par numéro appelé", "barres", "Il faut au moins 2 numéros de l'hôtel appelés."))
+        res.append(absente("tel-numeros", o, "Par numéro appelé", "barres", "Il faut au moins 2 numéros de l'organisation appelés."))
 
     cs = Counter(g for a in A for g in {groupe(e) for e in a["legs"] if groupe(e)})
     if cs:

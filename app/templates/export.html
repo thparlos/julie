@@ -1,0 +1,25 @@
+{% extends "hotel_base.html" %}
+{% block titre %}Exporter mes données · {{ h.nom }}{% endblock %}
+{% block contenu %}
+<div class="entete"><div class="t"><h1>Exporter mes données</h1><p class="question">Récupérez vos données à tout moment, y compris après la fin de l'abonnement.</p></div></div>
+{% if bloque %}
+<div class="alerte att"><span class="pousse"><strong>{{ abo.libelle }} le {{ abo.termine }}.</strong> Vos données restent exportables jusqu'au {{ abo.suppression }}, puis elles seront supprimées. {% if 'administration' in roles %}Souscrire une formule rouvre tout l'espace immédiatement, avec l'historique intact.{% endif %}</span>{% if 'administration' in roles %}<a class="btn petit" href="/h/{{ h.id }}/abonnement?vue=formules">Choisir une formule</a>{% endif %}</div>
+{% endif %}
+<div class="grille2">
+  <div class="carte">
+    <h2>Journal d'appels</h2>
+    <p class="discret">Tous les appels importés : date, type, appelant (empreinte, jamais le numéro), parcours entre services, durée, statut, langue et synthèse anonymisée. Fichier CSV lisible par Excel.</p>
+    <div><a class="btn" href="/h/{{ h.id }}/journal.csv">Télécharger le CSV</a></div>
+  </div>
+  <div class="carte">
+    <h2>Statistiques et rapports</h2>
+    <p class="discret">L'export des statistiques par période et des rapports CallPlot en PDF arrive avec les rapports.</p>
+    <div><span class="demo-tag">Bientôt disponible</span></div>
+  </div>
+</div>
+<div class="carte"><h2>Conservation des données</h2>
+  <dl class="def"><dt>Pendant l'abonnement</dt><dd>Statistiques et synthèses conservées sans limite.</dd>
+  <dt>Après la fin</dt><dd>Données gardées {{ 90 }} jours, exportables pendant ce délai, puis supprimées. Un e-mail vous prévient 30 jours et 7 jours avant.</dd>
+  <dt>Factures</dt><dd>Conservées 10 ans, comme le veut la loi.</dd>
+  <dt>Enregistrements audio</dt><dd>Jamais conservés : ils sont transcrits en mémoire puis oubliés.</dd></dl></div>
+{% endblock %}

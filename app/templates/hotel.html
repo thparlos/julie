@@ -1,60 +1,17 @@
 {% extends "hotel_base.html" %}
-{% block titre %}{{ h.nom }}{% endblock %}
+{% block titre %}{{ titre }} · {{ h.nom }}{% endblock %}
 {% block contenu %}
-<h1>Tableau de bord · {{ h.nom }}</h1>
+<div class="entete"><div class="t"><h1>{{ titre }}</h1><p class="question">{{ question }}</p></div></div>
 {% if not cx or not cx.connecte_le %}
-<div class="carte">
-  <h2>Votre standard n'est pas encore connecté</h2>
-  {% if invitation %}<p class="discret">Invitation envoyée à {{ invitation.email }}. Vous serez prévenu(e) par e-mail dès que la connexion sera faite.</p>
-  {% else %}<p class="discret">Connectez votre PBX Yeastar pour voir vos appels et vos statistiques.</p>{% endif %}
-  {% if 'administration' in roles %}<div><a class="btn" href="/h/{{ h.id }}/standard">Connecter mon standard</a></div>{% endif %}
-</div>
+{% include "partiels/non_connecte.html" %}
 {% else %}
-{% if derniere and derniere.erreur %}<div class="alerte ko">La dernière collecte a échoué : {{ derniere.erreur }}</div>{% endif %}
-<nav class="onglets" aria-label="Onglets du tableau de bord">
-  {% for k, v in onglets.items() %}<a href="?onglet={{ k }}" data-onglet="{{ k }}" class="{{ 'actif' if onglet == k }}"{% if onglet == k %} aria-current="page"{% endif %}>{{ v }}</a>{% endfor %}
-</nav>
-<form class="filtres" id="filtres" aria-label="Filtres">
-  <input type="hidden" name="onglet" value="{{ onglet }}">
-  <label>Période<select name="periode">
-    {% for k, v in periodes.items() %}<option value="{{ k }}"{% if k == '7j' %} selected{% endif %}>{{ v }}</option>{% endfor %}
-    <option value="dates">Dates précises…</option></select></label>
-  <label class="dates" hidden>Du<input type="date" name="du"></label>
-  <label class="dates" hidden>Au<input type="date" name="au"></label>
-  <label>Type d'appel<select name="type"><option value="">Entrants</option><option value="sortants">Sortants</option>
-    <option value="internes">Internes</option><option value="tous">Tous</option></select></label>
-  <label>Service<select name="service"><option value="">Tous</option></select></label>
-  <label>Numéro appelé<select name="numero"><option value="">Tous</option></select></label>
-  <label class="case"><input type="checkbox" name="comparer" value="precedente" checked> Comparer à la période précédente</label>
-</form>
+{% include "partiels/collecte.html" %}
+{% include "partiels/filtres.html" %}
 <div id="etat" class="discret" role="status">Chargement des statistiques…</div>
 <div id="cartes" class="cartes" data-hotel="{{ h.id }}" data-onglet="{{ onglet }}"></div>
 <details id="absentes" class="carte absentes" hidden><summary><strong>Pas encore assez de données</strong> <span class="discret" id="nb-absentes"></span></summary><ul></ul></details>
-
-{% if onglet == 'telephonie' %}
-<div class="carte" style="padding:8px 0">
-  <div style="padding:12px 16px" class="ligne"><h2 class="pousse">Derniers appels</h2>
-    <span class="discret">{% if derniere %}Mis à jour {{ derniere.fin.strftime('%d/%m à %H:%M') if derniere.fin }}{% endif %}</span></div>
-  <div class="tableau"><table>
-    <thead><tr><th>Date</th><th>Type</th><th>Appelant</th><th>Parcours</th><th>Durée</th><th>Statut</th><th>Synthèse</th></tr></thead>
-    <tbody>
-    {% for a in appels %}
-    <tr><td>{{ a.debut.strftime('%d/%m %H:%M') if a.debut else '—' }}</td>
-      <td>{{ {'Inbound':'Entrant','Outbound':'Sortant','Internal':'Interne'}.get(a.type, a.type or '—') }}</td>
-      <td>{% if a.appelant %}Client #{{ a.appelant }}{% if a.rappels %} <span class="badge att">rappel</span>{% endif %}{% else %}—{% endif %}</td>
-      <td>{{ a.parcours }}{% if a.transfere %} <span class="badge neutre">transfert</span>{% endif %}</td><td>{{ duree(a.traitement_s or a.duree_s) }}</td>
-      <td><span class="badge {{ {'Répondu':'ok','Sans réponse':'ko','Abandonné':'ko'}.get(a.statut, 'att') }}">{{ a.statut }}</span></td>
-      <td class="discret">{% if a.resume %}{% if a.langue and a.langue != 'fr' %}<span class="badge neutre">{{ a.langue|upper }}</span> {% endif %}{{ a.resume }}
-        {% elif a.analyse in ('attendu', 'en_cours') %}analyse en cours
-        {% elif a.analyse == 'absent' %}pas d'enregistrement
-        {% elif a.analyse == 'erreur' %}analyse en échec
-        {% else %}—{% endif %}</td></tr>
-    {% else %}
-    <tr><td colspan="7" class="discret">Aucun appel importé pour l'instant. La collecte passe toutes les 5 minutes.</td></tr>
-    {% endfor %}
-    </tbody></table></div>
-</div>
-<p class="discret">Les numéros des appelants ne sont pas conservés : « Client #a1f3 » est une empreinte qui permet de repérer les rappels.</p>
+{% if onglet in ('conversationnel', 'multilingue') and not h.transcription %}
+<div class="alerte info"><span class="pousse">Cette page se remplit avec l'analyse des conversations (transcription puis synthèse anonymisée).{% if 'administration' in roles %} Activez-la dans la fiche Organisation.{% endif %}</span>{% if 'administration' in roles %}<a class="btn2 petit" href="/h/{{ h.id }}/reglages#analyse">Activer l'analyse</a>{% endif %}</div>
 {% endif %}
 <script src="/static/vendor/echarts-6.1.0.min.js"></script>
 <script src="/static/tableau.js"></script>
