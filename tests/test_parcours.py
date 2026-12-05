@@ -380,7 +380,7 @@ with TestClient(main.app) as app:
     doc_url = r.headers["location"].split("?")[0]
     envoi = mails[n0:]
     ok(len(envoi) == 1 and envoi[0][3] and envoi[0][3][0][1][:4] == b"%PDF" and "Compte rendu" in envoi[0][1], "compte rendu envoyé par e-mail avec le PDF en pièce jointe")
-    r = dir_.get(doc_url); ok("Chiffres clés" in r.text and "Appels reçus" in r.text and "Points d'attention" in r.text and "du 04/12/2026 0 h au 05/12/2026 0 h" in r.text, "compte rendu consultable en ligne")
+    r = dir_.get(doc_url); ok("Graphiques" in r.text and "Chiffres clés" in r.text and "Appels reçus" in r.text and "Points d'attention" in r.text and "du 04/12/2026 0 h au 05/12/2026 0 h" in r.text, "compte rendu consultable en ligne")
     with db.proprio() as c: contenu = c.execute("select contenu from documents where id = %s", (int(doc_url.rsplit("/", 1)[1]),)).fetchone()["contenu"]
     ok(contenu["tuiles"][0]["valeur"] >= 1, f"compte rendu calculé sur les vrais appels ({contenu['tuiles'][0]['valeur']} reçus)")
     r = dir_.get(doc_url + "/pdf"); ok(r.headers["content-type"] == "application/pdf" and r.content[:4] == b"%PDF", "téléchargement en PDF")
@@ -425,7 +425,8 @@ with TestClient(main.app) as app:
         vu["corps"] = _json.loads(req.content)
         return httpx.Response(200, json={"choices": [{"message": {"content": _json.dumps({"titre": "Appels manqués à l'accueil",
             "resume": "La réception a manqué 1 appel sur 1, rappeler le 0612345678.", "sections": [{"titre": "Quand", "texte": "Le vendredi matin.", "points": ["10 h-11 h"]}],
-            "recommandations": ["Renforcer l'accueil le vendredi matin."]})}}], "usage": {"prompt_tokens": 4000, "completion_tokens": 600}})
+            "recommandations": ["Renforcer l'accueil le vendredi matin."],
+            "graphiques": [{"cle": "issues", "commentaire": "Rappeler le 0612345678 : un appel sur un manqué."}, {"cle": "inventé", "commentaire": "x"}]})}}], "usage": {"prompt_tokens": 4000, "completion_tokens": 600}})
     import config as _config
     _config.IA_ACTIVE = True
     try:
@@ -441,7 +442,13 @@ with TestClient(main.app) as app:
     ok(d_ia["contenu"]["tuiles"][0]["valeur"] == 1, "téléphone ciblé : seuls ses appels sont comptés")
     ok(float(d_ia["cout_euros"]) > 0 and main.audio.consommation(hid)["cout_analyses"] > 0, "coût IA de l'analyse compté dans le suivi des coûts")
     r = dir_.get(f"/h/{hid}/documents/{d_ia['id']}"); ok("Recommandations" in r.text and "Votre demande" in r.text, "analyse consultable en ligne")
-    ok(dir_.get(f"/h/{hid}/documents/{d_ia['id']}/pdf").content[:4] == b"%PDF", "analyse en PDF")
+    pdf_ia = dir_.get(f"/h/{hid}/documents/{d_ia['id']}/pdf").content
+    ok(pdf_ia[:4] == b"%PDF" and pdf_ia.count(b"/Type /Page\n") + pdf_ia.count(b"/Type /Page ") >= 3 or pdf_ia.count(b"/Type /Page") >= 4, "analyse en PDF illustré, sur plusieurs pages")
+    figs = cr.graphiques_du_document(d_ia["contenu"])
+    ok([f["cle"] for f in figs] == ["issues"] and "0612345678" not in figs[0]["commentaire"], "graphiques choisis par l'analyste parmi la liste prévue, commentaires anonymisés")
+    ok("Issue des appels" in r.text and 'class="empile"' in r.text, "mêmes graphiques sur la page en ligne")
+    import pdf_rapport
+    ok(pdf_rapport.construire_pdf({k: v for k, v in contenu.items() if k != "series"}, cr.graphiques_du_document({k: v for k, v in contenu.items() if k != "series"}), "https://x")[:4] == b"%PDF", "anciens comptes rendus (sans séries) toujours imprimables")
     # Envoi unique : part une fois puis s'arrête
     dir_.post(f"/h/{hid}/comptes-rendus/programmes", data={"nom": "Une fois", "modele": "complet", "frequence": "unique", "date_unique": "2026-12-01T08:00", "destinataires": "direction@hotel.test"})
     with db.proprio() as c: c.execute("update comptes_rendus_programmes set actif = false where nom = 'Manqués accueil'")

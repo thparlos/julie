@@ -30,6 +30,10 @@ MODELES = {"complet": "Compte rendu complet (modèle prêt à l'emploi)",
            "personnalise": "Analyse personnalisée : décrivez ce que vous voulez recevoir"}
 PERIODES_IMMEDIATES = {"semaine": "La semaine dernière (lundi à dimanche)", "mois": "Le mois dernier",
                        "7j": "Les 7 derniers jours", "30j": "Les 30 derniers jours"}
+GRAPHIQUES = {"volume": "Appels reçus et décrochés dans le temps", "heures": "Appels reçus et manqués selon l'heure",
+              "issues": "Issue des appels", "telephones": "Taux de décroché par téléphone",
+              "transferts": "Principaux transferts", "sujets": "Sujets d'appel les plus fréquents",
+              "langues": "Langues des appelants"}
 HEURE_ENVOI = 7          # heure locale de l'envoi automatique
 EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 MOIS = ["janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août", "septembre", "octobre",
@@ -180,6 +184,24 @@ def construire(c, hotel_id, debut, fin, libelle, cibles=None) -> dict:
         t = _taux(v["decroches"], v["recus"])
         telephones.append({"nom": nom, **v, "taux": t, "objectif": obj, "sous_objectif": t is not None and obj and t < obj})
 
+    # Séries des graphiques (dessinés par le code à partir des vraies données, jamais par une IA)
+    issues = Counter(stats.issue(a) for a in A)
+    heures = [{"h": h, "recus": 0, "manques": 0} for h in range(24)]
+    for a in A:
+        if a["debut"]:
+            heures[a["debut"].hour]["recus"] += 1
+            heures[a["debut"].hour]["manques"] += not stats.decroche(a)
+    pas = stats.pas_de_temps(debut, fin)
+    axe = stats.axe_temps(debut, fin, pas)
+    vol = {k: {"label": k, "recus": 0, "decroches": 0} for k in axe}
+    for a in A:
+        k = stats.cle_temps(a["debut"], pas) if a["debut"] else None
+        if k in vol:
+            vol[k]["recus"] += 1
+            vol[k]["decroches"] += stats.decroche(a)
+    series = {"volume": list(vol.values()), "pas": pas, "heures": heures,
+              "issues": [{"issue": k, "n": issues.get(k, 0)} for k in stats.ISSUES]}
+
     # Transferts
     tr = [t for a in A for t in stats.transferts(a)]
     paires = Counter((s, d) for s, d, _ in tr)
@@ -232,7 +254,29 @@ def construire(c, hotel_id, debut, fin, libelle, cibles=None) -> dict:
     return {"organisation": h["nom"], "periode": libelle, "cibles": list(cibles or []), "_syntheses": synth, "debut": debut.isoformat(), "fin": fin.isoformat(),
             "genere_le": maintenant_local(r["fuseau"]).strftime("%d/%m/%Y à %H:%M"), "objectif": r["objectif_decroche"],
             "test": r["test"], "tuiles": tuiles, "telephones": telephones, "transferts": transferts,
-            "creneaux": creneaux, "conversations": conversations, "points": pts}
+            "creneaux": creneaux, "conversations": conversations, "points": pts, "series": series}
+
+
+def graphiques_disponibles(cr: dict) -> list[str]:
+    """Les graphiques qui ont des données pour ce document, dans l'ordre de lecture du compte rendu complet."""
+    se = cr.get("series") or {}
+    cv = cr.get("conversations") or {}
+    ok = {"volume": any(v["recus"] for v in se.get("volume", [])) and len(se.get("volume", [])) > 1,
+          "heures": any(h["recus"] for h in se.get("heures", [])),
+          "issues": any(i["n"] for i in se.get("issues", [])),
+          "telephones": len(cr.get("telephones") or []) >= 1,
+          "transferts": bool((cr.get("transferts") or {}).get("principaux")),
+          "sujets": bool(cv.get("sujets")), "langues": len(cv.get("langues") or []) >= 1}
+    return [k for k in GRAPHIQUES if ok.get(k)]
+
+
+def graphiques_du_document(cr: dict) -> list[dict]:
+    """[{cle, titre, commentaire}] : ceux choisis par l'analyste, sinon tous ceux qui ont des données."""
+    dispo = graphiques_disponibles(cr)
+    choisis = [g for g in ((cr.get("analyse") or {}).get("graphiques") or []) if g.get("cle") in dispo]
+    if cr.get("analyse") and choisis:
+        return [{"cle": g["cle"], "titre": GRAPHIQUES[g["cle"]], "commentaire": g.get("commentaire") or ""} for g in choisis]
+    return [{"cle": k, "titre": GRAPHIQUES[k], "commentaire": ""} for k in dispo]
 
 
 # ----------------------------------------------------------------- PDF
@@ -255,6 +299,15 @@ def _ev_txt(t):
 
 
 def pdf(cr: dict) -> bytes:
+    try:
+        import pdf_rapport
+        return pdf_rapport.construire_pdf(cr, graphiques_du_document(cr), config.URL)
+    except Exception:
+        log.exception("PDF illustré impossible, version simple")
+        return pdf_simple(cr)
+
+
+def pdf_simple(cr: dict) -> bytes:
     from fpdf import FPDF
 
     vert, gris = (15, 107, 102), (100, 110, 108)
@@ -495,3 +548,49 @@ def echeances() -> int:
                       "actif = actif and frequence <> 'unique' where id = %s",
                       (prochain.replace(tzinfo=ZoneInfo(p["fuseau"] or "Europe/Paris")), erreur, p["id"]))
     return n
+
+
+def graphiques_web(cr: dict) -> list[dict]:
+    """Mêmes figures que le PDF, prêtes pour un rendu HTML/CSS simple (colonnes, barres ou barre empilée)."""
+    se, cv, out = cr.get("series") or {}, cr.get("conversations") or {}, []
+
+    def pc(v, m):
+        return round(100 * (v or 0) / m, 1) if m else 0
+
+    for g in graphiques_du_document(cr):
+        k, f = g["cle"], {**g, "points": []}
+        if k in ("volume", "heures"):
+            pts = se.get(k) or []
+            if k == "heures":
+                actifs = [p["h"] for p in pts if p["recus"]]
+                pts = [p for p in pts if actifs and min(actifs) <= p["h"] <= max(actifs)]
+            m = max([p["recus"] for p in pts] + [1])
+            second = "decroches" if k == "volume" else "manques"
+            f.update(type="colonnes", legende=("Reçus", "Décrochés" if k == "volume" else "Manqués"),
+                     classe2="ok" if k == "volume" else "ko")
+            f["points"] = [{"lib": p.get("label") or f"{p['h']} h", "v": p["recus"], "v2": p[second],
+                           "pct": pc(p["recus"], m), "pct2": pc(p[second], m)} for p in pts]
+        elif k == "issues":
+            items = se.get("issues") or []
+            tot = sum(i["n"] for i in items)
+            f["type"] = "empile"
+            f["points"] = [{"lib": i["issue"], "v": i["n"], "pct": pc(i["n"], tot),
+                           "classe": {"Répondu": "ok", "Messagerie": "info", "Abandonné": "att"}.get(i["issue"], "ko")}
+                          for i in items if i["n"]]
+        else:
+            if k == "telephones":
+                brut = [(t["nom"], t["taux"] or 0, f"{t['taux']} %" if t["taux"] is not None else "—",
+                         "ko" if t.get("sous_objectif") else "", t["objectif"]) for t in cr["telephones"][:10]]
+                m = 100
+            else:
+                brut = {"transferts": [(f"{x['de']} → {x['vers']}", x["n"], str(x["n"]), "", None)
+                                       for x in (cr.get("transferts") or {}).get("principaux") or []],
+                        "sujets": [(s["sujet"], s["n"], str(s["n"]), "", None) for s in (cv.get("sujets") or [])[:8]],
+                        "langues": [(x["langue"], x["part"] or 0, f"{x['part']} %", "", None)
+                                    for x in cv.get("langues") or []]}[k]
+                m = 100 if k == "langues" else max([b[1] for b in brut] + [1])
+            f["type"] = "barres"
+            f["points"] = [{"lib": a, "v": v, "texte": t, "pct": pc(v, m), "classe": cl,
+                           "repere": pc(o, m) if o else None} for a, v, t, cl, o in brut]
+        out.append(f)
+    return out

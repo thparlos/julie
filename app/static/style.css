@@ -274,3 +274,25 @@ summary.btn3::-webkit-details-marker{display:none}
 .cibles summary{cursor:pointer;font-weight:600;font-size:14px}
 .cibles .ligne{margin-top:8px;gap:8px 18px}
 .analyse-ia h3{margin-top:18px}
+/* Graphiques des comptes rendus */
+.figures{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr));gap:22px 28px}
+.fig{margin:0}.fig figcaption{display:flex;flex-direction:column;margin-bottom:10px}.fig figcaption span{font-size:13px;color:var(--gris);font-style:italic}
+.fig-leg{font-size:12px;color:var(--gris);display:flex;flex-wrap:wrap;gap:4px 10px;align-items:center;margin:6px 0}
+.fig-leg i{display:inline-block;width:10px;height:10px;border-radius:2px;background:var(--accent);margin-right:-6px}
+.fig-leg i.c1{background:#78B5AF}.fig-leg i.ok,.empile .ok{background:var(--accent)}.fig-leg i.ko,.empile .ko{background:#C44034}
+.fig-leg i.info,.empile .info{background:#3468B4}.fig-leg i.att,.empile .att{background:#D68C28}
+.colonnes{display:flex;align-items:flex-end;gap:3px;height:170px;border-bottom:1px solid var(--bord);padding-top:4px}
+.colonnes .col{flex:1;display:flex;flex-direction:column;height:100%;align-items:center}
+.colonnes .pile-col{flex:1;width:100%;position:relative}
+.colonnes .pile-col span{position:absolute;bottom:0;border-radius:3px 3px 0 0}
+.colonnes .b1{left:0;right:0;background:#78B5AF}.colonnes .b2{left:22%;right:22%;background:var(--accent)}.colonnes .b2.ko{background:#C44034}
+.colonnes small{font-size:10px;color:var(--gris);white-space:nowrap;margin-top:3px;overflow:hidden;max-width:100%}
+.empile{display:flex;height:28px;border-radius:6px;overflow:hidden}
+.empile span{color:#fff;font-size:12px;font-weight:600;display:flex;align-items:center;justify-content:center}
+.barres{display:flex;flex-direction:column;gap:8px}
+.barre{display:grid;grid-template-columns:minmax(90px,38%) 1fr 52px;gap:10px;align-items:center;font-size:13px}
+.barre .lib{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.barre strong{text-align:right;font-variant-numeric:tabular-nums}
+.barre .piste{position:relative;height:12px;background:var(--ligne);border-radius:6px}
+.barre .rempli{position:absolute;left:0;top:0;bottom:0;background:var(--accent);border-radius:6px}.barre .rempli.ko{background:#C44034}
+.barre .repere{position:absolute;top:-3px;bottom:-3px;width:2px;background:var(--encre)}
+@media (max-width:640px){.colonnes{gap:2px;height:140px}.colonnes .col:nth-child(even) small{visibility:hidden}.colonnes small{font-size:9px}.barre{grid-template-columns:minmax(80px,40%) 1fr 44px}}
