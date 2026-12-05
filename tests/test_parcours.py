@@ -726,13 +726,20 @@ with TestClient(main.app) as app:
     _audio.preparer()
     with db.proprio() as c:
         ok(not c.execute("select 1 from traitements_audio where appel_id = %s", (a_vieux["id"],)).fetchone(), "un appel ancien n'est pas transcrit automatiquement")
-        est = _audio.estimer_passe(c, hid, 90)
-    ok(est["appels"] >= 1 and est["heures"] > 0, "estimation des appels passés à analyser")
-    r = dir_.get(f"/h/{hid}/reglages"); ok("Analyser des appels passés" in r.text and "90 derniers jours" in r.text and "Il vous reste environ" in r.text, "Réglages : analyse des appels passés avec estimation")
-    r = dir_.post(f"/h/{hid}/reglages/analyser-passe", data={"jours": "90"}); ok("Cochez la case" in r.text, "analyse du passé : confirmation obligatoire")
-    r = dir_.post(f"/h/{hid}/reglages/analyser-passe", data={"jours": "90", "confirmer": "oui"})
+        pass
+    FauxClient.enregistrements = lambda self, page, page_size=100: [
+        {"id": 901, "uid": vieux_uid, "duration": 80, "time": "x"}, {"id": 902, "uid": "20260101000000.7", "duration": 30}] if page == 1 else []
+    r = dir_.get(f"/h/{hid}/reglages"); ok("Analyser des appels passés" in r.text and "Rechercher sur le standard" in r.text, "Réglages : recherche des enregistrements sur le standard")
+    r = dir_.post(f"/h/{hid}/reglages/rechercher-enregistrements", data={"jours": "90"})
+    ok("1 appel(s) des 90 derniers jours peuvent être analysés" in r.text and "enregistrement(s) trouvé(s)" in r.text and "Inclus dans votre essai" in r.text, "recherche : enregistrements trouvés, heures et coût estimés")
+    rid = int(re.search(r'name="recherche" value="(\d+)"', r.text).group(1))
+    r = dir_.post(f"/h/{hid}/reglages/analyser-passe", data={"recherche": str(rid)}); ok("Cochez la case" in r.text, "analyse du passé : confirmation obligatoire")
+    r = dir_.post(f"/h/{hid}/reglages/analyser-passe", data={"recherche": str(rid), "confirmer": "oui"})
     with db.proprio() as c:
-        ok(c.execute("select statut from traitements_audio where appel_id = %s", (a_vieux["id"],)).fetchone()["statut"] == "attendu" and "mis en analyse" in r.text, "analyse du passé lancée sur demande")
+        ok(c.execute("select statut from traitements_audio where appel_id = %s", (a_vieux["id"],)).fetchone()["statut"] == "attendu" and "mis en analyse" in r.text, "analyse lancée sur exactement les appels trouvés")
+    r = dir_.post(f"/h/{hid}/reglages/analyser-passe", data={"recherche": str(rid), "confirmer": "oui"}); ok("déjà été lancée" in r.text, "une recherche ne se lance qu'une fois")
+    r = dir_.post(f"/h/{hid}/reglages/rechercher-enregistrements", data={"jours": "7"}); ok("Aucun appel à analyser sur les 7 derniers jours" in r.text, "recherche vide : explication")
+    del FauxClient.enregistrements
     FauxClient.requete = _req
     # Enregistrements non transmis : alerte et notification (une par semaine)
     with db.proprio() as c:
