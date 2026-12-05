@@ -581,9 +581,36 @@ def contexte_hotel(moi, hid, libre=False):
 def connexion_de_l_hotel(c, hid):
     return c.execute(
         "select cx.*, p.nom prestataire from pbx_connexions cx left join prestataires p on p.id = cx.prestataire_id "
-        "where cx.hotel_id = %s or cx.id in (select connexion_id from postes where hotel_id = %s "
-        "union select connexion_id from numeros where hotel_id = %s) order by cx.connecte_le desc nulls last limit 1",
-        (hid, hid, hid)).fetchone()
+        "where cx.archive_le is null and (cx.hotel_id = %s or cx.id in (select connexion_id from postes "
+        "where hotel_id = %s and valable_au is null union select connexion_id from numeros where hotel_id = %s)) "
+        "order by cx.connecte_le desc nulls last limit 1", (hid, hid, hid)).fetchone()
+
+
+def archiver_ancien_standard(c, hid, garder_cx):
+    """L'organisation passe sur un autre standard : l'ancien n'est plus lu. Son historique d'appels reste,
+    ses téléphones sont clos (un même numéro de poste peut désigner un autre téléphone sur le nouveau),
+    et les enregistrements encore en attente ne seront jamais demandés au nouveau standard."""
+    anciens = [r["id"] for r in c.execute(
+        "select id from pbx_connexions where id <> %s and archive_le is null and (hotel_id = %s or id in "
+        "(select connexion_id from postes where hotel_id = %s and valable_au is null "
+        "union select connexion_id from numeros where hotel_id = %s))", (garder_cx, hid, hid, hid))]
+    for cx_id in anciens:
+        c.execute("update postes set valable_au = current_date where connexion_id = %s and hotel_id = %s "
+                  "and valable_au is null", (cx_id, hid))
+        c.execute("delete from numeros where connexion_id = %s and hotel_id = %s", (cx_id, hid))
+        c.execute("update traitements_audio t set statut = 'absent', erreur = 'Standard remplacé', maj_le = now() "
+                  "from appels a where a.id = t.appel_id and a.connexion_id = %s and a.hotel_id = %s "
+                  "and t.statut in ('attendu', 'en_cours', 'erreur')", (cx_id, hid))
+        # Le PBX propre à l'organisation est archivé ; un PBX mutualisé continue pour les autres clients.
+        c.execute("update pbx_connexions set archive_le = now(), secret_chiffre = null "
+                  "where id = %s and hotel_id = %s", (cx_id, hid))
+        collecte.oublier(cx_id)
+    if anciens:
+        # Le nouveau standard ne reprend pas ce qui précède le dernier appel déjà importé : pas de doublon si
+        # c'est le même appareil sous une autre adresse, pas d'historique d'un autre standard mélangé.
+        c.execute("update pbx_connexions set frontiere = (select max(uid) from appels where hotel_id = %s "
+                  "and connexion_id = any(%s)) where id = %s and frontiere is null", (hid, anciens, garder_cx))
+    return len(anciens)
 
 
 def etat_connexion(hid):
@@ -867,14 +894,37 @@ async def enregistrer_services(request: Request, hid: str):
 
 
 @app.get("/h/{hid}/standard", response_class=HTMLResponse)
-def standard(request: Request, hid: str, envoye: int = 0):
+def standard(request: Request, hid: str, envoye: int = 0, test: int = 0):
     moi = connecte(request)
     ctx = contexte_hotel(moi, hid)
     if "administration" not in ctx["roles"]:
         raise Redirection(f"/h/{hid}/integration")
+    sante, controles = None, None
     with db.proprio() as c:
         cx = connexion_de_l_hotel(c, hid)
-    return page(request, "standard.html", moi=moi, **ctx, cx=cx, envoye=envoye, menu="standard")
+        if cx and cx["connecte_le"]:
+            sante = c.execute(
+                "select (select fin from collectes where connexion_id = %(cx)s and erreur is null order by id desc limit 1) ok_le,"
+                " (select erreur from collectes where connexion_id = %(cx)s order by id desc limit 1) erreur,"
+                " (select fin from collectes where connexion_id = %(cx)s order by id desc limit 1) derniere,"
+                " (select count(*) from postes where hotel_id = %(h)s and connexion_id = %(cx)s and valable_au is null) postes,"
+                " (select count(*) from postes where hotel_id = %(h)s and connexion_id = %(cx)s and valable_au is null"
+                "   and service_id is null) sans_service,"
+                " (select count(distinct service_id) from postes where hotel_id = %(h)s and connexion_id = %(cx)s"
+                "   and valable_au is null) services,"
+                " (select count(*) from appels where hotel_id = %(h)s and connexion_id = %(cx)s) appels,"
+                " (select count(*) from appels where hotel_id = %(h)s and connexion_id = %(cx)s"
+                "   and importe_le > now() - interval '24 hours') appels_24h,"
+                " (select max(debut) from appels where hotel_id = %(h)s and connexion_id = %(cx)s) dernier_appel,"
+                " (select count(*) from pbx_connexions where hotel_id = %(h)s and archive_le is not null) archives",
+                {"cx": cx["id"], "h": hid}).fetchone()
+    if test and sante:
+        try:
+            controles = collecte.client(cx).verifier()
+        except yeastar.ErreurYeastar as e:
+            controles = [{"nom": "Connexion à l'API", "ok": False, "detail": str(e), "aide": yeastar.aide(e.code)}]
+    return page(request, "standard.html", moi=moi, **ctx, cx=cx, envoye=envoye, sante=sante, controles=controles,
+                conso=audio.consommation(hid) if sante else None, menu="standard")
 
 
 @app.post("/h/{hid}/inviter-prestataire")
@@ -927,7 +977,7 @@ def prestataires_avec_acces(moi, hid):
 
 
 @app.get("/h/{hid}/integration", response_class=HTMLResponse)
-def integration(request: Request, hid: str, etape: int = 1, cx: int | None = None, erreur: str = ""):
+def integration(request: Request, hid: str, etape: int = 1, cx: int | None = None, erreur: str = "", change: int = 0):
     moi = connecte(request)
     ctx = contexte_hotel(moi, hid)
     exiger(moi, hid, "integration")
@@ -961,7 +1011,7 @@ def integration(request: Request, hid: str, etape: int = 1, cx: int | None = Non
                                             "order by id desc limit 1", (connexion_["id"],)).fetchone()
         donnees["mes_prestas"] = prestas
     return page(request, "integration.html", moi=moi, **ctx, etape=etape, cx=connexion_, prestas=prestas,
-                mutualisees=mutualisees, erreur=erreur, menu="integration", seul_integ="consultation" not in ctx["roles"],
+                mutualisees=mutualisees, erreur=erreur, change=change, menu="integration", seul_integ="consultation" not in ctx["roles"],
                 **donnees)
 
 
@@ -994,8 +1044,10 @@ def autorisation(request: Request, hid: str, mode: str = Form("propre"), hote: s
                               (prestataire_id, nom.strip() or "PBX mutualisé", hote_n, client_id.strip(),
                                securite.chiffrer(secret))).fetchone()["id"]
         else:
-            existe = c.execute("select id from pbx_connexions where hotel_id = %s", (hid,)).fetchone()
-            if existe:
+            existe = c.execute("select id from pbx_connexions where hotel_id = %s and archive_le is null "
+                               "and hote = %s", (hid, hote_n)).fetchone()
+            if existe:        # même standard, nouvelles clés : la connexion continue
+
                 cx_id = existe["id"]
                 c.execute("update pbx_connexions set hote = %s, client_id = %s, secret_chiffre = %s where id = %s",
                           (hote_n, client_id.strip(), securite.chiffrer(secret), cx_id))
@@ -1067,11 +1119,12 @@ async def enregistrer_postes(request: Request, hid: str):
                       (cx["id"], hid, postes))
             c.execute("delete from numeros where connexion_id = %s and hotel_id = %s and not (numero = any(%s))",
                       (cx["id"], hid, numeros))
+        changement = archiver_ancien_standard(c, hid, cx["id"]) if postes or numeros else 0
         for num in postes:
             service = sid.get(str(form.get(f"service_{num}") or ""))
             c.execute("insert into postes (connexion_id, hotel_id, numero, nom_yeastar, service_id, detecte_le) "
                       "values (%s, %s, %s, %s, %s, now()) on conflict (connexion_id, numero, valable_du) do update "
-                      "set service_id = excluded.service_id, nom_yeastar = excluded.nom_yeastar "
+                      "set service_id = excluded.service_id, nom_yeastar = excluded.nom_yeastar, valable_au = null "
                       "where postes.hotel_id = excluded.hotel_id",
                       (cx["id"], hid, num, form.get(f"nom_{num}") or None, service))
         for num in numeros:
@@ -1094,7 +1147,7 @@ async def enregistrer_postes(request: Request, hid: str):
                                f"téléphone.\n{config.URL}/h/{hid}/integration?etape=4\n\n"
                                f"Vos appels apparaissent ensuite dans CallPlot au fil de l'eau.",
                                bouton="Associer mes téléphones")
-    raise Redirection(f"/h/{hid}/integration?etape=5&cx={cx['id']}")
+    raise Redirection(f"/h/{hid}/integration?etape=5&cx={cx['id']}" + ("&change=1" if changement else ""))
 
 
 # ----------------------------------------------------------------- membres

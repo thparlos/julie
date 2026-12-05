@@ -91,13 +91,16 @@ class Client:
         for nom, chemin, params in (
             ("Journal des appels", "/openapi/v2.0/cdr/list", {"page": 1, "page_size": 1}),
             ("Liste des postes", "extension/list", {"page": 1, "page_size": 1}),
+            ("Enregistrements des appels", "recording/list", {"page": 1, "page_size": 1}),
         ):
             code, corps = self.lire(chemin, **params)
             ok = code == 0
-            controles.append({"nom": nom, "ok": ok,
+            facultatif = chemin == "recording/list"   # utile seulement pour l'analyse des conversations
+            controles.append({"nom": nom, "ok": ok, "facultatif": facultatif,
                               "detail": f"{corps.get('total_number', 0)} élément(s)" if ok
                               else (f"code {code}" if code is not None else "PBX injoignable"),
-                              "aide": None if ok else aide(code)})
+                              "aide": None if ok else ("Facultatif : nécessaire seulement pour l'analyse des "
+                                                       "conversations. " if facultatif else "") + (aide(code) or "")})
         return controles
 
     def postes(self) -> list[dict]:

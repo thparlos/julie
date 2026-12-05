@@ -266,5 +266,31 @@ with TestClient(main.app) as app:
     with db.web(None) as c:
         ok(c.execute("select count(*) n from stats_cache").fetchone()["n"] == 0, "cache invisible sans compte (RLS)")
     json.dumps(st)
+    # 11. Santé de la connexion et changement de standard
+    r = dir_.get(f"/h/{hid}/standard?test=1")
+    ok("Tout fonctionne" in r.text and "Appels récupérés" in r.text and "Connexion à l&#39;API" in r.text and "Changer de standard" in r.text, "Intégrations : état de la connexion et test")
+    with db.proprio() as c: avant = c.execute("select count(*) n from appels where hotel_id = %s", (hid,)).fetchone()["n"]
+    r = dir_.post(f"/h/{hid}/integration/autorisation", data={"mode": "propre", "hote": "nouveau.yeastarcloud.com", "client_id": "x", "secret": "bon"}, follow_redirects=False)
+    cx2 = r.headers["location"].split("cx=")[1]; ok(cx2 != str(cx), "autre standard : nouvelle connexion, l'ancienne n'est pas écrasée")
+    with db.proprio() as c: ok(main.connexion_de_l_hotel(c, hid)["id"] == int(cx), "l'ancien standard reste actif tant que le nouveau n'est pas associé")
+    r = dir_.post(f"/h/{hid}/integration/postes", data={"cx": cx2, "poste_201": "1", "poste_230": "1", "service_201": "Réception", "service_230": "Spa"})
+    ok("ancien standard est archivé" in r.text, "changement de standard confirmé")
+    with db.proprio() as c:
+        ok(main.connexion_de_l_hotel(c, hid)["id"] == int(cx2), "le nouveau standard devient la connexion de l'organisation")
+        ok(c.execute("select count(*) n from postes where connexion_id = %s and hotel_id = %s and valable_au is null", (cx, hid)).fetchone()["n"] == 0, "téléphones de l'ancien standard clos")
+        ok(c.execute("select archive_le from pbx_connexions where id = %s", (cx,)).fetchone()["archive_le"] is None, "PBX mutualisé non archivé : il sert d'autres clients")
+        cx2row = c.execute("select * from pbx_connexions where id = %s", (cx2,)).fetchone(); cxrow = c.execute("select * from pbx_connexions where id = %s", (cx,)).fetchone()
+    res2 = collecte.collecter(cx2row); res1 = collecte.collecter(cxrow)
+    with db.proprio() as c: apres = c.execute("select count(*) n from appels where hotel_id = %s", (hid,)).fetchone()["n"]
+    ok(apres == avant and res2["nouveaux"] == 0, f"pas de doublon d'appels après le changement ({avant} → {apres})")
+    r = dir_.post(f"/h/{hid}/integration/autorisation", data={"mode": "propre", "hote": "nouveau.yeastarcloud.com", "client_id": "y", "secret": "bon"}, follow_redirects=False)
+    ok(r.headers["location"].endswith(f"cx={cx2}"), "même standard, nouvelles clés : la connexion continue")
+    r = dir_.post(f"/h/{hid}/integration/autorisation", data={"mode": "propre", "hote": "troisieme.yeastarcloud.com", "client_id": "x", "secret": "bon"}, follow_redirects=False)
+    cx3 = r.headers["location"].split("cx=")[1]
+    dir_.post(f"/h/{hid}/integration/postes", data={"cx": cx3, "poste_201": "1", "service_201": "Réception"})
+    with db.proprio() as c:
+        a2 = c.execute("select archive_le, secret_chiffre from pbx_connexions where id = %s", (cx2,)).fetchone()
+    ok(a2["archive_le"] is not None and a2["secret_chiffre"] is None, "ancien standard propre archivé, clés effacées")
+    ok("ancien(s) standard(s) archivé(s)" in dir_.get(f"/h/{hid}/standard").text, "standards archivés signalés")
     r = pre.get("/"); ok(r.url.path == f"/h/{hp}" and "Espace prestataire" not in r.text, "prestataire qui est aussi client : agit comme un client")
 print("Tous les tests sont passés.")

@@ -51,12 +51,12 @@
   <h2>Vérification des accès</h2>
   <div class="tableau"><table><tbody>
   {% for c in controles %}
-    <tr><td>{{ c.nom }}</td><td><span class="badge {{ 'ok' if c.ok else 'ko' }}">{{ 'OK' if c.ok else 'Échec' }}</span></td>
+    <tr><td>{{ c.nom }}</td><td><span class="badge {{ 'ok' if c.ok else ('att' if c.facultatif else 'ko') }}">{{ 'OK' if c.ok else ('À activer' if c.facultatif else 'Échec') }}</span></td>
       <td class="discret">{{ c.detail }}{% if c.aide %}<br>{{ c.aide }}{% endif %}</td></tr>
   {% endfor %}
   </tbody></table></div>
   <div class="ligne"><a class="btn2" href="?etape=2{{ q }}">Retour</a><a class="btn2" href="?etape=3{{ q }}">Revérifier</a>
-    {% if controles|selectattr('ok', 'equalto', false)|list|length == 0 %}<a class="btn" href="?etape=4{{ q }}">Continuer</a>{% endif %}</div>
+    {% if controles|rejectattr('ok')|rejectattr('facultatif')|list|length == 0 %}<a class="btn" href="?etape=4{{ q }}">Continuer</a>{% endif %}</div>
 {% elif etape == 4 %}
   <h2>{{ 'Choisissez les numéros et les postes de cette organisation' if mutualise else 'Associez chaque téléphone à un service' }}</h2>
   <p class="discret">{% if mutualise %}CallPlot n'importera pour {{ h.nom }} que les appels des numéros et postes cochés. Les autres ne sont jamais récupérés. Ceux déjà attribués à un autre client sont grisés.
@@ -92,6 +92,7 @@
 {% elif etape == 5 %}
   {% set sans = associations|selectattr('service', 'none')|list %}
   <div class="carte-tete"><h2>Standard connecté · {{ h.nom }}</h2><span class="badge ok">Connecté</span></div>
+  {% if change %}<div class="alerte info"><span class="pousse"><strong>L'ancien standard est archivé.</strong> Il n'est plus lu ; son historique d'appels reste dans le tableau de bord. Seuls les nouveaux appels viennent désormais de ce standard.</span></div>{% endif %}
   <p>Les associations sont enregistrées. Les appels sont récupérés toutes les 5 minutes : les premiers apparaissent dans le tableau de bord d'ici quelques minutes.</p>
   {% if sans %}<div class="alerte att"><span class="pousse"><strong>{{ sans|length }} téléphone(s) sans service.</strong> Leurs appels sont comptés, mais n'apparaissent dans aucun service tant qu'ils ne sont pas associés.</span><a class="btn2 petit" href="?etape=4{{ q }}">Les associer</a></div>{% endif %}
   <div class="tableau"><table class="stack"><thead><tr><th>Poste</th><th>Nom du téléphone</th><th>Service</th></tr></thead><tbody>

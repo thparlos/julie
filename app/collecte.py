@@ -231,7 +231,7 @@ def collecter(cx: dict) -> dict:
 def tour():
     with db.proprio() as conn:
         connexions = conn.execute("select * from pbx_connexions where connecte_le is not null "
-                                  "and secret_chiffre is not null").fetchall()
+                                  "and secret_chiffre is not null and archive_le is null").fetchall()
     for cx in connexions:
         r = collecter(cx)
         if r["nouveaux"] or r["erreur"]:

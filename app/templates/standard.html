@@ -3,11 +3,48 @@
 {% block contenu %}
 <div class="entete"><div class="t"><h1>Intégrations</h1><p class="question">La connexion de votre standard téléphonique à CallPlot.</p></div></div>
 {% if envoye %}<div class="alerte ok">Invitation envoyée. Votre prestataire reçoit un lien valable 7 jours.</div>{% endif %}
-{% if cx and cx.connecte_le %}
-<div class="carte"><span class="badge ok" style="align-self:flex-start">Connecté</span>
-  <p class="discret">PBX {{ cx.hote }}{% if cx.prestataire %} · connexion mutualisée de {{ cx.prestataire }}{% endif %} · depuis le {{ cx.connecte_le.strftime('%d/%m/%Y') }}</p>
-  <div><a class="btn2" href="/h/{{ h.id }}/integration?etape=4">Associer les téléphones aux services</a></div></div>
-{% endif %}
+{% if sante %}
+  {% set probleme = sante.erreur %}
+  <div class="carte">
+    <div class="carte-tete"><h2>Standard Yeastar</h2>
+      {% if probleme %}<span class="badge ko">Synchronisation en échec</span>{% elif sante.derniere %}<span class="badge ok">Tout fonctionne</span>{% else %}<span class="badge info">Connecté · première récupération en attente</span>{% endif %}</div>
+    <p class="discret">{{ cx.hote }}{% if cx.prestataire %} · standard partagé géré par {{ cx.prestataire }}{% endif %} · connecté le {{ cx.connecte_le.strftime('%d/%m/%Y') }}</p>
+    {% if probleme %}<div class="alerte ko"><span class="pousse"><strong>La dernière récupération a échoué.</strong> {{ sante.erreur }} Les appels manqués seront récupérés dès le rétablissement.</span></div>{% endif %}
+    <div class="tuiles">
+      <div class="tuile"><span class="lib">Dernière récupération réussie</span><span class="val" style="font-size:20px">{{ sante.ok_le.strftime('%d/%m %H:%M') if sante.ok_le else '—' }}</span><span class="evo">toutes les 5 minutes</span></div>
+      <div class="tuile"><span class="lib">Appels récupérés</span><span class="val" style="font-size:20px">{{ sante.appels }}</span><span class="evo">{{ sante.appels_24h }} ces dernières 24 h</span></div>
+      <div class="tuile"><span class="lib">Dernier appel</span><span class="val" style="font-size:20px">{{ sante.dernier_appel.strftime('%d/%m %H:%M') if sante.dernier_appel else '—' }}</span><span class="evo">{{ 'reçu par le standard' if sante.dernier_appel else 'aucun pour l’instant' }}</span></div>
+      <div class="tuile"><span class="lib">Téléphones associés</span><span class="val" style="font-size:20px">{{ sante.postes - sante.sans_service }} / {{ sante.postes }}</span><span class="evo">{{ sante.services - (1 if sante.sans_service else 0) }} service(s){% if sante.sans_service %} · {{ sante.sans_service }} sans service{% endif %}</span></div>
+      <div class="tuile"><span class="lib">Enregistrements analysés</span><span class="val" style="font-size:20px">{% if h.transcription %}{{ conso.traites }}{% else %}—{% endif %}</span><span class="evo">{% if not h.transcription %}analyse désactivée{% elif conso.absents %}{{ conso.absents }} sans enregistrement ce mois-ci{% else %}ce mois-ci{% endif %}</span></div>
+    </div>
+    {% if controles %}
+    <div class="tableau"><table><tbody>
+      {% for c in controles %}<tr><td>{{ c.nom }}</td><td><span class="badge {{ 'ok' if c.ok else ('att' if c.facultatif else 'ko') }}">{{ 'OK' if c.ok else ('À activer' if c.facultatif else 'Échec') }}</span></td>
+        <td class="discret">{{ c.detail }}{% if c.aide %}<br>{{ c.aide }}{% endif %}</td></tr>{% endfor %}
+    </tbody></table></div>
+    {% endif %}
+    <div class="ligne">
+      <a class="btn2" href="?test=1">Tester la connexion maintenant</a>
+      <a class="btn2" href="/h/{{ h.id }}/integration?etape=4">Associer les téléphones aux services</a>
+      <a class="btn3" href="/h/{{ h.id }}/journal">Voir le journal d'appels</a>
+    </div>
+    {% if sante.archives %}<p class="discret">{{ sante.archives }} ancien(s) standard(s) archivé(s) : leur historique d'appels reste dans le tableau de bord.</p>{% endif %}
+  </div>
+  <details class="carte">
+    <summary style="cursor:pointer"><strong>Changer de standard</strong> <span class="discret">nouveau Yeastar, nouvelle adresse ou autre prestataire</span></summary>
+    <p class="discret">Si vous gardez le même standard et changez seulement ses clés, la connexion continue sans rien perdre. Si vous passez sur un autre standard, l'ancien est archivé dès que les téléphones du nouveau sont associés : il n'est plus lu, son historique d'appels reste, et le nouveau repart proprement. Les numéros de poste du nouveau standard sont à réassocier, car un même numéro peut désigner un autre téléphone.</p>
+    <div class="choix" style="grid-template-columns:repeat(auto-fit,minmax(260px,1fr))">
+      <form method="post" action="/h/{{ h.id }}/inviter-prestataire" class="carte">
+        <h3>Mon prestataire s'en charge</h3>
+        <label class="champ">E-mail du prestataire<input type="email" name="email" required></label>
+        <div><button class="btn2">Inviter mon prestataire</button></div>
+      </form>
+      <div class="carte"><h3>Je le fais moi-même</h3><p class="discret">Avec les accès administrateur du nouveau standard.</p>
+        <div><a class="btn2" href="/h/{{ h.id }}/integration?etape=1">Connecter un autre standard</a></div></div>
+    </div>
+  </details>
+{% else %}
+{% if cx %}<div class="alerte att"><span class="pousse">Connexion commencée avec {{ cx.hote }} : il reste à associer les téléphones.</span><a class="btn petit" href="/h/{{ h.id }}/integration?etape=3&cx={{ cx.id }}">Reprendre</a></div>{% endif %}
 <div class="choix" style="grid-template-columns:repeat(auto-fit,minmax(300px,1fr))">
   <form method="post" action="/h/{{ h.id }}/inviter-prestataire" class="carte">
     <h2>Mon prestataire s'en charge</h2>
@@ -17,8 +54,9 @@
   </form>
   <div class="carte">
     <h2>Je le fais moi-même</h2>
-    <p class="discret">Vous avez les accès administrateur du PBX : suivez les 4 étapes.</p>
+    <p class="discret">Vous avez les accès administrateur du standard : suivez les 4 étapes.</p>
     <div><a class="btn2" href="/h/{{ h.id }}/integration">Commencer l'intégration</a></div>
   </div>
 </div>
+{% endif %}
 {% endblock %}
