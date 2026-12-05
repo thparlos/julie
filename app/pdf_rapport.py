@@ -444,6 +444,12 @@ def couverture(pdf: RapportPDF, graphiques):
         pdf.set_font("Helvetica", "I", 10)
         pdf.set_text_color(*ENCRE)
         pdf.multi_cell(pdf.W - 32, 5.5, latin(f"« {cr['demande']} »"), new_x="LMARGIN", new_y="NEXT")
+        for pr in (cr.get("precisions") or [])[-3:]:
+            pdf.ln(1)
+            pdf.set_x(pdf.l_margin + 32)
+            pdf.set_font("Helvetica", "", 9)
+            pdf.set_text_color(*GRIS)
+            pdf.multi_cell(pdf.W - 32, 5, latin(f"Précision : « {pr[:220]} »"), new_x="LMARGIN", new_y="NEXT")
     pdf.ln(8)
     pdf.tuiles(cr["tuiles"][:4])
     pdf.set_y(pdf.h - 30)

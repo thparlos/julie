@@ -299,6 +299,15 @@
     ["periode", "du", "au", "type", "comparer"].forEach(function (k) { if (p.get(k)) garde.set(k, p.get(k)); });
     document.querySelectorAll("a[data-pilote]").forEach(function (a) { a.href = a.dataset.pilote + (garde.toString() ? "?" + garde.toString() : ""); });
     try { sessionStorage.setItem("callplot-periode", garde.toString()); } catch (e) {}
+    // « Approfondir cette période » : ouvre Nouvelle analyse avec la même période (et le service choisi)
+    var ap = document.getElementById("approfondir");
+    if (ap) {
+      var a = new URLSearchParams();
+      if (p.get("du") && p.get("au")) { a.set("periode", "dates"); a.set("du", p.get("du")); a.set("au", p.get("au")); }
+      else a.set("periode", p.get("periode") || "7j");
+      if (p.get("service")) a.set("cible", p.get("service"));
+      ap.href = "/h/" + HOTEL + "/rapports/analyse?" + a.toString();
+    }
     etat.textContent = "Chargement des statistiques…";
     fetch("/h/" + HOTEL + "/stats.json?" + q.toString(), { credentials: "same-origin" })
       .then(function (r) { if (!r.ok) throw new Error(r.status); return r.json(); })

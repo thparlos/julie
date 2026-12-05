@@ -22,42 +22,64 @@
             <button class="btn petit">Envoyer le PDF</button></form></div></details></div></td></tr>
 {% endfor %}</tbody></table></div>
 {% endmacro %}
+{% macro table_analyses(docs) %}
+<div class="tableau"><table class="stack"><thead><tr><th>Question</th><th>Période</th><th>Dernière réponse</th><th></th></tr></thead><tbody>
+{% for d in docs %}
+  <tr><td><a href="/h/{{ h.id }}/documents/{{ d.id }}#conversation"><strong>{{ (d.demande or d.titre)|truncate(120) }}</strong></a><br><span class="discret">{{ d.titre.rsplit(' · ', 1)[0]|truncate(90) }}{% if d.tours and d.tours > 1 %} · {{ d.tours }} échanges{% endif %}</span></td>
+    <td class="discret">{{ d.periode }}</td>
+    <td class="discret">{{ d.maj_le.strftime('%d/%m/%Y à %H:%M') }}{% if d.auteur %}<br>{{ d.auteur }}{% endif %}</td>
+    <td><div class="ligne" style="justify-content:flex-end">
+      <a class="btn2 petit" href="/h/{{ h.id }}/documents/{{ d.id }}#conversation">Reprendre</a>
+      <a class="btn3 petit" href="/h/{{ h.id }}/documents/{{ d.id }}/pdf">PDF</a>
+      <details class="menu-det"><summary class="btn3 petit">Envoyer par e-mail</summary>
+        <div class="deroulant" style="right:0;top:36px;padding:12px">
+          <form method="post" action="/h/{{ h.id }}/documents/{{ d.id }}/envoyer" class="pile">
+            <input type="hidden" name="retour" value="/h/{{ h.id }}/rapports/historique">
+            <label class="champ">Destinataires<input type="text" name="destinataires" value="{{ moi.email }}" required></label>
+            <button class="btn petit">Envoyer le PDF</button></form></div></details></div></td></tr>
+{% endfor %}</tbody></table></div>
+{% endmacro %}
 
 {% if vue == 'analyse' %}
-<div class="entete"><div class="t"><h1>Nouvelle analyse</h1><p class="question">Posez une question sur vos appels : CallPlot l'étudie sur la période choisie et rédige un rapport.</p></div><span class="demo-tag">Fonction en préparation · exemple simulé</span></div>
-<form class="carte" method="get">
-  <label class="champ">Votre question<textarea name="q" placeholder="Ex. Pourquoi les appels du lundi matin restent-ils sans réponse ?" maxlength="300">{{ q }}</textarea></label>
-  <div class="ligne">
-    <label class="champ" style="max-width:220px">Période<select name="periode"><option>7 derniers jours</option><option selected>30 derniers jours</option><option>Ce mois-ci</option></select></label>
-    <span class="pousse"></span><button class="btn">Lancer l'analyse</button>
+<div class="entete"><div class="t"><h1>Nouvelle analyse</h1><p class="question">Posez une question sur vos appels : l'assistant CallPlot étudie la période choisie, vous répond avec des graphiques, et vous pouvez préciser votre demande avant de générer le PDF.</p></div></div>
+{% if info %}<div class="alerte ok">{{ info }}</div>{% endif %}{% if erreur %}<div class="alerte ko">{{ erreur }}</div>{% endif %}
+{% if not ia_active %}<div class="alerte att"><span class="pousse">L'assistant n'est pas encore configuré sur le serveur (clé IA manquante) : vous verrez les chiffres et les graphiques de la période, sans réponse rédigée.</span></div>{% endif %}
+{% if pause %}<div class="alerte ko"><span class="pousse">Le forfait d'analyse de ce mois est atteint : les nouvelles analyses reprendront avec le prochain forfait{% if abo and abo.lien %} ou après une augmentation du plafond (<a href="{{ abo.lien }}">Abonnement</a>){% endif %}. Les analyses déjà faites restent consultables.</span></div>{% endif %}
+<form class="carte pile form-question" method="post" action="/h/{{ h.id }}/analyses" data-attente="L'assistant étudie vos appels…">
+  <label class="champ">Votre question<textarea name="q" rows="3" maxlength="2000" required minlength="10" placeholder="Ex. Pourquoi les appels du lundi matin restent-ils sans réponse ?">{{ q }}</textarea></label>
+  <div class="ligne discret exemples-q">Exemples :
+    {% for ex in exemples %}<button type="button" class="puce-ex" data-exemple="{{ ex }}">{{ ex }}</button>{% endfor %}</div>
+  <div class="grille-form">
+    <label class="champ">Période<select name="periode" data-perso>
+      {% for k, v in periodes_analyse.items() %}<option value="{{ k }}"{% if per.periode == k %} selected{% endif %}>{{ v }}</option>{% endfor %}
+      <option value="dates"{% if per.periode == 'dates' %} selected{% endif %}>Personnalisée (dates et heures)…</option></select></label>
+    <div class="perso-dates" hidden>
+      <label class="champ">Du<input type="datetime-local" name="du" value="{{ per.du }}"></label>
+      <label class="champ">Au<input type="datetime-local" name="au" value="{{ per.au }}"></label>
+    </div>
   </div>
-  <div class="ligne discret">Exemples :
-    <a href="?q=Quels+sont+les+motifs+d%27appel+les+plus+fréquents+%3F">Motifs d'appel les plus fréquents</a> ·
-    <a href="?q=Quels+créneaux+manquent+de+personnel+%3F">Créneaux qui manquent de personnel</a> ·
-    <a href="?q=Quelles+questions+restent+sans+réponse+%3F">Questions restées sans réponse</a></div>
+  {% if telephones_cibles %}
+  <details class="cibles"{% if cibles_choisies %} open{% endif %}><summary>Téléphones étudiés : {% if cibles_choisies %}{{ cibles_choisies|join(', ') }}{% else %}tous{% endif %}</summary>
+    <div class="ligne">{% for t in telephones_cibles %}<label class="case"><input type="checkbox" name="cibles" value="{{ t }}"{% if t in cibles_choisies %} checked{% endif %}> {{ t }}</label>{% endfor %}</div>
+    <p class="discret">Sans case cochée, tous les téléphones sont étudiés.</p></details>
+  {% endif %}
+  <div class="ligne"><span class="discret pousse">L'assistant ne voit que des chiffres et des synthèses anonymisées, jamais l'audio ni les numéros.</span>
+    <button class="btn"{% if pause %} disabled{% endif %}>Lancer l'analyse</button></div>
 </form>
-{% if q %}
-<div class="carte">
-  <div class="carte-tete"><h2>{{ q }}</h2><span class="demo-tag">Réponse d'exemple</span></div>
-  <div class="alerte info"><span class="pousse">Les rapports rédigés par CallPlot arrivent bientôt. Voici la forme qu'ils prendront ; les chiffres ci-dessous sont fictifs.</span></div>
-  <div class="bulles">
-    <div class="msg assistant"><span class="qui">CallPlot</span>
-      <p>Sur les 30 derniers jours, trois motifs représentent la majorité des appels : les horaires d'ouverture, le suivi d'une demande en cours et la prise de rendez-vous.</p>
-      <ul><li>Le lundi entre 9 h et 11 h, un appel sur quatre reste sans réponse.</li>
-        <li>Les appels transférés aboutissent dans 7 cas sur 10.</li>
-        <li>Recommandation : renforcer l'accueil le lundi matin et publier les horaires sur la messagerie.</li></ul></div>
-  </div>
-  <div class="ligne"><button class="btn2" disabled>Télécharger en PDF</button><button class="btn2" disabled>Enregistrer dans les documents</button></div>
+{% if docs %}
+<div class="carte" style="padding:0">
+  <div style="padding:20px 20px 4px" class="carte-tete"><h2>Dernières analyses</h2><a class="btn3 petit" href="/h/{{ h.id }}/rapports/historique">Tout l'historique</a></div>
+  {{ table_analyses(docs) }}
 </div>
 {% endif %}
 {% elif vue == 'historique' %}
-<div class="entete"><div class="t"><h1>Historique des analyses</h1><p class="question">Chaque analyse demandée par votre équipe, avec son rapport en PDF à télécharger ou à envoyer par e-mail.</p></div><span class="demo-tag">Analyses en préparation</span></div>
+<div class="entete"><div class="t"><h1>Historique des analyses</h1><p class="question">Chaque analyse demandée par votre équipe : la question, les échanges avec l'assistant et le PDF. Reprenez une analyse pour la préciser.</p></div><a class="btn" href="/h/{{ h.id }}/rapports/analyse">Nouvelle analyse</a></div>
 {% if info %}<div class="alerte ok">{{ info }}</div>{% endif %}{% if erreur %}<div class="alerte ko">{{ erreur }}</div>{% endif %}
-{% if docs %}<div class="carte" style="padding:0">{{ table_docs(docs, '/h/' ~ h.id ~ '/rapports/historique') }}</div>
+{% if docs %}<div class="carte" style="padding:0">{{ table_analyses(docs) }}</div>
 {% else %}
 <div class="carte"><div class="vide"><div class="rond">✎</div><h2>Aucune analyse pour l'instant</h2>
-  <p class="discret">Chaque analyse lancée depuis « Nouvelle analyse » sera gardée ici avec la question, la période, la personne qui l'a demandée et son PDF, à télécharger ou à envoyer par e-mail.</p>
-  <a class="btn" href="/h/{{ h.id }}/rapports">Lancer une analyse</a></div></div>
+  <p class="discret">Chaque analyse lancée depuis « Nouvelle analyse » sera gardée ici avec la question, les échanges avec l'assistant, la période et son PDF, à télécharger ou à envoyer par e-mail.</p>
+  <a class="btn" href="/h/{{ h.id }}/rapports/analyse">Lancer une analyse</a></div></div>
 {% endif %}
 {% elif vue == 'automatiques' %}
 <div class="entete"><div class="t"><h1>Analyses automatiques</h1><p class="question">Décrivez l'analyse que vous voulez recevoir, choisissez quand et à qui : CallPlot la rédige à partir de vos appels et l'envoie par e-mail en PDF.</p></div></div>

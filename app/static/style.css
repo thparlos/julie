@@ -296,3 +296,12 @@ summary.btn3::-webkit-details-marker{display:none}
 .barre .rempli{position:absolute;left:0;top:0;bottom:0;background:var(--accent);border-radius:6px}.barre .rempli.ko{background:#C44034}
 .barre .repere{position:absolute;top:-3px;bottom:-3px;width:2px;background:var(--encre)}
 @media (max-width:640px){.colonnes{gap:2px;height:140px}.colonnes .col:nth-child(even) small{visibility:hidden}.colonnes small{font-size:9px}.barre{grid-template-columns:minmax(80px,40%) 1fr 44px}}
+/* Nouvelle analyse */
+.puce-ex{border:1px solid var(--bord);background:#fff;border-radius:999px;padding:5px 11px;font-size:13px;cursor:pointer;color:var(--encre)}
+.puce-ex:hover{border-color:var(--accent);color:var(--accent)}
+.exemples-q{flex-wrap:wrap;gap:6px}
+.msg.assistant.erreur{background:var(--att-fond);border-color:#f0d9b0}
+.attente-ia{display:flex;gap:10px;align-items:center;color:var(--accent);font-weight:600;font-size:14px}
+.attente-ia::before{content:"";width:16px;height:16px;border:2px solid var(--accent-doux);border-top-color:var(--accent);border-radius:50%;animation:tourne 0.8s linear infinite}
+@keyframes tourne{to{transform:rotate(360deg)}}
+.filtres .approfondir{align-self:center;margin-left:auto}

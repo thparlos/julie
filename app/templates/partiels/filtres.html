@@ -9,4 +9,5 @@
   <label>Service<select name="service"><option value="">Tous</option></select></label>
   <label>Numéro appelé<select name="numero"><option value="">Tous</option></select></label>
   <label class="case"><input type="checkbox" name="comparer" value="precedente" checked> Comparer à la période précédente</label>
+  <a class="btn petit approfondir" id="approfondir" href="/h/{{ h.id }}/rapports/analyse"{% if abo and abo.pause %} hidden{% endif %}>✦ Approfondir cette période</a>
 </form>
