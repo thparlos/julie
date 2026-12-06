@@ -12,6 +12,7 @@ from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
 import analyste
+import bilan
 import config
 import db
 import ia
@@ -251,7 +252,9 @@ def construire(c, hotel_id, debut, fin, libelle, cibles=None) -> dict:
               "resume": syn[a["id"]]["resume"], "issue": syn[a["id"]]["issue"], "langue": syn[a["id"]]["langue"],
               "sujets": [{"sujet": x["sujet"], "repondu": x["repondu"]} for x in syn[a["id"]]["sujets"]]}
              for a in A if a["id"] in syn]
+    detail = bilan.construire(c, hotel_id, A, debut, fin, syn, types)
     return {"organisation": h["nom"], "periode": libelle, "cibles": list(cibles or []), "_syntheses": synth, "debut": debut.isoformat(), "fin": fin.isoformat(),
+            "bilan": detail,
             "genere_le": maintenant_local(r["fuseau"]).strftime("%d/%m/%Y à %H:%M"), "objectif": r["objectif_decroche"],
             "test": r["test"], "tuiles": tuiles, "telephones": telephones, "transferts": transferts,
             "creneaux": creneaux, "conversations": conversations, "points": pts, "series": series}

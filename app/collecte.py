@@ -120,9 +120,45 @@ def reveiller():
 def _tables(conn, cx) -> tuple[dict, dict]:
     numeros = {r["numero"]: r["hotel_id"] for r in conn.execute(
         "select numero, hotel_id from numeros where connexion_id = %s", (cx["id"],))}
-    postes = {r["numero"]: r["hotel_id"] for r in conn.execute(
-        "select numero, hotel_id from postes where connexion_id = %s and valable_au is null", (cx["id"],))}
+    postes = {r["numero"]: r["hotel_id"] for r in conn.execute(     # un poste exclu n'attribue aucun appel
+        "select numero, hotel_id from postes where connexion_id = %s and valable_au is null and not exclu", (cx["id"],))}
     return numeros, postes
+
+
+def internes(row, detail) -> set[str]:
+    """Numéros courts (postes, files, groupes, menus) qui apparaissent dans l'appel."""
+    nums = {numero(row.get("call_from"), row.get("call_from_number")), numero(row.get("call_to"), row.get("call_to_number"))}
+    for leg in (detail or {}).get("timeline") or []:
+        nums |= {numero(leg.get("call_to"), leg.get("call_to_number")), numero(leg.get("call_from"), leg.get("call_from_number"))}
+    return {n for n in nums if n and re.fullmatch(r"\d{2,7}", n)}
+
+
+def tout_exclu(conn, cx, hotel_id, row, detail) -> bool:
+    """Vrai si les seuls téléphones suivis de l'appel sont exclus de l'import (poste de test…) : l'appel est ignoré.
+    Un appel qui passe aussi par un téléphone suivi est gardé."""
+    nums = internes(row, detail)
+    if not nums:
+        return False
+    r = conn.execute("select count(*) filter (where exclu) exclus, count(*) filter (where not exclu) suivis from postes "
+                     "where connexion_id = %s and hotel_id = %s and valable_au is null and numero = any(%s)",
+                     (cx["id"], hotel_id, list(nums))).fetchone()
+    return r["exclus"] > 0 and r["suivis"] == 0
+
+
+def _anonyme(texte):
+    """Les numéros longs (externes) d'un événement Yeastar ne sont jamais gardés."""
+    return re.sub(r"\+?\d[\d\s.-]{6,}\d", "externe", str(texte)) if texte not in (None, "") else None
+
+
+def _evenements(leg) -> list[dict]:
+    res = []
+    def parcourir(liste):
+        for ev in liste or []:
+            if isinstance(ev, dict):
+                res.append(ev)
+                parcourir(ev.get("children") or ev.get("child_list") or ev.get("event_list"))
+    parcourir(leg.get("event_list"))
+    return res
 
 
 def hotel_de_l_appel(cx, row, detail, numeros, postes):
@@ -177,11 +213,12 @@ def enregistrer_appel(conn, cx, hotel_id, row, detail):
     debut = debut_depuis_uid(uid)
     appel_id = conn.execute(
         """insert into appels (hotel_id, connexion_id, uid, debut, heure_yeastar, type, origine_empreinte,
-                               destination, did, statut_final, nb_etapes, duree_s, attente_s, traitement_s)
-           values (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
+                               destination, did, statut_final, nb_etapes, duree_s, attente_s, traitement_s,
+                               menu_s, raccroche_par)
+           values (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
            on conflict (connexion_id, uid) do update set statut_final = excluded.statut_final,
              nb_etapes = excluded.nb_etapes, duree_s = excluded.duree_s, attente_s = excluded.attente_s,
-             traitement_s = excluded.traitement_s
+             traitement_s = excluded.traitement_s, menu_s = excluded.menu_s, raccroche_par = excluded.raccroche_par
            returning id""",
         (hotel_id, cx["id"], uid, debut, row.get("time"), row.get("call_type") or basic.get("call_type"),
          securite.empreinte_numero(_externe(row)),
@@ -189,7 +226,9 @@ def enregistrer_appel(conn, cx, hotel_id, row, detail):
          row.get("last_status") or basic.get("last_status"),
          entier(row.get("segments")) or len((detail or {}).get("timeline") or []) or None,
          entier(row.get("call_duration")), entier(row.get("routing_duration")),
-         entier(row.get("handling_duration")))).fetchone()["id"]
+         entier(row.get("handling_duration")),
+         entier(basic.get("ivr_duration") if basic.get("ivr_duration") is not None else row.get("ivr_duration")),
+         basic.get("disconnected_by") or row.get("disconnected_by"))).fetchone()["id"]
     timeline = sorted((detail or {}).get("timeline") or [], key=lambda l: entier(l.get("leg")) or 0)
     for i, leg in enumerate(timeline, start=1):
         n = entier(leg.get("leg")) or i
@@ -203,7 +242,7 @@ def enregistrer_appel(conn, cx, hotel_id, row, detail):
         de_num = numero(leg.get("call_from"), leg.get("call_from_number"))
         de = de_num if de_num in (None, "") or re.fullmatch(r"\d{2,6}", de_num) else "externe"
         vers = vers_num if interne or not vers_num or re.fullmatch(r"\d{2,6}", vers_num) else "externe"
-        conn.execute(
+        etape = conn.execute(
             """insert into etapes (appel_id, numero, heure, de, vers, vers_numero, poste_id, service_id, statut,
                                    sonnerie_s, conversation_s, attente_s, messagerie, decroche_humain)
                values (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
@@ -211,9 +250,18 @@ def enregistrer_appel(conn, cx, hotel_id, row, detail):
                  sonnerie_s = excluded.sonnerie_s, conversation_s = excluded.conversation_s,
                  attente_s = excluded.attente_s, messagerie = excluded.messagerie,
                  decroche_humain = excluded.decroche_humain, poste_id = excluded.poste_id,
-                 service_id = excluded.service_id""",
+                 service_id = excluded.service_id
+               returning id""",
             (appel_id, n, leg.get("time"), de, vers, vers, poste_id, service_id, leg.get("status"),
-             entier(leg.get("ring_duration")), conv, entier(leg.get("hold_duration")), messagerie, humain))
+             entier(leg.get("ring_duration")), conv, entier(leg.get("hold_duration")), messagerie, humain)).fetchone()
+        # Événements de l'étape (transfert, mise en attente, entrée en file…), sans numéro externe
+        for k, ev in enumerate(_evenements(leg)[:50], start=1):
+            conn.execute("insert into evenements (etape_id, numero, heure, type, nom, contenu) values (%s,%s,%s,%s,%s,%s) "
+                         "on conflict (etape_id, numero) do update set type = excluded.type, nom = excluded.nom, "
+                         "contenu = excluded.contenu, heure = excluded.heure",
+                         (etape["id"], k, str(ev.get("event_time") if ev.get("event_time") is not None else ev.get("event_ts") or "")[:40] or None,
+                          str(ev.get("event_type") or "")[:60] or None, _anonyme(ev.get("event_name"))[:120] if ev.get("event_name") else None,
+                          (_anonyme(ev.get("event_content")) or "")[:500] or None))
     return appel_id
 
 
@@ -249,6 +297,9 @@ def collecter(cx: dict) -> dict:
                     res["ignores"] += 1
                     continue
                 with db.proprio() as conn:
+                    if tout_exclu(conn, cx, hotel_id, row, detail):
+                        res["ignores"] += 1
+                        continue
                     enregistrer_appel(conn, cx, hotel_id, row, detail)
                 res["nouveaux"] += 1
             if (frontiere and any(u <= frontiere for u in uids)) or (limite and any(u < limite for u in uids)) \
@@ -326,6 +377,14 @@ def boucle(arret: threading.Event):
         except Exception:                                # noqa: BLE001
             log.exception("Import de l'historique en échec")
         try:
+            import rapports_yeastar
+            rapports_yeastar.configuration_du_jour()
+            r = rapports_yeastar.passage()
+            if r["lignes"] or r["erreurs"]:
+                log.info("Rapports files d'attente et menu vocal : %s", r)
+        except Exception:                                # noqa: BLE001
+            log.exception("Rapports Yeastar en échec")
+        try:
             import audio
             r = audio.passage()
             if any(r.values()):
@@ -348,6 +407,11 @@ def boucle(arret: threading.Event):
                     log.info("Conservation des données : %s", r)
             except Exception:                                # noqa: BLE001
                 log.exception("Conservation des données en échec")
+            try:
+                import calendrier
+                calendrier.mettre_a_jour()            # vacances scolaires et jours fériés, relus chaque semaine
+            except Exception:                                # noqa: BLE001
+                log.exception("Calendrier des vacances en échec")
             try:
                 import surveillance
                 r = surveillance.passage()

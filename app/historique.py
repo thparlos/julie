@@ -1,4 +1,4 @@
-"""Import de l'historique du journal des appels Yeastar, à la demande (30 jours, 3, 6 ou 12 mois).
+"""Import de l'historique du journal des appels Yeastar, à la demande (30 jours, 3, 6, 12 ou 24 mois).
 
 La collecte habituelle ne lit que les nouveaux appels (et les 30 derniers jours au premier passage).
 Pour remonter plus loin, une ligne imports_historique est créée ; la boucle de collecte la fait avancer
@@ -16,7 +16,8 @@ import config
 import db
 
 log = logging.getLogger("julie.historique")
-CHOIX = {30: "30 derniers jours", 90: "3 derniers mois", 180: "6 derniers mois", 365: "12 derniers mois"}
+CHOIX = {30: "30 derniers jours", 90: "3 derniers mois", 180: "6 derniers mois", 365: "12 derniers mois",
+         730: "24 derniers mois"}
 PAGE = 100
 
 
@@ -86,6 +87,8 @@ def _lot(i, cx, pages):
             if detail is None:
                 detail = c.requete("/openapi/v2.0/cdr/detail", uid=row["uid"]).get("data")
             with db.proprio() as conn:
+                if collecte.tout_exclu(conn, cx, i["hotel_id"], row, detail):
+                    continue
                 collecte.enregistrer_appel(conn, cx, i["hotel_id"], row, detail)
             importes += 1
         page += 1
@@ -98,6 +101,39 @@ def _lot(i, cx, pages):
             return True
         time.sleep(config.IMPORT_PAUSE_S)
     return False
+
+
+def prevenir_fin(import_id: int) -> None:
+    """Import terminé : un e-mail à la personne qui l'a demandé et aux administrateurs, et une notification."""
+    import emails
+    import notifications
+    with db.proprio() as conn:
+        i = conn.execute("select i.*, h.nom from imports_historique i join hotels h on h.id = i.hotel_id where i.id = %s",
+                         (import_id,)).fetchone()
+        if not i or i["erreur"]:
+            return
+        e = etat(conn, i["hotel_id"])
+        jusqu = f" jusqu'au {e['jusqu']:%d/%m/%Y}" if e and e.get("jusqu") else ""
+        incomplet = " Le standard n'avait pas gardé d'appels plus anciens." if e and e.get("incomplet") else ""
+        texte = (f"{i['importes']} appel(s) importé(s){jusqu}.{incomplet} Les statistiques, analyses et comptes rendus "
+                 f"de ces périodes sont maintenant disponibles.")
+        notifications.pour_organisation(conn, i["hotel_id"], "Historique des appels récupéré", texte,
+                                        f"/h/{i['hotel_id']}/standard#historique", cle=f"historique-fin-{import_id}",
+                                        roles=("administration", "integration"))
+        adresses = {r["email"] for r in conn.execute(
+            "select u.email from membres_hotel m join utilisateurs u on u.id = m.user_id "
+            "where m.hotel_id = %s and 'administration' = any(m.roles::text[])", (i["hotel_id"],))}
+        if i["demande_par"]:
+            r = conn.execute("select email from utilisateurs where id = %s", (i["demande_par"],)).fetchone()
+            if r:
+                adresses.add(r["email"])
+    for a in sorted(adresses):
+        try:
+            emails.envoyer(a, f"L'historique des appels de {i['nom']} est récupéré",
+                           f"Bonjour,\n\nL'import de l'historique ({CHOIX.get(i['jours'], str(i['jours']) + ' jours')}) est "
+                           f"terminé : {texte}\n\n{config.URL}/h/{i['hotel_id']}", bouton="Voir les statistiques")
+        except Exception:                                # noqa: BLE001 — l'import reste terminé
+            log.exception("E-mail de fin d'import (organisation %s)", i["hotel_id"])
 
 
 def avancer(budget_s: float | None = None) -> int:
@@ -117,6 +153,7 @@ def avancer(budget_s: float | None = None) -> int:
                 if _lot(i, cx, 3):
                     termines += 1
                     log.info("Import de l'historique terminé (organisation %s)", i["hotel_id"])
+                    prevenir_fin(i["id"])
                     break
                 with db.proprio() as conn:
                     i = conn.execute("select * from imports_historique where id = %s", (i["id"],)).fetchone()

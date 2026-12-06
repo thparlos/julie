@@ -52,7 +52,7 @@ def charger(c, hotel_id, debut, fin, types, service=None, poste=None, did=None):
                           order by debut""", (hotel_id, debut, fin, types)).fetchall()
     etapes = defaultdict(list)
     if appels:
-        for e in c.execute("""select e.appel_id, e.numero, e.vers_numero, e.statut, e.conversation_s, e.sonnerie_s,
+        for e in c.execute("""select e.appel_id, e.numero, e.heure, e.vers_numero, e.statut, e.conversation_s, e.sonnerie_s,
                                      e.attente_s, e.messagerie, e.decroche_humain, s.nom service
                               from etapes e left join services s on s.id = e.service_id
                               where e.appel_id = any(%s) order by e.appel_id, e.numero""", ([a["id"] for a in appels],)):

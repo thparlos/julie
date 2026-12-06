@@ -23,7 +23,7 @@ log = logging.getLogger("julie.conservation")
 J = abonnement.CONSERVATION_JOURS
 
 # Ordre de suppression : les appels d'abord (étapes, événements, transcriptions et sujets suivent en cascade).
-TABLES = ["appels", "traitements_audio", "syntheses", "sujets_catalogue", "rapports", "documents",
+TABLES = ["appels", "passages_files", "choix_menus", "traitements_audio", "syntheses", "sujets_catalogue", "rapports", "documents",
           "comptes_rendus_programmes", "stats_cache", "notifications", "postes", "numeros", "services",
           "pbx_connexions", "interets_integration", "invitations", "acces_prestataire", "membres_hotel"]
 

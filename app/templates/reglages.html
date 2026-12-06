@@ -39,6 +39,12 @@
     <label class="champ">Début de journée (heure)<input type="text" inputmode="numeric" name="jour_debut" value="{{ r.jour_debut }}" style="max-width:120px"></label>
     <label class="champ">Fin de journée (heure)<input type="text" inputmode="numeric" name="jour_fin" value="{{ r.jour_fin }}" style="max-width:120px"></label>
   </div>
+  <h2>Vacances scolaires</h2>
+  <p class="discret">Les analyses et les comptes rendus comparent les appels par jour pendant et hors vacances, et avec les mêmes vacances de l'année précédente (calendrier officiel de l'Éducation nationale, jours fériés compris).</p>
+  <label class="champ" style="max-width:420px">Zone à prendre en compte<select name="zone_vacances">
+    {% for k, v in ZONES.items() %}<option value="{{ k }}"{% if k == (r.zone_vacances or 'toutes') %} selected{% endif %}>{{ v }}</option>{% endfor %}</select></label>
+  {% if cal.vacances and cal.vacances.erreur %}<p class="discret">Dernière mise à jour du calendrier en échec : {{ cal.vacances.erreur }}</p>
+  {% elif cal.vacances and cal.vacances.maj_le %}<p class="discret">Calendrier à jour (relu le {{ cal.vacances.maj_le.strftime('%d/%m/%Y') }}).</p>{% endif %}
   <h2>Analyse des conversations</h2>
   <p class="discret">CallPlot récupère l'enregistrement de chaque appel décroché, le transcrit puis en écrit une synthèse
     anonymisée (sans nom, numéro ni e-mail). L'audio n'est jamais conservé : il est traité en mémoire puis oublié, et la

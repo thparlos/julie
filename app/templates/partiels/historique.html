@@ -25,7 +25,11 @@
       <label class="champ pousse">Remonter jusqu'à<select name="jours">{% for j, lib in HIST_CHOIX.items() %}<option value="{{ j }}"{% if j == 365 %} selected{% endif %}>{{ lib }}</option>{% endfor %}</select></label>
       <button class="btn2">Récupérer l'historique</button>
     </form>
-    <p class="discret petit-txt">Gratuit : les anciens appels alimentent les statistiques. CallPlot ne peut récupérer que ce que le standard a gardé (Yeastar conserve par défaut jusqu'à 200 000 appels).</p>
+    <p class="discret petit-txt">Gratuit : les anciens appels alimentent les statistiques, des plus récents aux plus anciens, et vous recevez un e-mail quand l'import est terminé. CallPlot ne peut récupérer que ce que le standard a gardé (Yeastar conserve par défaut jusqu'à 200 000 appels, 300 000 au maximum).</p>
+  {% endif %}
+  {% if rap is defined and rap and rap.suivis %}
+  <p class="discret" style="margin-top:8px"><strong>Files d'attente et menu vocal :</strong> {{ rap.suivis }} suivi(s){% if rap.jours %}, rapports Yeastar lus sur {{ rap.jours }} jour(s){% if rap.depuis %} depuis le {{ rap.depuis.strftime('%d/%m/%Y') }}{% endif %}{% else %}, premiers rapports en cours de lecture{% endif %}.
+    {% if rap.erreur %}<br>Le standard refuse pour l'instant ces rapports : {{ rap.erreur[:200] }} Nouvel essai dans quelques heures.{% endif %}</p>
   {% endif %}
   {% if 'administration' not in roles %}
   <div class="alerte info" style="margin-top:10px"><span class="pousse"><strong>Analyser aussi les conversations de ces appels ?</strong>
