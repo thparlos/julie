@@ -50,3 +50,14 @@ IA_PRIX_MTOK_ENTREE = float(os.getenv("JULIE_IA_PRIX_MTOK_ENTREE", "0.15"))
 IA_PRIX_MTOK_SORTIE = float(os.getenv("JULIE_IA_PRIX_MTOK_SORTIE", "0.35"))
 EMAIL_SUPPORT = os.getenv("JULIE_EMAIL_SUPPORT", "")   # prévenu des demandes « Être prévenu » (facultatif)
 ADMINS = {e.strip().lower() for e in os.getenv("JULIE_ADMINS", "").split(",") if e.strip()}   # administrateurs CallPlot (support)
+
+# Analyses demandées par e-mail (demandes_email.py) : boîte relevée en IMAP. Vide = fonction coupée.
+RAPPORT_ADRESSE = os.getenv("JULIE_RAPPORT_ADRESSE", "rapport@callplot.io").strip().lower()
+RAPPORT_IMAP_HOTE = os.getenv("JULIE_RAPPORT_IMAP_HOTE", "")              # OVH : ssl0.ovh.net
+RAPPORT_IMAP_PORT = int(os.getenv("JULIE_RAPPORT_IMAP_PORT", "993"))
+RAPPORT_IMAP_UTILISATEUR = os.getenv("JULIE_RAPPORT_IMAP_UTILISATEUR", "") or RAPPORT_ADRESSE
+RAPPORT_IMAP_MOT_DE_PASSE = os.getenv("JULIE_RAPPORT_IMAP_MOT_DE_PASSE", "")
+RAPPORT_INTERVALLE = int(os.getenv("JULIE_RAPPORT_INTERVALLE", "60"))
+RAPPORT_MAX_JOUR = int(os.getenv("JULIE_RAPPORT_MAX_JOUR", "20"))         # analyses par personne sur 24 h
+RAPPORT_COPIE = os.getenv("JULIE_RAPPORT_COPIE", "tous")                  # tous | membres | admin
+RAPPORT_AUTH_SERVEUR = os.getenv("JULIE_RAPPORT_AUTH_SERVEUR", "").strip()  # serveur de réception dont on croit le dmarc=pass

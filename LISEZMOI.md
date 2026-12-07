@@ -26,6 +26,29 @@ Sans SMTP configuré, les e-mails sont seulement écrits dans le journal (`journ
 
 Vérification de l'adresse obligatoire : après l'inscription, la personne ne voit que la page « Vérifiez votre e-mail » tant qu'elle n'a pas cliqué sur le lien (valable 48 h, renvoi limité à un par minute, adresse modifiable). L'essai gratuit démarre à la vérification. Une personne qui s'inscrit depuis une invitation reçue à la même adresse est vérifiée d'office. Les comptes qui existaient avant cette mise à jour sont considérés comme vérifiés.
 
+## Analyses demandées par e-mail (rapport@callplot.io)
+
+Une personne inscrite écrit sa question à `rapport@callplot.io` depuis l'adresse de son compte ; les personnes en À
+ou en copie reçoivent aussi le PDF (10 au plus). Le texte de l'e-mail est la demande, comme dans Nouvelle analyse
+(« du 1er juillet au 5 décembre », « pendant les vacances de la Toussaint » ; sinon les 7 derniers jours).
+
+1. Créer la boîte `rapport@callplot.io` chez l'hébergeur des e-mails du domaine (OVH : même endroit que support@).
+2. `bash serveur/configurer-rapport.sh` : adresse, serveur IMAP (OVH : `ssl0.ovh.net`) et mot de passe ; la connexion
+   est testée avant d'enregistrer, puis le site redémarre. La boîte est relevée toutes les minutes.
+
+Sécurité (`app/demandes_email.py`, table `demandes_email`) :
+- l'expéditeur doit être prouvé : signature DKIM valide d'un domaine aligné sur l'adresse « From » (règle DMARC).
+  Gmail, Outlook.com, OVH et la plupart des messageries signent. Microsoft 365 sans DKIM sur le domaine du client ne
+  passe pas : si le serveur de réception écrit un `Authentication-Results` fiable, mettre son nom dans
+  `JULIE_RAPPORT_AUTH_SERVEUR` pour accepter aussi son `dmarc=pass`. Sans preuve, aucune donnée n'est envoyée (le
+  vrai titulaire reçoit un avertissement, une fois par jour au plus) ;
+- compte confirmé et rôle Consultation ou Administration ; plusieurs organisations : son nom dans l'objet ;
+- forfait, suspension et `JULIE_RAPPORT_MAX_JOUR` (20 analyses par personne sur 24 h) respectés ;
+- réponses automatiques, rebonds, listes et e-mails de CallPlot ignorés ; chaque e-mail n'est traité qu'une fois
+  (consulter la boîte dans un webmail ne gêne pas) ;
+- `JULIE_RAPPORT_COPIE` : `tous` (par défaut), `membres` (seulement les membres de l'organisation) ou `admin`
+  (externes seulement si l'expéditeur a le rôle Administration).
+
 ## Historique des appels et aides
 
 À la connexion, CallPlot récupère les 30 derniers jours. Depuis l'étape « Téléphones » de l'intégration ou la page Intégrations, on peut remonter jusqu'à 3, 6, 12 ou 24 mois : l'import se fait en arrière-plan, des appels les plus récents aux plus anciens (les statistiques récentes sont là en quelques minutes), et un e-mail prévient quand il est terminé, par lots (`JULIE_IMPORT_SECONDES`, 120 s par tour ; `JULIE_IMPORT_PAUSE_S`, 0,5 s entre deux pages), avec une barre de progression. Pour un standard mutualisé, seuls les appels des numéros et postes de l'organisation sont importés. Les anciens appels ne sont jamais transcrits automatiquement : Réglages → « Analyser des appels passés » (7, 30 ou 90 jours) affiche une estimation des heures avant confirmation. Si l'analyse est activée mais que les enregistrements n'arrivent pas, une alerte et une notification (client et prestataire) renvoient au guide pas à pas d'activation de l'enregistrement dans Yeastar.

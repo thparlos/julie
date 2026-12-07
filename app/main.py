@@ -26,6 +26,7 @@ import abonnement
 import audio
 import collecte
 import comptes_rendus as cr
+import demandes_email
 import support
 import historique
 import rapports_yeastar
@@ -62,6 +63,8 @@ async def lifespan(app: FastAPI):
     arret = threading.Event()
     if config.COLLECTE_ACTIVE:
         threading.Thread(target=collecte.boucle, args=(arret,), daemon=True, name="collecte").start()
+        if demandes_email.actif():           # analyses demandées par e-mail (rapport@callplot.io)
+            threading.Thread(target=demandes_email.boucle, args=(arret,), daemon=True, name="demandes-email").start()
     yield
     arret.set()
     collecte.reveiller()
@@ -992,6 +995,7 @@ def rapports(request: Request, hid: str, vue: str = "analyse", q: str = "", info
             donnees.update(periodes_analyse=PERIODES_ANALYSE, telephones_cibles=tels, ia_active=config.IA_ACTIVE,
                            per=per or periode_analyse(ctx["h"], "7j", "", ""), cibles_choisies=[x for x in cible if x in tels],
                            pause=bool(ctx["abo"] and ctx["abo"].get("pause")), exemples=EXEMPLES_ANALYSE,
+                           adresse_rapport=config.RAPPORT_ADRESSE if demandes_email.actif() else "",
                            docs=c.execute(sql_docs + "and d.genre = 'document' order by d.maj_le desc limit 5",
                                           (hid,)).fetchall())
         elif vue == "documents":

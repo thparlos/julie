@@ -538,8 +538,8 @@ def question(c, hotel_id, demande: str, debut=None, fin=None, libelle=None, cibl
                      (hotel_id, titre, debut, fin, json.dumps(cr), cree_par, cout)).fetchone()
 
 
-def envoyer(c, doc, destinataires: list[str], par: str | None = None) -> dict:
-    """Envoie le document en PDF à chaque destinataire et garde la trace de l'envoi."""
+def envoyer(c, doc, destinataires: list[str], par: str | None = None, entete: str | None = None) -> dict:
+    """Envoie le document en PDF à chaque destinataire et garde la trace de l'envoi. `entete` : paragraphe d'ouverture."""
     cr = doc["contenu"] if isinstance(doc["contenu"], dict) else json.loads(doc["contenu"])
     doc = {**doc, "contenu": cr}
     fichier = (nom_fichier(doc), pdf(cr), "application/pdf")
@@ -550,7 +550,7 @@ def envoyer(c, doc, destinataires: list[str], par: str | None = None) -> dict:
     for a in destinataires:
         statuts[a] = emails.envoyer_suivi(
                        a, f"{doc['titre']} · {cr['organisation']}",
-                       f"Bonjour,\n\nVoici {'l’analyse' if cr.get('analyse') else 'le compte rendu'} CallPlot de "
+                       "Bonjour,\n\n" + (f"{entete}\n\n" if entete else "") + f"Voici {'l’analyse' if cr.get('analyse') else 'le compte rendu'} CallPlot de "
                        f"{cr['organisation']} pour la période : {cr['periode']}."
                        + (f"\n\n{cr['analyse']['titre']}\n{cr['analyse']['resume']}" if cr.get("analyse") else "")
                        + f"\n\n{resume}\n\nPoints d'attention :\n" + "\n".join(f"• {x}" for x in cr["points"][:4]) +
