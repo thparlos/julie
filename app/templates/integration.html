@@ -74,23 +74,30 @@
     <input type="hidden" name="cx" value="{{ cx.id }}">
     {% if mutualise %}
     <h3>Numéros entrants</h3>
-    <div class="tableau"><table><thead><tr><th>Inclure</th><th>Numéro</th><th></th></tr></thead><tbody>
+    <div class="tableau"><table><thead><tr><th>Inclure</th><th>Numéro</th><th>Arrive sur</th><th></th></tr></thead><tbody>
       {% for n in numeros %}
       <tr class="{{ 'pris' if n.pris }}"><td><input type="checkbox" name="numero_{{ n.numero }}" aria-label="Inclure {{ n.numero }}" {{ 'checked' if n.coche }} {{ 'disabled' if n.pris }}></td>
-        <td>{{ n.numero }}</td><td class="discret">{{ 'Attribué à un autre client' if n.pris }}</td></tr>
-      {% else %}<tr><td colspan="3" class="discret">Aucun numéro vu dans les appels récents.</td></tr>{% endfor %}
+        <td>{{ n.numero }}</td><td class="discret">{{ n.arrive or '—' }}</td><td class="discret">{{ 'Attribué à un autre client' if n.pris }}</td></tr>
+      {% else %}<tr><td colspan="4" class="discret">Aucun numéro vu dans les appels récents.</td></tr>{% endfor %}
     </tbody></table></div>
     <label class="champ">Autres numéros de cette organisation (séparés par des virgules)<input type="text" name="numeros_manuels" placeholder="+33493000000"></label>
     {% endif %}
-    <h3>Postes</h3>
-    <div class="tableau"><table><thead><tr>{% if mutualise %}<th>Inclure</th>{% endif %}<th>Poste</th><th>Nom dans le standard</th><th>Nom affiché dans CallPlot</th></tr></thead><tbody>
+    <h3>Postes, files d'attente, groupes d'appel et menus vocaux</h3>
+    {% if erreurs_config %}<div class="alerte att">Une partie de l'organisation du standard n'a pas pu être lue : {{ erreurs_config|join(' · ') }}</div>{% endif %}
+    <p class="discret">Cochez « Ne pas importer » pour un téléphone de test : il reste dans la liste, mais les appels qui ne passent que par lui sont ignorés. Une file ou un groupe prend tout seul le nom de ses membres quand ils portent tous le même.</p>
+    <div class="tableau"><table><thead><tr>{% if mutualise %}<th>Inclure</th>{% endif %}<th>Numéro</th><th>Type</th><th>Nom dans le standard</th><th>Nom affiché dans CallPlot</th><th>Ne pas importer</th></tr></thead><tbody>
       {% for p in postes %}
       <tr class="{{ 'pris' if p.pris }}">
-        {% if mutualise %}<td><input type="checkbox" name="poste_{{ p.numero }}" aria-label="Inclure le poste {{ p.numero }}" {{ 'checked' if p.coche }} {{ 'disabled' if p.pris }}></td>
+        {% if mutualise %}<td><input type="checkbox" name="poste_{{ p.numero }}" aria-label="Inclure {{ p.numero }}" {{ 'checked' if p.coche }} {{ 'disabled' if p.pris }}></td>
         {% else %}<input type="hidden" name="poste_{{ p.numero }}" value="1">{% endif %}
-        <td>{{ p.numero }}<input type="hidden" name="nom_{{ p.numero }}" value="{{ p.nom }}"></td><td>{{ p.nom or '—' }}{% if p.pris %}<br><span class="discret">Attribué à un autre client</span>{% endif %}</td>
-        <td>{% if not p.pris %}<input type="text" name="service_{{ p.numero }}" value="{{ p.service or p.defaut }}" list="noms" aria-label="Nom affiché du poste {{ p.numero }}">{% endif %}</td></tr>
-      {% else %}<tr><td colspan="4" class="discret">Aucun poste trouvé sur le PBX.</td></tr>{% endfor %}
+        <td>{{ p.numero }}<input type="hidden" name="nom_{{ p.numero }}" value="{{ p.nom }}"><input type="hidden" name="genre_{{ p.numero }}" value="{{ p.genre or 'poste' }}"></td>
+        <td class="discret">{{ p.libelle_genre }}</td>
+        <td>{{ p.nom or '—' }}{% if p.pris %}<br><span class="discret">Attribué à un autre client</span>{% endif %}
+          {% if p.membres %}<br><span class="discret">Membres : {{ p.membres|join(', ') }}</span>{% endif %}
+          {% if p.numeros_entrants %}<br><span class="discret">Numéros qui arrivent ici : {{ p.numeros_entrants|join(', ') }}</span>{% endif %}</td>
+        <td>{% if not p.pris %}<input type="text" name="service_{{ p.numero }}" value="{{ p.service or p.defaut }}" list="noms" aria-label="Nom affiché de {{ p.numero }}">{% endif %}</td>
+        <td>{% if not p.pris %}<input type="checkbox" name="exclu_{{ p.numero }}" value="1" aria-label="Ne pas importer {{ p.numero }}" {{ 'checked' if p.exclu }}>{% endif %}</td></tr>
+      {% else %}<tr><td colspan="6" class="discret">Aucun poste trouvé sur le PBX.</td></tr>{% endfor %}
     </tbody></table></div>
     <datalist id="noms">{% for s in services %}<option value="{{ s }}">{% endfor %}</datalist>
     <h3>Historique à récupérer</h3>

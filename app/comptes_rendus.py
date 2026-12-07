@@ -12,6 +12,7 @@ from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
 import analyste
+import bilan
 import config
 import db
 import ia
@@ -130,7 +131,7 @@ def _duree(s):
     return f"{s // 60} min {s % 60:02d} s" if s >= 60 else f"{s} s"
 
 
-def construire(c, hotel_id, debut, fin, libelle, cibles=None) -> dict:
+def construire(c, hotel_id, debut, fin, libelle, cibles=None, demande=None) -> dict:
     """Le contenu complet d'un compte rendu (JSON) pour la période [début, fin[ en heure locale."""
     h = c.execute("select nom from hotels where id = %s", (hotel_id,)).fetchone()
     r = stats.reglages(c, hotel_id)
@@ -251,7 +252,9 @@ def construire(c, hotel_id, debut, fin, libelle, cibles=None) -> dict:
               "resume": syn[a["id"]]["resume"], "issue": syn[a["id"]]["issue"], "langue": syn[a["id"]]["langue"],
               "sujets": [{"sujet": x["sujet"], "repondu": x["repondu"]} for x in syn[a["id"]]["sujets"]]}
              for a in A if a["id"] in syn]
+    detail = bilan.construire(c, hotel_id, A, debut, fin, syn, types, demande)
     return {"organisation": h["nom"], "periode": libelle, "cibles": list(cibles or []), "_syntheses": synth, "debut": debut.isoformat(), "fin": fin.isoformat(),
+            "bilan": detail,
             "genere_le": maintenant_local(r["fuseau"]).strftime("%d/%m/%Y à %H:%M"), "objectif": r["objectif_decroche"],
             "test": r["test"], "tuiles": tuiles, "telephones": telephones, "transferts": transferts,
             "creneaux": creneaux, "conversations": conversations, "points": pts, "series": series}
@@ -470,7 +473,7 @@ def generer(c, hotel_id, debut, fin, libelle, cree_par=None, programme_id=None, 
             demande=None, cibles=None, http=None) -> dict:
     """Calcule le document et le range. modele « personnalise » : l'analyste IA répond à `demande` à partir
     des chiffres calculés ; s'il est indisponible, le compte rendu complet part quand même, avec la raison."""
-    cr = construire(c, hotel_id, debut, fin, libelle, cibles)
+    cr = construire(c, hotel_id, debut, fin, libelle, cibles, demande if modele == "personnalise" else None)
     syntheses = cr.pop("_syntheses", [])
     cout, titre = 0.0, f"Compte rendu · {libelle}"
     if modele == "personnalise" and (demande or "").strip():
@@ -500,9 +503,10 @@ def question(c, hotel_id, demande: str, debut=None, fin=None, libelle=None, cibl
     ancien = (doc["contenu"] if isinstance(doc["contenu"], dict) else json.loads(doc["contenu"])) if doc else {}
     if doc:
         debut, fin, libelle, cibles = doc["debut"], doc["fin"], ancien["periode"], ancien.get("cibles") or []
-    cr = construire(c, hotel_id, debut, fin, libelle, cibles)
-    syntheses = cr.pop("_syntheses", [])
     echanges = list(ancien.get("echanges") or [])
+    textes = " ".join([e["texte"] for e in echanges if e.get("role") == "utilisateur"] + [demande])
+    cr = construire(c, hotel_id, debut, fin, libelle, cibles, textes)
+    syntheses = cr.pop("_syntheses", [])
     tours = [{"demande": echanges[i]["texte"], "reponse": echanges[i + 1].get("resume") or ""}
              for i in range(0, len(echanges) - 1, 2)
              if echanges[i]["role"] == "utilisateur" and echanges[i + 1]["role"] == "assistant" and not echanges[i + 1].get("erreur")]

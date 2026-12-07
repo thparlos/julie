@@ -18,7 +18,7 @@ SCHEMA = {
     "properties": {
         "titre": {"type": "string", "description": "titre court de l'analyse"},
         "resume": {"type": "string", "description": "réponse directe à la demande, 2 à 4 phrases"},
-        "sections": {"type": "array", "maxItems": 6, "items": {
+        "sections": {"type": "array", "maxItems": 8, "items": {
             "type": "object", "additionalProperties": False, "required": ["titre", "texte", "points"],
             "properties": {"titre": {"type": "string"}, "texte": {"type": "string"},
                            "points": {"type": "array", "maxItems": 8, "items": {"type": "string"}}}}},
@@ -37,11 +37,19 @@ SYSTEME = """Tu es l'analyste de CallPlot, un service qui mesure l'activité té
 Réponds en français, à la demande et seulement à elle, dans un objet JSON :
 - titre : titre court de l'analyse ;
 - resume : la réponse directe, en 2 à 4 phrases ;
-- sections : 1 à 6 parties, chacune avec un titre, un court texte et des points clés ;
+- sections : 1 à 8 parties, chacune avec un titre, un court texte et des points clés ;
 - recommandations : 0 à 5 actions concrètes, si les données les justifient ;
 - graphiques : 1 à 5 graphiques utiles pour répondre, choisis uniquement parmi graphiques_disponibles
   (par leur clé), chacun avec une phrase qui dit ce qu'il montre. Les graphiques sont dessinés par CallPlot
   à partir des vraies données : tu ne fournis pas de valeurs.
+
+« bilan_detaille » contient les chiffres fins calculés par CallPlot : volumes et attentes par service, jour et heure
+(créneaux d'attente longue et d'abandon), transferts comparés aux appels directs du même créneau (attente après
+transfert et temps total depuis le début de l'appel), sujets et langues par service et créneaux où une langue est
+sur-représentée, demandes non résolues au premier échange (prises en charge par un autre service, client qui a
+rappelé, exemples anonymisés), files d'attente et menu vocal, vacances scolaires (appels par jour pendant et hors
+vacances, mêmes vacances l'année précédente) et même période un an avant. Ses « definitions » disent comment chaque
+chiffre est compté : appuie-toi dessus, et signale quand une partie est vide ou indisponible (et pourquoi).
 
 Règles :
 - Utilise uniquement les chiffres fournis : ne calcule pas de nouveaux totaux, n'invente aucune donnée.
@@ -69,6 +77,7 @@ def donnees_pour_ia(cr: dict, syntheses: list[dict]) -> dict:
                           for t in cr["tuiles"]],
         "par_telephone": cr["telephones"], "transferts": cr["transferts"], "creneaux_appels_manques": cr["creneaux"],
         "conversations_analysees": cr["conversations"], "points_d_attention_calcules": cr["points"],
+        "bilan_detaille": cr.get("bilan"),
         "syntheses_d_appels": syntheses[:MAX_SYNTHESES],
         "graphiques_disponibles": {k: GRAPHIQUES[k] for k in disponibles},
     }
@@ -79,9 +88,9 @@ def valider(brut: dict) -> dict:
         raise ia.ErreurIA("Analyse vide.")
     net = lambda t, n: ia.anonymiser(str(t or "").strip())[:n]
     sections = []
-    for s in (brut.get("sections") or [])[:6]:
+    for s in (brut.get("sections") or [])[:8]:
         if isinstance(s, dict) and (s.get("titre") or s.get("texte")):
-            sections.append({"titre": net(s.get("titre"), 120), "texte": net(s.get("texte"), 1500),
+            sections.append({"titre": net(s.get("titre"), 120), "texte": net(s.get("texte"), 2500),
                              "points": [net(p, 400) for p in (s.get("points") or [])[:8] if str(p).strip()]})
     graphiques, vus = [], set()
     for g in (brut.get("graphiques") or [])[:5]:
@@ -106,7 +115,7 @@ def analyser(demande: str, donnees: dict, http: httpx.Client | None = None, echa
         message["echanges_precedents"] = [{"demande": str(e.get("demande") or "")[:2000],
                                            "reponse": str(e.get("reponse") or "")[:1500]} for e in echanges[-6:]]
     contenu = json.dumps(message, ensure_ascii=False, default=str)
-    corps = {"model": config.IA_SYNTHESE_MODELE, "temperature": 0.2, "max_tokens": 2500,
+    corps = {"model": config.IA_SYNTHESE_MODELE, "temperature": 0.2, "max_tokens": 4000,
              "messages": [{"role": "system", "content": SYSTEME}, {"role": "user", "content": contenu}]}
     client = http or httpx.Client(timeout=240)
     try:

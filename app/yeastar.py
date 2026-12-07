@@ -179,6 +179,82 @@ class Client:
                 vus.add(d)
         return sorted(vus)
 
+    # ------------------------------------------------------------ organisation du standard
+    def _liste(self, chemin: str, cle: str = "data", **params) -> list[dict]:
+        """Toutes les pages d'une liste de configuration (postes, files, groupes, menus, routes)."""
+        res, page = [], 1
+        while page <= 20:
+            corps = self.requete(chemin, page=page, page_size=200, **params)
+            lot = corps.get(cle) or corps.get("data") or []
+            res += [x for x in lot if isinstance(x, dict)]
+            total = entier_ou_none(corps.get("total_number"))
+            if not lot or len(lot) < 200 or (total is not None and len(res) >= total):
+                break
+            page += 1
+        return res
+
+    def postes_details(self) -> list[dict]:
+        """Postes avec leur identifiant Yeastar (pour relier les membres des files et des groupes)."""
+        return [{"id": e.get("id"), "numero": str(e.get("number")), "nom": e.get("caller_id_name") or ""}
+                for e in self._liste("extension/list", sort_by="number", order_by="asc") if e.get("number")]
+
+    def files(self) -> list[dict]:
+        return self._liste("queue/list", "queue_list", sort_by="number", order_by="asc")
+
+    def groupes(self) -> list[dict]:
+        res = []
+        for g in self._liste("ringgroup/list", sort_by="number", order_by="asc"):
+            code, corps = self.lire("ringgroup/get", id=g.get("id"))
+            res.append({**g, **(corps.get("data") or {})} if code == 0 and isinstance(corps.get("data"), dict) else g)
+        return res
+
+    def menus(self) -> list[dict]:
+        res = []
+        for m in self._liste("ivr/list", sort_by="number", order_by="asc"):
+            code, corps = self.lire("ivr/get", id=m.get("id"))
+            res.append({**m, **(corps.get("data") or {})} if code == 0 and isinstance(corps.get("data"), dict) else m)
+        return res
+
+    def routes(self) -> list[dict]:
+        res = []
+        for r in self._liste("inbound_route/list", sort_by="pos", order_by="asc"):
+            code, corps = self.lire("inbound_route/get", id=r.get("id"))
+            res.append({**r, **(corps.get("data") or {})} if code == 0 and isinstance(corps.get("data"), dict) else r)
+        return res
+
+    # ------------------------------------------------------------ rapports (files d'attente, menu vocal)
+    def rapport(self, type_: str, jour, fmt: str | None = None, **params) -> tuple[list[dict], str]:
+        """Détail d'un rapport Yeastar (call_report/detail) pour un jour : (lignes, format de date accepté).
+
+        Le format des dates suit l'affichage choisi dans le standard : on essaie les formats courants et on
+        garde celui qui marche. Données récentes en v2.0, anciennes en v1.0."""
+        cle = {"queueperformance": "queue_performance_detail", "ivr": "ivr_report_detail"}[type_]
+        derniere = None
+        for f in ([fmt] if fmt else list(FORMATS_RAPPORT)):
+            debut, fin = jour.strftime(f) + " 00:00:00", jour.strftime(f) + " 23:59:59"
+            for version in ("/openapi/v2.0/call_report/detail", "/openapi/v1.0/call_report/detail"):
+                code, lignes = self._rapport_pages(version, cle, type=type_, start_time=debut, end_time=fin,
+                                                   detail_time_begin=debut, detail_time_end=fin, **params)
+                if code == 0:
+                    return lignes, f
+                derniere = code
+        raise erreur(derniere, "lecture call_report/detail")
+
+    def _rapport_pages(self, chemin, cle, **params) -> tuple[int | None, list[dict]]:
+        lignes = []
+        for page in range(1, 51):
+            code, corps = self.lire(chemin, page=page, page_size=500, **params)
+            if code != 0:
+                return code, []
+            lot = [x for x in (corps.get(cle) or []) if isinstance(x, dict)]
+            if lignes and lot and lot[0] == lignes[0]:          # pagination ignorée : la même page revient
+                break
+            lignes += lot
+            total = entier_ou_none(corps.get("total_number"))
+            if not lot or len(lot) < 500 or (total is not None and len(lignes) >= total):
+                break
+        return 0, lignes
+
     # ------------------------------------------------------------ enregistrements
     def enregistrements(self, page: int, page_size: int = 100) -> list[dict]:
         """Une page de la liste des enregistrements, du plus récent au plus ancien."""
@@ -206,6 +282,16 @@ class Client:
         if data.startswith(b"ID3") or (len(data) > 1 and data[0] == 0xFF and data[1] & 0xE0 == 0xE0):
             return data, "audio/mpeg"
         raise ErreurYeastar("Format audio inattendu (ni WAV ni MP3).")
+
+
+FORMATS_RAPPORT = ("%Y/%m/%d", "%d/%m/%Y", "%m/%d/%Y")
+
+
+def entier_ou_none(v):
+    try:
+        return int(v)
+    except (TypeError, ValueError):
+        return None
 
 
 def did(row: dict) -> str | None:

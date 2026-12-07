@@ -28,6 +28,9 @@ import collecte
 import comptes_rendus as cr
 import support
 import historique
+import rapports_yeastar
+import structure
+import calendrier
 import surveillance
 import admin
 import config
@@ -1093,6 +1096,12 @@ async def compte_rendu_maintenant(request: Request, hid: str):
     moi, ctx = pilotage(request, hid)
     f = await request.form()
     per = _periode_cr(f, ctx["h"].get("fuseau") or "Europe/Paris")
+    if f.get("modele") == "personnalise" and str(f.get("periode") or "") != "perso":
+        with db.proprio() as c:
+            ecrite = calendrier.periode_de_la_demande(c, str(f.get("demande") or ""),
+                                                      cr.maintenant_local(ctx["h"].get("fuseau") or "Europe/Paris").date())
+        if ecrite:
+            per = (ecrite["debut"], ecrite["fin"], ecrite["libelle"])
     if not per:
         raise Redirection(f"/h/{hid}/rapports/automatiques?erreur=" + quote("Période invalide : la fin doit suivre le début."))
     dest = cr.adresses(str(f.get("destinataires") or ""))
@@ -1151,6 +1160,12 @@ async def nouvelle_analyse(request: Request, hid: str):
     f = await request.form()
     q = str(f.get("q") or "").strip()[:2000]
     per = periode_analyse(ctx["h"], str(f.get("periode") or "7j"), str(f.get("du") or ""), str(f.get("au") or ""))
+    if str(f.get("periode") or "7j") != "dates":       # « du 1er juillet au 5 décembre » écrit dans la question
+        with db.proprio() as c:        # ou « pendant les vacances de la Toussaint »
+            ecrite = calendrier.periode_de_la_demande(c, q, cr.maintenant_local(ctx["h"].get("fuseau") or "Europe/Paris").date())
+        if ecrite:
+            per = {**ecrite, "periode": "dates", "du": ecrite["debut"].strftime("%Y-%m-%d"),
+                   "au": (ecrite["fin"] - timedelta(days=1)).strftime("%Y-%m-%d")}
     with db.proprio() as c:
         connus = set(services_hotel(c, hid))
     cibles = [x for x in f.getlist("cibles") if x in connus][:30]
@@ -1682,7 +1697,7 @@ def analyser_passe(request: Request, hid: str, recherche: int = Form(...), confi
 
 @app.post("/h/{hid}/historique")
 def importer_historique(request: Request, hid: str, jours: int = Form(...), retour: str = Form("")):
-    """Récupérer l'historique du journal des appels (30 jours à 12 mois), en arrière-plan."""
+    """Récupérer l'historique du journal des appels (30 jours à 24 mois), en arrière-plan."""
     moi = connecte(request)
     exiger(moi, hid, "integration")
     if jours not in historique.CHOIX:
@@ -1788,12 +1803,16 @@ def telephones(request: Request, hid: str, info: str = ""):
     with db.proprio() as c:
         services = services_hotel(c, hid)
         cx = connexion_de_l_hotel(c, hid)
-        postes = c.execute("select p.id, p.numero, p.nom_yeastar, s.nom service from postes p "
+        postes = c.execute("select p.id, p.numero, p.nom_yeastar, p.genre, p.exclu, p.membres, p.numeros_entrants, "
+                           "p.touches, s.nom service from postes p "
                            "left join services s on s.id = p.service_id "
                            "where p.hotel_id = %s and p.connexion_id = %s and p.valable_au is null "
-                           "order by length(p.numero), p.numero", (hid, cx["id"] if cx else 0)).fetchall()
+                           "order by p.genre = 'poste' desc, p.genre, length(p.numero), p.numero",
+                           (hid, cx["id"] if cx else 0)).fetchall()
     for p in postes:
         p["defaut"] = tel.nom_par_defaut(p["numero"], p["nom_yeastar"])
+        p["libelle_genre"] = structure.GENRES.get(p["genre"], "Poste")
+        p["touches_txt"] = ", ".join(f"{k} → {v.get('libelle')}" for k, v in sorted((p["touches"] or {}).items()))
     return page(request, "telephones.html", moi=moi, **ctx, services=services, postes=postes, cx=cx, info=info,
                 menu="telephones")
 
@@ -1812,6 +1831,11 @@ async def enregistrer_telephones(request: Request, hid: str):
         avant = {r["id"]: r["nom"] for r in c.execute(
             "select p.id, s.nom from postes p left join services s on s.id = p.service_id where p.hotel_id = %s", (hid,))}
         tel.appliquer_noms(c, hid, noms)
+        if "exclusions" in f:     # « Ne pas importer » : cases cochées = téléphones exclus
+            exclus = [int(k[6:]) for k in f if k.startswith("exclu_") and k[6:].isdigit()]
+            c.execute("update postes set exclu = (id = any(%s)) where hotel_id = %s and valable_au is null", (exclus, hid))
+            purger_exclus(c, hid)
+            structure.rattacher_services(c, hid)
         changes = [pid for pid, nom in noms.items() if avant.get(pid) != nom]
         if changes:
             qui = moi["nom"] or moi["email"]
@@ -1863,6 +1887,7 @@ def standard(request: Request, hid: str, envoye: int = 0, test: int = 0, info: s
             controles = [{"nom": "Connexion à l'API", "ok": False, "detail": str(e), "technique": e.technique}]
     with db.proprio() as c:
         hist = historique.etat(c, hid)
+        rap = rapports_yeastar.etat(c, hid) if sante else None
         rech = c.execute("select * from recherches_enregistrements where id = %s and hotel_id = %s and lance_le is null "
                          "and cree_le > now() - interval '1 day'", (recherche, hid)).fetchone() if recherche else None
     if rech:
@@ -1871,7 +1896,7 @@ def standard(request: Request, hid: str, envoye: int = 0, test: int = 0, info: s
         rech["jauge"] = jauge_recherche(rech)
     return page(request, "standard.html", moi=moi, **ctx, cx=cx, envoye=envoye, sante=sante, controles=controles,
                 info=info, erreur=erreur, rech=rech, systemes=systemes_hotel(hid), hist=hist, HIST_CHOIX=historique.CHOIX,
-                conso=audio.consommation(hid) if sante else None, menu="standard")
+                conso=audio.consommation(hid) if sante else None, menu="standard", rap=rap)
 
 
 @app.post("/h/{hid}/integrations/prevenir")
@@ -2038,34 +2063,60 @@ def autorisation(request: Request, hid: str, mode: str = Form("propre"), hote: s
 
 
 def liste_postes(hid, cx):
+    """Tout ce que le standard peut faire sonner (postes, files d'attente, groupes d'appel, menus vocaux), avec les
+    numéros entrants qui y arrivent, et les numéros vus dans les appels."""
     c_ = collecte.client(cx)
     try:
-        pbx_postes, pbx_numeros, erreur = c_.postes(), c_.numeros(), None
+        cfg = structure.lire(c_)
+        pbx_postes, erreur = cfg["objets"], None
+        if not any(o["genre"] == "poste" for o in pbx_postes):      # lecture détaillée refusée : liste simple
+            pbx_postes = [{**p, "genre": "poste", "membres": [], "numeros_entrants": []} for p in c_.postes()] + \
+                [o for o in pbx_postes if o["genre"] != "poste"]
+        pbx_numeros = c_.numeros()
     except yeastar.ErreurYeastar as e:
-        pbx_postes, pbx_numeros, erreur = [], [], str(e)
+        cfg, pbx_postes, pbx_numeros, erreur = {"routes": [], "erreurs": []}, [], [], str(e)
     mutualise = cx["hotel_id"] is None
     with db.proprio() as c:
         services = services_hotel(c, hid)
         attribues = {r["numero"]: r for r in c.execute(
-            "select p.numero, p.hotel_id, s.nom service from postes p left join services s on s.id = p.service_id "
+            "select p.numero, p.hotel_id, p.exclu, s.nom service from postes p left join services s on s.id = p.service_id "
             "where p.connexion_id = %s and p.valable_au is null", (cx["id"],))}
         nums = {r["numero"]: r["hotel_id"] for r in c.execute(
             "select numero, hotel_id from numeros where connexion_id = %s", (cx["id"],))}
     if cx.get("restreint"):     # le client ne voit que ses propres téléphones
         pbx_postes = [p for p in pbx_postes if str((attribues.get(p["numero"]) or {}).get("hotel_id")) == str(hid)]
         pbx_numeros, nums, mutualise = [], {}, False
+    siens = {n for n, a in attribues.items() if str(a["hotel_id"]) == str(hid)}
     postes = []
     for p in pbx_postes:
         a = attribues.get(p["numero"])
         autre = a is not None and str(a["hotel_id"]) != str(hid)
-        postes.append({**p, "pris": autre, "coche": (a is not None and not autre) or (not mutualise),
+        # standard mutualisé : une file ou un groupe dont tous les membres sont à nous est proposé coché
+        a_nous = bool(p.get("membres")) and all(m in siens for m in p["membres"])
+        postes.append({**p, "pris": autre, "coche": (a is not None and not autre) or (not mutualise) or (a is None and a_nous),
+                       "exclu": bool(a and a["exclu"] and not autre),
                        "service": (a or {}).get("service") if not autre else None,
+                       "libelle_genre": structure.GENRES.get(p.get("genre"), "Poste"),
                        "defaut": tel.nom_par_defaut(p["numero"], p.get("nom"))})
     numeros = []
     for n in sorted(set(pbx_numeros) | set(nums)):
         autre = n in nums and str(nums[n]) != str(hid)
-        numeros.append({"numero": n, "pris": autre, "coche": (n in nums and not autre) or (not mutualise)})
-    return {"postes": postes, "numeros": numeros, "services": services, "mutualise": mutualise, "erreur_pbx": erreur}
+        r = structure.route_du_numero(cfg["routes"], n)
+        numeros.append({"numero": n, "pris": autre, "coche": (n in nums and not autre) or (not mutualise),
+                        "arrive": (r["destination"] or {}).get("libelle") if r and not autre else None})
+    return {"postes": postes, "numeros": numeros, "services": services, "mutualise": mutualise, "erreur_pbx": erreur,
+            "erreurs_config": cfg.get("erreurs") or []}
+
+
+def purger_exclus(c, hid) -> int:
+    """Retire les appels déjà importés qui ne sont passés que par des téléphones exclus (poste de test…)."""
+    r = c.execute("""delete from appels a where a.hotel_id = %s
+                     and exists (select 1 from etapes e join postes p on p.id = e.poste_id where e.appel_id = a.id and p.exclu)
+                     and not exists (select 1 from etapes e join postes p on p.id = e.poste_id
+                                     where e.appel_id = a.id and not p.exclu)""", (hid,))
+    if r.rowcount:
+        c.execute("delete from stats_cache where hotel_id = %s", (hid,))
+    return r.rowcount
 
 
 @app.post("/h/{hid}/integration/postes")
@@ -2094,11 +2145,14 @@ async def enregistrer_postes(request: Request, hid: str):
         changement = archiver_ancien_standard(c, hid, cx["id"]) if postes or numeros else 0
         noms = {}
         for num in postes:
-            r = c.execute("insert into postes (connexion_id, hotel_id, numero, nom_yeastar, detecte_le) "
-                          "values (%s, %s, %s, %s, now()) on conflict (connexion_id, numero, valable_du) do update "
-                          "set nom_yeastar = coalesce(excluded.nom_yeastar, postes.nom_yeastar), valable_au = null "
+            genre = str(form.get(f"genre_{num}") or "poste")
+            r = c.execute("insert into postes (connexion_id, hotel_id, numero, nom_yeastar, detecte_le, genre, exclu) "
+                          "values (%s, %s, %s, %s, now(), %s, %s) on conflict (connexion_id, numero, valable_du) do update "
+                          "set nom_yeastar = coalesce(excluded.nom_yeastar, postes.nom_yeastar), valable_au = null, "
+                          "genre = excluded.genre, exclu = excluded.exclu "
                           "where postes.hotel_id = excluded.hotel_id returning id, nom_yeastar",
-                          (cx["id"], hid, num, form.get(f"nom_{num}") or None)).fetchone()
+                          (cx["id"], hid, num, form.get(f"nom_{num}") or None,
+                           genre if genre in structure.GENRES else "poste", bool(form.get(f"exclu_{num}")))).fetchone()
             if r:      # nom affiché choisi, sinon le nom du poste dans le standard
                 noms[r["id"]] = str(form.get(f"service_{num}") or "").strip() or tel.nom_par_defaut(num, r["nom_yeastar"])
         for num in numeros:
@@ -2113,9 +2167,14 @@ async def enregistrer_postes(request: Request, hid: str):
                   "where a.id = e.appel_id and a.hotel_id = %s and p.connexion_id = a.connexion_id "
                   "and p.hotel_id = a.hotel_id and p.numero = e.vers_numero and p.valable_au is null", (hid,))
         tel.appliquer_noms(c, hid, noms)
+        purger_exclus(c, hid)
         jours = int(form.get("historique") or 30)
         if (premiere or form.get("historique")) and jours in historique.CHOIX and (postes or numeros):
             historique.demander(c, hid, cx["id"], jours, moi["id"])
+    try:          # membres des files et groupes, numéros entrants, touches du menu vocal ; service des files
+        structure.synchroniser(db.proprio, cx, collecte.client(cx))
+    except Exception as e:                               # noqa: BLE001 — relu par la collecte demain
+        log.warning("Organisation du standard (connexion %s) : %s", cx["id"], e)
     collecte.reveiller()
     h = hotel(hid)
     with db.proprio() as c:

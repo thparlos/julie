@@ -11,12 +11,19 @@
   </div>
   {% if postes %}
   <datalist id="noms">{% for s in services %}<option value="{{ s }}">{% endfor %}</datalist>
-  <div class="tableau"><table class="stack"><thead><tr><th>Poste</th><th>Nom dans le standard</th><th>Nom affiché dans CallPlot</th></tr></thead><tbody>
+  <input type="hidden" name="exclusions" value="1">
+  <div class="tableau"><table class="stack"><thead><tr><th>Numéro</th><th>Type</th><th>Nom dans le standard</th><th>Nom affiché dans CallPlot</th><th>Ne pas importer</th></tr></thead><tbody>
   {% for p in postes %}
-    <tr><td><strong>{{ p.numero }}</strong></td><td class="discret">{{ p.nom_yeastar or '—' }}</td>
-      <td><input type="text" name="nom_{{ p.id }}" value="{{ p.service or p.defaut }}" placeholder="{{ p.defaut }}" list="noms" aria-label="Nom affiché du poste {{ p.numero }}">{% if (p.service or p.defaut)|technique(p.numero) %} <span class="badge att">Nom technique, à renommer</span>{% endif %}</td></tr>
+    <tr class="{{ 'pris' if p.exclu }}"><td><strong>{{ p.numero }}</strong></td><td class="discret">{{ p.libelle_genre }}</td>
+      <td class="discret">{{ p.nom_yeastar or '—' }}
+        {% if p.membres %}<br>Membres : {{ p.membres|join(', ') }}{% endif %}
+        {% if p.touches_txt %}<br>Touches : {{ p.touches_txt }}{% endif %}
+        {% if p.numeros_entrants %}<br>Numéros qui arrivent ici : {{ p.numeros_entrants|join(', ') }}{% endif %}</td>
+      <td><input type="text" name="nom_{{ p.id }}" value="{{ p.service or p.defaut }}" placeholder="{{ p.defaut }}" list="noms" aria-label="Nom affiché de {{ p.numero }}">{% if (p.service or p.defaut)|technique(p.numero) %} <span class="badge att">Nom technique, à renommer</span>{% endif %}</td>
+      <td><input type="checkbox" name="exclu_{{ p.id }}" value="1" aria-label="Ne pas importer {{ p.numero }}" {{ 'checked' if p.exclu }}></td></tr>
   {% endfor %}
   </tbody></table></div>
+  <p class="discret" style="padding:0 20px">« Ne pas importer » : pour un poste de test, par exemple. Il reste dans la liste, mais les appels qui ne passent que par lui sont ignorés, et ceux déjà importés sont retirés des statistiques.</p>
   <div style="padding:14px 20px" class="ligne"><button class="btn">Enregistrer les noms</button>
     {% if cx %}<a class="btn3" href="/h/{{ h.id }}/integration?etape=4&cx={{ cx.id }}">Ajouter ou retirer des postes du standard</a>{% endif %}</div>
   {% else %}

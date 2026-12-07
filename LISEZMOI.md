@@ -28,7 +28,30 @@ Vérification de l'adresse obligatoire : après l'inscription, la personne ne vo
 
 ## Historique des appels et aides
 
-À la connexion, CallPlot récupère les 30 derniers jours. Depuis l'étape « Téléphones » de l'intégration ou la page Intégrations, on peut remonter jusqu'à 3, 6 ou 12 mois : l'import se fait en arrière-plan, par lots (`JULIE_IMPORT_SECONDES`, 120 s par tour ; `JULIE_IMPORT_PAUSE_S`, 0,5 s entre deux pages), avec une barre de progression. Pour un standard mutualisé, seuls les appels des numéros et postes de l'organisation sont importés. Les anciens appels ne sont jamais transcrits automatiquement : Réglages → « Analyser des appels passés » (7, 30 ou 90 jours) affiche une estimation des heures avant confirmation. Si l'analyse est activée mais que les enregistrements n'arrivent pas, une alerte et une notification (client et prestataire) renvoient au guide pas à pas d'activation de l'enregistrement dans Yeastar.
+À la connexion, CallPlot récupère les 30 derniers jours. Depuis l'étape « Téléphones » de l'intégration ou la page Intégrations, on peut remonter jusqu'à 3, 6, 12 ou 24 mois : l'import se fait en arrière-plan, des appels les plus récents aux plus anciens (les statistiques récentes sont là en quelques minutes), et un e-mail prévient quand il est terminé, par lots (`JULIE_IMPORT_SECONDES`, 120 s par tour ; `JULIE_IMPORT_PAUSE_S`, 0,5 s entre deux pages), avec une barre de progression. Pour un standard mutualisé, seuls les appels des numéros et postes de l'organisation sont importés. Les anciens appels ne sont jamais transcrits automatiquement : Réglages → « Analyser des appels passés » (7, 30 ou 90 jours) affiche une estimation des heures avant confirmation. Si l'analyse est activée mais que les enregistrements n'arrivent pas, une alerte et une notification (client et prestataire) renvoient au guide pas à pas d'activation de l'enregistrement dans Yeastar.
+
+## Collecte complète du standard et bilans
+
+- **Organisation du standard** (relue à l'intégration puis chaque jour) : postes, files d'attente et groupes d'appel
+  avec leurs membres, menus vocaux avec la destination de chaque touche, routes entrantes (quel numéro arrive où,
+  en heures d'ouverture, hors horaires et jours fériés). Files, groupes et menus sont suivis comme des téléphones ;
+  une file ou un groupe prend tout seul le nom (service) de ses membres quand ils portent tous le même.
+- **Ne pas importer** : un poste de test reste listé mais les appels qui ne passent que par lui sont ignorés (et
+  ceux déjà importés sont retirés).
+- **Rapports Yeastar** (`call_report/detail`) des files d'attente (attente, abandon, agent) et du menu vocal (touche
+  pressée), lus jour par jour et reliés aux appels ; aujourd'hui est relu toutes les 30 minutes. Le journal garde
+  aussi les événements de chaque étape (transferts…), le temps passé dans le menu vocal et qui a raccroché.
+- **Vacances scolaires et jours fériés** : calendriers publics (education.gouv.fr, api.gouv.fr) relus chaque
+  semaine. Rien à régler : il suffit d'écrire dans la demande « pendant les vacances de la Toussaint » (au besoin
+  « 2025 » ou « zone A » ; sans zone, toutes zones réunies) ou « pendant et hors vacances ».
+- **Bilan détaillé** (`bilan.py`), joint à chaque compte rendu et analyse : volumes et attentes par service, jour
+  et heure, transferts comparés aux appels directs (attente après transfert, temps total depuis le début de
+  l'appel), sujets et langues par créneau, demandes non résolues au premier échange (autre service ou rappel du
+  client), files et menu vocal, même période un an avant, et pendant / hors vacances quand la demande en parle. Calculé par CallPlot ; l'IA
+  ne fait que commenter.
+- **Période en toutes lettres** : « du 1er juillet au 5 décembre » ou « pendant les vacances de la Toussaint » dans
+  une Nouvelle analyse remplace le raccourci de période (sauf dates choisies dans le formulaire).
+- Pas récupérés, volontairement : contacts et annuaire, messageries vocales, réglages système.
 
 ## Back office
 
@@ -52,8 +75,8 @@ Passer à un serveur auto-hébergé plus tard : mettre dans `/etc/julie/julie.en
 `JULIE_IA_TRANSCRIPTION_URL` / `JULIE_IA_SYNTHESE_URL` et les modèles `JULIE_IA_TRANSCRIPTION_MODELE` /
 `JULIE_IA_SYNTHESE_MODELE` d'un serveur compatible OpenAI (faster-whisper-server, llama.cpp, vLLM).
 
-Tests (PostgreSQL local sur le port 5499) : `python tests/test_parcours.py` puis, sur une base neuve,
-`python tests/test_transcriptions.py`.
+Tests (PostgreSQL local sur le port 5499) : `python tests/test_parcours.py` puis, chacun sur une base neuve,
+`python tests/test_transcriptions.py` et `python tests/test_collecte_complete.py`.
 
 ## Support et conservation des données
 
