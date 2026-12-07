@@ -205,6 +205,12 @@ annee = maintenant.year
 VAC = [{"description": "Vacances de Test", "population": "-", "zones": "Zone A", "annee_scolaire": f"{annee}-{annee + 1}",
         "start_date": (maintenant - timedelta(days=3)).strftime("%Y-%m-%dT22:00:00+00:00"),
         "end_date": (maintenant + timedelta(days=5)).strftime("%Y-%m-%dT23:00:00+00:00")},
+       {"description": "Vacances de la Toussaint", "population": "-", "zones": "Zone A", "annee_scolaire": "2025-2026",
+        "start_date": "2025-10-17T22:00:00+00:00", "end_date": "2025-11-02T23:00:00+00:00"},
+       {"description": "Vacances de la Toussaint", "population": "élèves", "zones": "Zone C", "annee_scolaire": "2025-2026",
+        "start_date": "2025-10-18T22:00:00+00:00", "end_date": "2025-11-03T23:00:00+00:00"},
+       {"description": "Vacances de la Toussaint", "population": "-", "zones": "Zone B", "annee_scolaire": "2026-2027",
+        "start_date": "2026-10-16T22:00:00+00:00", "end_date": "2026-11-01T23:00:00+00:00"},
        {"description": "Vacances de Test", "population": "Enseignants", "zones": "Zone B", "annee_scolaire": f"{annee}-{annee + 1}",
         "start_date": "2026-01-01T00:00:00+00:00", "end_date": "2026-01-10T00:00:00+00:00"}]
 def publique(req):
@@ -214,15 +220,25 @@ def publique(req):
 calendrier._transport = httpx.MockTransport(publique)
 r = calendrier.mettre_a_jour()
 with db.proprio() as c:
-    ok(r["vacances"] == 1 and r["feries"] == 1 and calendrier.disponible(c), "calendrier chargé (enseignants seuls ignorés)")
+    ok(r["vacances"] == 4 and r["feries"] == 1 and calendrier.disponible(c), "calendrier chargé (enseignants seuls ignorés)")
+    p = calendrier.periode_de_la_demande(c, "Comment se passent les appels pendant les vacances de la Toussaint ?", date(2026, 12, 6))
+    ok(p and p["debut"] == datetime(2026, 10, 17) and p["fin"] == datetime(2026, 11, 2), "« vacances de la Toussaint » : les dernières, toutes zones")
+    p = calendrier.periode_de_la_demande(c, "les vacances de la Toussaint 2025", date(2026, 12, 6))
+    ok(p and p["debut"] == datetime(2025, 10, 18) and p["fin"] == datetime(2025, 11, 4), "« Toussaint 2025 » : zones A et C réunies")
+    p = calendrier.periode_de_la_demande(c, "vacances de la Toussaint 2025 en zone A", date(2026, 12, 6))
+    ok(p and p["fin"] == datetime(2025, 11, 3) and "zone a" in p["libelle"], "« zone A » : seulement cette zone")
+    ok(calendrier.periode_de_la_demande(c, "du 1er juillet au 5 décembre", date(2026, 12, 6))["debut"] == datetime(2026, 7, 1),
+       "sans vacances nommées : les dates écrites")
     ok(len(calendrier.jours_de_vacances(c, "A", maintenant.date() - timedelta(days=10), maintenant.date() + timedelta(days=1))) >= 3
        and calendrier.jours_de_vacances(c, "B", date(2026, 1, 1), date(2026, 2, 1)) == {}, "jours de vacances par zone")
 
 # ------------------------------------------------------------------ 7. bilan détaillé dans un compte rendu
 with db.proprio() as c:
-    c.execute("update hotels set zone_vacances = 'A' where id = %s", (hid,))
     d0 = datetime.combine(maintenant.date() - timedelta(days=13), datetime.min.time())
-    cr = comptes_rendus.construire(c, hid, d0, d0 + timedelta(days=14), "deux semaines")
+    sans = comptes_rendus.construire(c, hid, d0, d0 + timedelta(days=14), "deux semaines")
+    cr = comptes_rendus.construire(c, hid, d0, d0 + timedelta(days=14), "deux semaines",
+                                   demande="Compare les appels par jour pendant et hors vacances en zone A")
+ok("vacances_scolaires" not in sans["bilan"], "vacances : rien tant que la demande n'en parle pas")
 b = cr["bilan"]
 json.dumps(cr)
 vol = {v["service"]: v for v in b["volumes_par_service"]}
@@ -279,10 +295,7 @@ with TestClient(main.app) as app:
     ok(r.status_code == 200 and "Menu vocal" in r.text and 'name="exclu_1002" value="1" aria-label="Ne pas importer 1002" checked' in r.text
        and 'name="genre_6400" value="file"' in r.text, "intégration : files, menus et case « Ne pas importer » cochée")
     r = app.get(f"/h/{hid}/reglages")
-    ok("Zone à prendre en compte" in r.text and '<option value="A" selected>' in r.text, "réglages : zone des vacances")
-    app.post(f"/h/{hid}/reglages", data={"objectif_decroche": "90", "jour_debut": "7", "jour_fin": "22", "zone_vacances": "C"})
-    with db.proprio() as c:
-        ok(c.execute("select zone_vacances from hotels where id = %s", (hid,)).fetchone()["zone_vacances"] == "C", "zone enregistrée")
+    ok(r.status_code == 200 and "Vacances scolaires" not in r.text, "réglages : aucun paramètre de vacances à remplir")
     r = app.get(f"/h/{hid}/standard")
     ok("Files d'attente et menu vocal" in r.text, "page Intégrations : état des rapports des files et du menu vocal")
     app.post(f"/h/{hid}/analyses", data={"q": "Fais le bilan des appels du 1er juillet au 5 décembre par service", "periode": "7j"})
@@ -292,5 +305,10 @@ with TestClient(main.app) as app:
     attendu = periodes_texte.extraire("du 1er juillet au 5 décembre", aj)
     ok(d and d["debut"].replace(tzinfo=None) == attendu["debut"] and d["fin"].replace(tzinfo=None) == attendu["fin"],
        "nouvelle analyse : la période écrite dans la question remplace le raccourci")
+    app.post(f"/h/{hid}/analyses", data={"q": "Comment se passent les appels pendant les vacances de la Toussaint ?", "periode": "7j"})
+    with db.proprio() as c:
+        d = c.execute("select debut, fin, contenu from documents where hotel_id = %s order by id desc limit 1", (hid,)).fetchone()
+    ok(d["debut"].replace(tzinfo=None) == datetime(2026, 10, 17) and "vacances_scolaires" in d["contenu"]["bilan"],
+       "nouvelle analyse : « pendant les vacances de la Toussaint » → les bonnes dates et les chiffres de vacances")
 db.fermer()
 print("Tous les tests sont passés.")

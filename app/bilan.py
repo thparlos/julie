@@ -8,8 +8,8 @@ Répond aux questions d'organisation des équipes :
   4. demandes non résolues dès le premier échange : prises en charge par un autre service ou suivies d'un rappel
      du même client, avec des exemples anonymisés ;
   5. files d'attente et menu vocal (rapports Yeastar) ;
-  6. vacances scolaires : appels par jour pendant et hors vacances, vacances équivalentes de l'année précédente,
-     et même période un an avant.
+  6. vacances scolaires, seulement si la demande en parle : appels par jour pendant et hors vacances, vacances
+     équivalentes de l'année précédente ; et même période un an avant.
 Les listes sont courtes (les créneaux et sujets les plus marquants) pour rester lisibles par l'IA.
 """
 import statistics
@@ -391,8 +391,11 @@ def un_an_avant(d: datetime) -> datetime:
 
 
 # ----------------------------------------------------------------- assemblage
-def construire(c, hotel_id, A, debut, fin, syn, types) -> dict:
-    zone = (c.execute("select zone_vacances from hotels where id = %s", (hotel_id,)).fetchone() or {}).get("zone_vacances") or "toutes"
+def construire(c, hotel_id, A, debut, fin, syn, types, demande: str | None = None) -> dict:
+    """demande : texte de la question. Les vacances scolaires ne sont calculées que si elle en parle
+    (« pendant et hors vacances », « vacances de la Toussaint en zone A »…)."""
+    import periodes_texte
+    vac = periodes_texte.vacances(demande or "")
     nb_jours = max(1, round((fin - debut).total_seconds() / 86400))
     d_prec, f_prec = un_an_avant(debut), un_an_avant(fin)
     A_prec = stats.charger(c, hotel_id, d_prec, f_prec, types)
@@ -418,6 +421,6 @@ def construire(c, hotel_id, A, debut, fin, syn, types) -> dict:
         "sujets_et_langues": sujets_langues(A, syn),
         "non_resolus_premier_echange": non_resolus(A, syn, suivants),
         "files_et_menu_vocal": files_et_menus(c, hotel_id, debut, fin),
-        "vacances_scolaires": vacances(c, zone, A, debut, fin, A_prec),
+        **({"vacances_scolaires": vacances(c, vac["zone"], A, debut, fin, A_prec)} if vac else {}),
         "meme_periode_annee_precedente": annee_precedente(A, A_prec, debut, fin),
     }

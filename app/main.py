@@ -28,7 +28,6 @@ import collecte
 import comptes_rendus as cr
 import support
 import historique
-import periodes_texte
 import rapports_yeastar
 import structure
 import calendrier
@@ -1098,8 +1097,9 @@ async def compte_rendu_maintenant(request: Request, hid: str):
     f = await request.form()
     per = _periode_cr(f, ctx["h"].get("fuseau") or "Europe/Paris")
     if f.get("modele") == "personnalise" and str(f.get("periode") or "") != "perso":
-        ecrite = periodes_texte.extraire(str(f.get("demande") or ""),
-                                         cr.maintenant_local(ctx["h"].get("fuseau") or "Europe/Paris").date())
+        with db.proprio() as c:
+            ecrite = calendrier.periode_de_la_demande(c, str(f.get("demande") or ""),
+                                                      cr.maintenant_local(ctx["h"].get("fuseau") or "Europe/Paris").date())
         if ecrite:
             per = (ecrite["debut"], ecrite["fin"], ecrite["libelle"])
     if not per:
@@ -1161,7 +1161,8 @@ async def nouvelle_analyse(request: Request, hid: str):
     q = str(f.get("q") or "").strip()[:2000]
     per = periode_analyse(ctx["h"], str(f.get("periode") or "7j"), str(f.get("du") or ""), str(f.get("au") or ""))
     if str(f.get("periode") or "7j") != "dates":       # « du 1er juillet au 5 décembre » écrit dans la question
-        ecrite = periodes_texte.extraire(q, cr.maintenant_local(ctx["h"].get("fuseau") or "Europe/Paris").date())
+        with db.proprio() as c:        # ou « pendant les vacances de la Toussaint »
+            ecrite = calendrier.periode_de_la_demande(c, q, cr.maintenant_local(ctx["h"].get("fuseau") or "Europe/Paris").date())
         if ecrite:
             per = {**ecrite, "periode": "dates", "du": ecrite["debut"].strftime("%Y-%m-%d"),
                    "au": (ecrite["fin"] - timedelta(days=1)).strftime("%Y-%m-%d")}
@@ -1640,9 +1641,8 @@ def reglages(request: Request, hid: str, enregistre: int = 0, erreur: str = "", 
     ctx = contexte_hotel(moi, hid)
     exiger(moi, hid, "administration")
     with db.proprio() as c:
-        r = c.execute("select objectif_decroche, jour_debut, jour_fin, transcription, transcription_depuis, zone_vacances "
+        r = c.execute("select objectif_decroche, jour_debut, jour_fin, transcription, transcription_depuis "
                       "from hotels where id = %s", (hid,)).fetchone()
-        cal = {x["nom"]: x for x in c.execute("select nom, maj_le, erreur from calendriers")}
         services_hotel(c, hid)
         services = c.execute("select id, nom, objectif_decroche from services where hotel_id = %s order by nom",
                              (hid,)).fetchall()
@@ -1650,7 +1650,7 @@ def reglages(request: Request, hid: str, enregistre: int = 0, erreur: str = "", 
         restant = max(0.0, ctx["abo"]["plafond_h"] - ctx["abo"]["utilisees"]) if ctx.get("abo") else 0.0
     return page(request, "reglages.html", moi=moi, **ctx, r=r, services=services, enregistre=enregistre,
                 erreur=erreur, info=info, menu="reglages", ia_active=config.IA_ACTIVE, conso=audio.consommation(hid),
-                prix_minute=config.IA_PRIX_MINUTE, restant_h=restant, hist=hist, ZONES=calendrier.ZONES, cal=cal)
+                prix_minute=config.IA_PRIX_MINUTE, restant_h=restant, hist=hist)
 
 
 @app.post("/h/{hid}/integrations/rechercher-enregistrements")
@@ -1759,10 +1759,7 @@ async def enregistrer_reglages(request: Request, hid: str):
     debut, fin = nombre("jour_debut", 0, 23, 7), nombre("jour_fin", 1, 24, 22)
     if debut >= fin:
         raise Redirection(f"/h/{hid}/reglages?erreur=" + quote("L'heure de début de journée doit précéder l'heure de fin."))
-    zone = str(f.get("zone_vacances") or "toutes")
-    zone = zone if zone in calendrier.ZONES else "toutes"
     with db.proprio() as c:
-        c.execute("update hotels set zone_vacances = %s where id = %s", (zone, hid))
         c.execute("update hotels set objectif_decroche = %s, jour_debut = %s, jour_fin = %s, "
                   "transcription_depuis = case when %s and not transcription then now() else transcription_depuis end, "
                   "transcription = %s where id = %s",

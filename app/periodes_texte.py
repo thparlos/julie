@@ -1,5 +1,5 @@
 """Période écrite en toutes lettres dans une demande d'analyse : « du 1er juillet au 5 décembre », « entre le 01/07
-et le 05/12/2026 », « depuis le 1er septembre », « en juillet 2026 »…
+et le 05/12/2026 », « depuis le 1er septembre », « en juillet 2026 », « pendant les vacances de la Toussaint »…
 
 La période trouvée remplace le raccourci du formulaire (7 derniers jours par défaut) : CallPlot calcule alors les
 chiffres exactement sur ces dates, puis l'IA les commente. Les fautes de frappe courantes sur les mois sont
@@ -133,3 +133,40 @@ def extraire(texte: str, aujourd_hui: date | None = None) -> dict | None:
     return {"debut": datetime.combine(debut, datetime.min.time()),
             "fin": datetime.combine(fin + timedelta(days=1), datetime.min.time()),
             "libelle": f"du {debut:%d/%m/%Y} au {fin:%d/%m/%Y}"}
+
+
+# ----------------------------------------------------------------- vacances scolaires écrites dans la demande
+VACANCES = {"toussaint": ("toussaint",), "noel": ("noel", "fin d'annee", "fetes de fin"), "hiver": ("hiver", "fevrier", "ski"),
+            "printemps": ("printemps", "paques", "avril"), "ete": ("ete", "grandes vacances", "estivales"),
+            "ascension": ("ascension",)}
+SANS_AMBIGUITE = {"toussaint", "noel", "paques", "grandes vacances", "ascension", "fetes de fin"}
+LIBELLES_VACANCES = {"toussaint": "vacances de la Toussaint", "noel": "vacances de Noël", "hiver": "vacances d'hiver",
+                     "printemps": "vacances de printemps", "ete": "vacances d'été", "ascension": "pont de l'Ascension"}
+
+
+def cle_vacances(description: str) -> str | None:
+    """« Vacances d'Été » (calendrier officiel) → « ete »."""
+    d = _norm(description)
+    for cle, mots in VACANCES.items():
+        if any(m in d for m in mots[:1]):
+            return cle
+    return None
+
+
+def vacances(texte: str) -> dict | None:
+    """La demande parle-t-elle de vacances scolaires ? {"cle" (toussaint, noel… ou None), "zone", "annee", "libelle"}.
+    « pendant les vacances de la Toussaint 2025 en zone A » → toussaint, A, 2025. Sans zone : toutes zones."""
+    t = _norm(texte)
+    if not re.search(r"\bvacances\b|\bconges scolaires\b|\bjours? feries?\b|\bpont de l'ascension\b", t):
+        return None
+    cle = None
+    for k, mots in VACANCES.items():
+        if any((m in SANS_AMBIGUITE and re.search(r"\b" + re.escape(m), t))
+               or re.search(r"(vacances|conges|pont)[^.?!]{0,25}\b" + re.escape(m), t) for m in mots):
+            cle = k
+            break
+    z = re.search(r"\bzone\s+([abc])\b", t)
+    zone = z.group(1).upper() if z else ("Corse" if re.search(r"\bcorse\b", t) else "toutes")
+    a = re.search(r"\b(?:vacances|conges|pont)[^.?!]{0,40}?\b(20\d\d)\b", t)
+    return {"cle": cle, "zone": zone, "annee": int(a.group(1)) if a else None,
+            "libelle": LIBELLES_VACANCES.get(cle) if cle else None}

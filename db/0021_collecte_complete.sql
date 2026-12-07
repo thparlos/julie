@@ -4,7 +4,7 @@
 --  - un poste peut être exclu de l'import (poste de test) tout en restant dans la liste ;
 --  - routes entrantes (numéro composé → destination), rapports Yeastar des files d'attente et du menu vocal ;
 --  - événements des étapes d'appel (transferts…), temps passé dans le menu vocal, qui a raccroché ;
---  - calendrier des vacances scolaires et des jours fériés, zone choisie par organisation.
+--  - calendrier des vacances scolaires et des jours fériés (la zone s'écrit dans la demande d'analyse).
 
 alter table postes add column if not exists genre text not null default 'poste';
 do $$ begin
@@ -22,11 +22,6 @@ alter table imports_historique add constraint imports_historique_jours_check che
 
 alter table appels add column if not exists menu_s int;            -- temps passé dans le menu vocal
 alter table appels add column if not exists raccroche_par text;    -- Extension | External | System
-
-alter table hotels add column if not exists zone_vacances text not null default 'toutes';
-do $$ begin
-  alter table hotels add constraint hotels_zone_vacances check (zone_vacances in ('toutes', 'A', 'B', 'C', 'Corse', 'aucune'));
-exception when duplicate_object then null; end $$;
 
 alter table pbx_connexions add column if not exists config_maj_le timestamptz;
 alter table pbx_connexions add column if not exists config_erreur text;

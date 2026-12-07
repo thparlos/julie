@@ -42,14 +42,15 @@ Vérification de l'adresse obligatoire : après l'inscription, la personne ne vo
   pressée), lus jour par jour et reliés aux appels ; aujourd'hui est relu toutes les 30 minutes. Le journal garde
   aussi les événements de chaque étape (transferts…), le temps passé dans le menu vocal et qui a raccroché.
 - **Vacances scolaires et jours fériés** : calendriers publics (education.gouv.fr, api.gouv.fr) relus chaque
-  semaine ; zone A, B, C, Corse ou « toutes » dans Organisation.
+  semaine. Rien à régler : il suffit d'écrire dans la demande « pendant les vacances de la Toussaint » (au besoin
+  « 2025 » ou « zone A » ; sans zone, toutes zones réunies) ou « pendant et hors vacances ».
 - **Bilan détaillé** (`bilan.py`), joint à chaque compte rendu et analyse : volumes et attentes par service, jour
   et heure, transferts comparés aux appels directs (attente après transfert, temps total depuis le début de
   l'appel), sujets et langues par créneau, demandes non résolues au premier échange (autre service ou rappel du
-  client), files et menu vocal, pendant / hors vacances, même période un an avant. Calculé par CallPlot ; l'IA
+  client), files et menu vocal, même période un an avant, et pendant / hors vacances quand la demande en parle. Calculé par CallPlot ; l'IA
   ne fait que commenter.
-- **Période en toutes lettres** : « du 1er juillet au 5 décembre » dans une Nouvelle analyse remplace le raccourci
-  de période (sauf dates choisies dans le formulaire).
+- **Période en toutes lettres** : « du 1er juillet au 5 décembre » ou « pendant les vacances de la Toussaint » dans
+  une Nouvelle analyse remplace le raccourci de période (sauf dates choisies dans le formulaire).
 - Pas récupérés, volontairement : contacts et annuaire, messageries vocales, réglages système.
 
 ## Back office

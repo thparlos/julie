@@ -3,8 +3,9 @@
 Sources publiques, relues une fois par semaine par la collecte (rien n'est demandé au standard) :
   - calendrier scolaire officiel : data.education.gouv.fr, jeu « fr-en-calendrier-scolaire » ;
   - jours fériés de métropole : calendrier.api.gouv.fr.
-Un jour de vacances va du premier jour sans classe au jour de la reprise exclu. Chaque organisation choisit
-sa zone ; « toutes » compte un jour comme vacances dès qu'au moins une zone de métropole est en vacances.
+Un jour de vacances va du premier jour sans classe au jour de la reprise exclu. Rien n'est à régler : la personne
+écrit dans sa demande « pendant les vacances de la Toussaint » (et au besoin « zone A ») ; sans zone, un jour
+compte comme vacances dès qu'au moins une zone de métropole est en vacances.
 Les chiffres pendant / hors vacances sont calculés par CallPlot (bilan.py) ; l'IA ne fait que les commenter.
 """
 import logging
@@ -19,8 +20,7 @@ log = logging.getLogger("julie.calendrier")
 URL_VACANCES = ("https://data.education.gouv.fr/api/explore/v2.1/catalog/datasets/fr-en-calendrier-scolaire/"
                 "exports/json")
 URL_FERIES = "https://calendrier.api.gouv.fr/jours-feries/metropole.json"
-ZONES = {"toutes": "Toutes zones (au moins une zone en vacances)", "A": "Zone A", "B": "Zone B", "C": "Zone C",
-         "Corse": "Corse", "aucune": "Ne pas tenir compte des vacances"}
+ZONES = {"toutes": "Toutes zones", "A": "Zone A", "B": "Zone B", "C": "Zone C", "Corse": "Corse"}
 METROPOLE = ("A", "B", "C")
 PARIS = ZoneInfo("Europe/Paris")
 _transport = None                      # tests : transport httpx simulé
@@ -149,3 +149,40 @@ def feries(c, debut: date, fin: date) -> dict[date, str]:
 
 def disponible(c) -> bool:
     return bool(c.execute("select exists (select 1 from vacances_scolaires) e").fetchone()["e"])
+
+
+def periode_nommee(c, cle: str, zone: str = "toutes", annee: int | None = None, aujourd_hui: date | None = None) -> dict | None:
+    """« toussaint » → les dernières vacances de la Toussaint déjà commencées (ou celles de l'année citée), toutes zones
+    réunies si zone = « toutes ». {"debut", "fin" (datetimes, fin exclue), "libelle", "nom"} ou None."""
+    import periodes_texte
+    auj = aujourd_hui or date.today()
+    candidates = [p for p in periodes(c, zone, date(2000, 1, 1), date(2100, 1, 1))
+                  if periodes_texte.cle_vacances(p["nom"]) == cle and p["debut"] <= auj]
+    if annee:
+        candidates = [p for p in candidates if p["debut"].year == annee] or \
+                     [p for p in candidates if (p["fin"] - timedelta(days=1)).year == annee]
+    if not candidates:
+        return None
+    p = max(candidates, key=lambda x: x["debut"])
+    fin = min(p["fin"], auj + timedelta(days=1))
+    zones = "toutes zones" if zone == "toutes" else ZONES.get(zone, zone).lower()
+    return {"debut": datetime.combine(p["debut"], datetime.min.time()), "fin": datetime.combine(fin, datetime.min.time()),
+            "nom": p["nom"], "libelle": f"{p['nom'].lower()} {p['debut'].year} ({zones}) : du {p['debut']:%d/%m/%Y} au "
+                                         f"{fin - timedelta(days=1):%d/%m/%Y}"}
+
+
+def periode_de_la_demande(c, texte: str, aujourd_hui: date) -> dict | None:
+    """Période écrite dans une demande : vacances nommées (« pendant les vacances de la Toussaint », « zone A »,
+    « 2025 ») ou dates (« du 1er juillet au 5 décembre », « en juillet »). None si rien de clair."""
+    import periodes_texte
+    v = periodes_texte.vacances(texte)
+    if v and v["cle"]:
+        if not disponible(c):
+            try:
+                mettre_a_jour(force=True)
+            except Exception:                            # noqa: BLE001 — sans calendrier, on passe aux dates
+                log.exception("Chargement du calendrier scolaire")
+        p = periode_nommee(c, v["cle"], v["zone"], v["annee"], aujourd_hui)
+        if p:
+            return p
+    return periodes_texte.extraire(texte, aujourd_hui)
