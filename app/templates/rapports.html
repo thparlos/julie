@@ -66,6 +66,7 @@
   <div class="ligne"><span class="discret pousse">L'assistant ne voit que des chiffres et des synthèses anonymisées, jamais l'audio ni les numéros.</span>
     <button class="btn"{% if pause %} disabled{% endif %}>Lancer l'analyse</button></div>
 </form>
+{% if adresse_rapport %}<p class="discret">Depuis votre messagerie : écrivez votre question à <a href="mailto:{{ adresse_rapport }}?subject={{ h.nom|urlencode }}">{{ adresse_rapport }}</a> depuis l'adresse de votre compte, et mettez en copie les personnes qui doivent recevoir le PDF. Si vous avez plusieurs organisations, mettez son nom dans l'objet.</p>{% endif %}
 {% if docs %}
 <div class="carte" style="padding:0">
   <div style="padding:20px 20px 4px" class="carte-tete"><h2>Dernières analyses</h2><a class="btn3 petit" href="/h/{{ h.id }}/rapports/historique">Tout l'historique</a></div>
