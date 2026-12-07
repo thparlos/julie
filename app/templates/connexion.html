@@ -14,8 +14,8 @@
   </form>
   <form method="post" action="/lien-magique" class="ligne">
     <input type="hidden" name="suite" value="{{ suite }}">
-    <input type="email" name="email" placeholder="vous@exemple.fr" required class="pousse" aria-label="Adresse e-mail pour le lien">
-    <button class="btn2">Recevoir un lien par e-mail</button>
+    <input type="email" name="email" placeholder="vous@exemple.fr" required class="pousse" aria-label="Adresse e-mail pour recevoir un code">
+    <button class="btn2">Recevoir un code par e-mail</button>
   </form>
   <p class="discret">Pas encore de compte ? <a href="/inscription?suite={{ suite|urlencode }}{% if suite.startswith('/invitation') %}&invite=1{% endif %}">Essayer gratuitement</a></p>
 </div></div>

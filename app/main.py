@@ -144,33 +144,40 @@ def connecte(request: Request, verifie: bool = True):
     return moi
 
 
-VALIDITE_VERIFICATION = "48 hours"
+VALIDITE_CODE_MIN = 60          # durée de validité du code de confirmation, en minutes
+ESSAIS_CODE = 5                 # essais faux autorisés sur un même code
 
 
 def marquer_verifie(c, uid):
-    """Adresse prouvée (lien de vérification, lien magique ou invitation reçue par e-mail).
+    """Adresse prouvée (code de confirmation, code de connexion ou invitation reçue par e-mail).
     L'essai gratuit des organisations créées par la personne démarre à ce moment-là."""
     if c.execute("update utilisateurs set email_verifie_le = now() where id = %s and email_verifie_le is null "
                  "returning id", (uid,)).fetchone():
         c.execute("update hotels set essai_fin = now() + make_interval(days => %s) where cree_par = %s "
                   "and abonnement = 'essai' and essai_fin > now()", (abonnement.ESSAI_JOURS, uid))
+        c.execute("delete from codes_verification where utilisateur_id = %s", (uid,))
 
 
-def envoyer_verification(c, uid, email, nom="", suite="/"):
-    """Nouveau lien de vérification (valable 48 h) ; les liens précédents ne servent plus."""
-    c.execute("update jetons_connexion set utilise_le = now() where utilisateur_id = %s and usage = 'verification' "
-              "and utilise_le is null", (uid,))
-    jeton, empreinte = securite.nouveau_jeton()
-    c.execute("insert into jetons_connexion (jeton_hash, utilisateur_id, usage, expire_le) "
-              "values (%s, %s, 'verification', now() + %s::interval)", (empreinte, uid, VALIDITE_VERIFICATION))
-    lien_ = f"{config.URL}/lien/{jeton}" + (f"?suite={quote(suite)}" if suite and suite != "/" else "")
+def envoyer_verification(c, uid, email, nom="", suite=None):
+    """Nouveau code de confirmation à 8 chiffres (valable 1 h), à saisir sur la page « Vérifiez votre e-mail ».
+    Pas de lien : les filtres de messagerie qui ouvrent les liens avant la personne ne peuvent rien consommer.
+    Le code précédent ne sert plus ; la page d'arrivée prévue à l'inscription est gardée."""
+    code = securite.nouveau_code()
+    c.execute("insert into codes_verification (utilisateur_id, code_hash, expire_le, suite) "
+              "values (%s, %s, now() + make_interval(mins => %s), coalesce(%s, '/')) "
+              "on conflict (utilisateur_id) do update set code_hash = excluded.code_hash, cree_le = now(), "
+              "expire_le = excluded.expire_le, tentatives = 0, "
+              "suite = coalesce(%s, codes_verification.suite)",
+              (uid, securite.empreinte_code(uid, code), VALIDITE_CODE_MIN, suite, suite))
     essai = c.execute("select 1 from hotels where cree_par = %s and abonnement = 'essai'", (uid,)).fetchone()
     essai = (f"\n\nVotre essai gratuit de {abonnement.ESSAI_JOURS} jours commencera dès la confirmation, sans carte "
              f"bancaire. Il comprend {abonnement.ESSAI_HEURES} h d'analyse des conversations.") if essai else ""
-    emails.envoyer(email, "Confirmez votre adresse e-mail CallPlot",
+    emails.envoyer(email, f"Votre code de confirmation CallPlot : {code}",
                    f"Bonjour{' ' + nom if nom else ''},\n\nBienvenue sur CallPlot. Pour accéder à votre espace, "
-                   f"confirmez votre adresse en cliquant sur ce lien (valable 48 heures) :\n{lien_}{essai}\n\n"
-                   f"Si vous n'avez pas créé de compte CallPlot, ignorez cet e-mail.", bouton="Confirmer mon adresse")
+                   f"saisissez ce code sur la page « Vérifiez votre adresse e-mail » :\n\n{code}\n\n"
+                   f"Il est valable 1 heure. Si la page n'est plus ouverte, connectez-vous sur {config.URL}/connexion : "
+                   f"elle s'affichera.{essai}\n\n"
+                   f"Si vous n'avez pas créé de compte CallPlot, ignorez cet e-mail.")
 
 
 def espaces_client(uid):
@@ -320,24 +327,69 @@ def connexion(request: Request, email: str = Form(...), mot_de_passe: str = Form
     return ouvrir_session(u["id"], suite)
 
 
+VALIDITE_CODE_CONNEXION_MIN = 15
+
+
 @app.post("/lien-magique")
 def lien_magique(request: Request, email: str = Form(...), suite: str = Form("/")):
+    """Connexion sans mot de passe : un code à 8 chiffres (valable 15 minutes) est envoyé par e-mail et se saisit
+    sur la page suivante. La page est la même que l'adresse ait un compte ou non."""
     email = email.strip().lower()
+    if not EMAIL_RE.match(email):
+        return page(request, "connexion.html", suite=suite, erreur="Adresse e-mail invalide.")
     ip = request.client.host if request.client else "?"
-    if EMAIL_RE.match(email) and securite.limiteur_emails.autorise(f"{ip}|{email}"):
-        with db.proprio() as c:
-            u = c.execute("select id from utilisateurs where lower(email) = %s", (email,)).fetchone()
+    with db.proprio() as c:
+        u = c.execute("select id from utilisateurs where lower(email) = %s", (email,)).fetchone()
+        recent = u and c.execute("select 1 from codes_connexion where utilisateur_id = %s "
+                                 "and cree_le > now() - interval '1 minute'", (u["id"],)).fetchone()
+        if not recent and securite.limiteur_emails.autorise(f"{ip}|{email}"):
             if not u:
                 u = c.execute("insert into utilisateurs (email) values (%s) returning id", (email,)).fetchone()
-            jeton, empreinte = securite.nouveau_jeton()
-            c.execute("insert into jetons_connexion (jeton_hash, utilisateur_id, usage, expire_le) "
-                      "values (%s, %s, 'lien_magique', now() + interval '20 minutes')", (empreinte, u["id"]))
-        emails.envoyer(email, "Votre lien de connexion à CallPlot",
-                       f"Bonjour,\n\nCliquez sur ce lien pour vous connecter à CallPlot (valable 20 minutes) :\n"
-                       f"{config.URL}/lien/{jeton}?suite={quote(suite)}\n\n"
-                       f"Si vous n'avez rien demandé, ignorez cet e-mail.", bouton="Me connecter")
-    return message(request, "Vérifiez votre boîte mail",
-                   "Si l'adresse est valide, un lien de connexion vient d'être envoyé. Il est valable 20 minutes.")
+            code = securite.nouveau_code()
+            c.execute("insert into codes_connexion (utilisateur_id, code_hash, expire_le, suite) "
+                      "values (%s, %s, now() + make_interval(mins => %s), %s) "
+                      "on conflict (utilisateur_id) do update set code_hash = excluded.code_hash, cree_le = now(), "
+                      "expire_le = excluded.expire_le, tentatives = 0, suite = excluded.suite",
+                      (u["id"], securite.empreinte_code(u["id"], code, "connexion"), VALIDITE_CODE_CONNEXION_MIN,
+                       suite or "/"))
+            emails.envoyer(email, f"Votre code de connexion CallPlot : {code}",
+                           f"Bonjour,\n\nPour vous connecter à CallPlot, saisissez ce code sur la page de connexion :"
+                           f"\n\n{code}\n\nIl est valable 15 minutes.\n\n"
+                           f"Si vous n'avez rien demandé, ignorez cet e-mail.")
+            info = f"Si l'adresse est valide, un code à 8 chiffres vient d'être envoyé à {email}."
+        else:
+            info = "Un code vient déjà de partir. Patientez une minute avant d'en demander un autre."
+    return page(request, "code_connexion.html", email=email, suite=suite, info=info)
+
+
+@app.post("/connexion/code")
+def connexion_code(request: Request, email: str = Form(...), code: str = Form(""), suite: str = Form("/")):
+    """Saisie du code de connexion : 5 essais par code, puis il faut en demander un nouveau."""
+    email, code = email.strip().lower(), re.sub(r"\D", "", code)
+    ip = request.client.host if request.client else "?"
+    ctx = dict(email=email, suite=suite, code=code)
+    if not securite.limiteur_connexion.autorise(f"{ip}|{email}"):
+        return page(request, "code_connexion.html", erreur="Trop de tentatives. Réessayez dans 15 minutes.", **ctx)
+    with db.proprio() as c:
+        cv = c.execute("select v.utilisateur_id, v.code_hash, v.expire_le > now() valide, v.tentatives "
+                       "from codes_connexion v join utilisateurs u on u.id = v.utilisateur_id "
+                       "where lower(u.email) = %s for update of v", (email,)).fetchone()
+        if not cv or not cv["valide"] or cv["tentatives"] >= ESSAIS_CODE:
+            erreur = ("Ce code a expiré. Demandez-en un nouveau." if cv and not cv["valide"] else
+                      "Trop d'essais avec ce code. Demandez-en un nouveau." if cv else
+                      "Aucun code en cours pour cette adresse. Demandez-en un nouveau.")
+            return page(request, "code_connexion.html", erreur=erreur, **ctx)
+        uid = cv["utilisateur_id"]
+        if len(code) != 8 or not securite.code_correct(uid, code, cv["code_hash"], "connexion"):
+            n = c.execute("update codes_connexion set tentatives = tentatives + 1 where utilisateur_id = %s "
+                          "returning tentatives", (uid,)).fetchone()["tentatives"]
+            reste = ESSAIS_CODE - n
+            erreur = ("Code incorrect. " + (f"Il vous reste {reste} essai{'s' if reste > 1 else ''}." if reste else
+                      "Ce code ne fonctionne plus : demandez-en un nouveau."))
+            return page(request, "code_connexion.html", erreur=erreur, **ctx)
+        c.execute("delete from codes_connexion where utilisateur_id = %s", (uid,))
+        marquer_verifie(c, uid)          # le code reçu prouve l'adresse
+    return ouvrir_session(uid, suite)
 
 
 @app.get("/lien/{jeton}")
@@ -351,8 +403,8 @@ def lien(request: Request, jeton: str, suite: str = "/"):
     if not j:
         moi = utilisateur(request)
         if moi and not moi["email_verifie_le"]:
-            return message(request, "Lien expiré", "Ce lien n'est plus valable. Demandez-en un nouveau depuis la "
-                           "page de vérification.", "/verifier-email", "Recevoir un nouveau lien", 400)
+            return message(request, "Lien expiré", "Ce lien n'est plus valable. Confirmez votre adresse avec le "
+                           "code à 8 chiffres reçu par e-mail.", "/verifier-email", "Saisir mon code", 400)
         return message(request, "Lien expiré", "Ce lien n'est plus valable. Demandez-en un nouveau.",
                        "/connexion", "Retour à la connexion", 400)
     return ouvrir_session(j["utilisateur_id"], suite)
@@ -544,9 +596,8 @@ def verifier_email_page(request: Request, info: str = "", erreur: str = ""):
 
 def peut_renvoyer(c, request, moi):
     """Un envoi par minute au plus, et 5 par quart d'heure (limiteur commun aux e-mails)."""
-    recent = c.execute("select 1 from jetons_connexion where utilisateur_id = %s and usage = 'verification' "
-                       "and expire_le > now() + %s::interval - interval '1 minute'",
-                       (moi["id"], VALIDITE_VERIFICATION)).fetchone()
+    recent = c.execute("select 1 from codes_verification where utilisateur_id = %s "
+                       "and cree_le > now() - interval '1 minute'", (moi["id"],)).fetchone()
     ip = request.client.host if request.client else "?"
     return not recent and securite.limiteur_emails.autorise(f"{ip}|{moi['email']}")
 
@@ -561,12 +612,40 @@ def verifier_email_renvoyer(request: Request):
             raise Redirection("/verifier-email?erreur=" + quote(
                 "Un e-mail vient déjà de partir. Patientez une minute avant d'en demander un autre."))
         envoyer_verification(c, moi["id"], moi["email"], moi["nom"] or "")
-    raise Redirection("/verifier-email?info=" + quote(f"Un nouvel e-mail vient d'être envoyé à {moi['email']}."))
+    raise Redirection("/verifier-email?info=" + quote(f"Un nouveau code vient d'être envoyé à {moi['email']}. "
+                                                      "Le code précédent ne fonctionne plus."))
+
+
+@app.post("/verifier-email/code")
+def verifier_email_code(request: Request, code: str = Form("")):
+    """Saisie du code à 8 chiffres reçu par e-mail : 5 essais par code, puis il faut en demander un nouveau."""
+    moi = connecte(request, verifie=False)
+    if moi["email_verifie_le"]:
+        raise Redirection("/")
+    code = re.sub(r"\D", "", code)
+    with db.proprio() as c:
+        cv = c.execute("select code_hash, suite, expire_le > now() valide, tentatives from codes_verification "
+                       "where utilisateur_id = %s for update", (moi["id"],)).fetchone()
+        if not cv or not cv["valide"] or cv["tentatives"] >= ESSAIS_CODE:
+            erreur = ("Ce code a expiré. Cliquez sur « Recevoir un nouveau code »." if cv and not cv["valide"] else
+                      "Trop d'essais avec ce code. Cliquez sur « Recevoir un nouveau code »." if cv else
+                      "Aucun code en cours. Cliquez sur « Recevoir un nouveau code ».")
+            return page_verification(request, moi, erreur=erreur)
+        if len(code) != 8 or not securite.code_correct(moi["id"], code, cv["code_hash"]):
+            n = c.execute("update codes_verification set tentatives = tentatives + 1 where utilisateur_id = %s "
+                          "returning tentatives", (moi["id"],)).fetchone()["tentatives"]
+            reste = ESSAIS_CODE - n
+            erreur = ("Code incorrect. " + (f"Il vous reste {reste} essai{'s' if reste > 1 else ''}." if reste else
+                      "Ce code ne fonctionne plus : demandez-en un nouveau."))
+            return page_verification(request, moi, erreur=erreur, code=code)
+        suite = cv["suite"]
+        marquer_verifie(c, moi["id"])
+    raise Redirection(suite if suite.startswith("/") and not suite.startswith("//") else "/")
 
 
 @app.post("/verifier-email/changer")
 def verifier_email_changer(request: Request, email: str = Form(...)):
-    """Adresse mal saisie à l'inscription : on la corrige et on renvoie le lien à la nouvelle adresse."""
+    """Adresse mal saisie à l'inscription : on la corrige et on envoie un code à la nouvelle adresse."""
     moi = connecte(request, verifie=False)
     if moi["email_verifie_le"]:
         raise Redirection("/")
@@ -584,7 +663,7 @@ def verifier_email_changer(request: Request, email: str = Form(...)):
                 "Un e-mail vient déjà de partir. Patientez une minute avant de changer d'adresse."))
         c.execute("update utilisateurs set email = %s where id = %s", (email, moi["id"]))
         envoyer_verification(c, moi["id"], email, moi["nom"] or "")
-    raise Redirection("/verifier-email?info=" + quote(f"Adresse modifiée. Un e-mail vient d'être envoyé à {email}."))
+    raise Redirection("/verifier-email?info=" + quote(f"Adresse modifiée. Un code vient d'être envoyé à {email}."))
 
 
 @app.post("/compte/mot-de-passe")

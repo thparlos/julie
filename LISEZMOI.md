@@ -7,7 +7,7 @@ Déploiement sur le serveur Scaleway (en root) :
 2. `bash serveur/configurer.sh` (une seule fois : mots de passe de la base et clés, saisis sans affichage)
 3. `bash serveur/deployer.sh` (à chaque nouvelle version)
 
-Fonctionnalités : comptes (mot de passe ou lien magique), espaces hôtel et prestataire, rôles par hôtel
+Fonctionnalités : comptes (mot de passe ou code de connexion à 8 chiffres reçu par e-mail, valable 15 minutes), espaces hôtel et prestataire, rôles par hôtel
 (Administration, Consultation, Intégration), invitations dans les deux sens, intégration Yeastar en 4 étapes
 (PBX propre ou mutualisé, choix des numéros et postes), collecte toutes les 5 minutes, liste des appels
 et 4 chiffres clés. Les numéros appelants ne sont jamais stockés en clair.
@@ -24,7 +24,7 @@ Sans SMTP configuré, les e-mails sont seulement écrits dans le journal (`journ
 2. `bash serveur/deployer.sh` : met à jour HTTPS (Caddy demande le certificat tout seul) et redémarre Julie.
 3. `bash /opt/julie/tester-email.sh vous@exemple.fr` : envoie un e-mail d'essai et affiche l'erreur s'il y en a une.
 
-Vérification de l'adresse obligatoire : après l'inscription, la personne ne voit que la page « Vérifiez votre e-mail » tant qu'elle n'a pas cliqué sur le lien (valable 48 h, renvoi limité à un par minute, adresse modifiable). L'essai gratuit démarre à la vérification. Une personne qui s'inscrit depuis une invitation reçue à la même adresse est vérifiée d'office. Les comptes qui existaient avant cette mise à jour sont considérés comme vérifiés.
+Vérification de l'adresse obligatoire : après l'inscription, la personne ne voit que la page « Vérifiez votre e-mail » tant qu'elle n'y a pas saisi le code à 8 chiffres reçu par e-mail (valable 1 h, 5 essais par code, nouveau code au plus une fois par minute, adresse modifiable). Pas de lien dans cet e-mail : les filtres de messagerie (Outlook Safe Links, antivirus) ouvraient le lien avant la personne et le rendaient « expiré ». L'essai gratuit démarre à la vérification. Une personne qui s'inscrit depuis une invitation reçue à la même adresse est vérifiée d'office. Les comptes qui existaient avant cette mise à jour sont considérés comme vérifiés.
 
 ## Analyses demandées par e-mail (rapport@callplot.io)
 
