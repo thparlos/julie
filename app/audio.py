@@ -1,27 +1,35 @@
-"""Analyse des conversations : enregistrement Yeastar → transcription → synthèse anonymisée.
+"""Analyse des conversations : enregistrement Yeastar → tampon chiffré → transcription → synthèse anonymisée.
 
 Lancé par la boucle de collecte après chaque tour (toutes les 5 minutes), pour les hôtels qui ont
 activé l'analyse dans leurs réglages :
   1. chaque appel décroché par une personne (conversation d'au moins JULIE_IA_CONVERSATION_MIN_S s)
      reçoit une ligne « attendu » dans traitements_audio ;
-  2. on cherche ses enregistrements dans la liste Yeastar (recording/list, reliés par uid) ;
-  3. chaque fichier est téléchargé EN MÉMOIRE, transcrit, puis oublié : il n'est jamais écrit sur disque ;
-  4. la transcription est résumée et classée (sujets, langues) ; seule la synthèse anonymisée est
-     enregistrée, la transcription brute est oubliée elle aussi ;
-  5. audio_supprime_le garde la preuve que l'audio n'est plus détenu.
+  2. RÉCUPÉRATION, à chaque passage et sans plafond : on cherche ses enregistrements dans la liste Yeastar
+     (recording/list, reliés par uid), on les télécharge et on les range, chiffrés (AES-GCM, clé hors base),
+     dans le tampon privé tampon_audio → statut « recupere ». Le standard ne garde qu'un nombre limité de
+     minutes (plein, il efface les plus anciens) : les récupérer tout de suite évite d'en perdre ;
+  3. ANALYSE, à son rythme (plafond journalier de minutes) : chaque fichier est déchiffré en mémoire,
+     transcrit, puis oublié ; la transcription est résumée et classée (sujets, langues) ; seule la synthèse
+     anonymisée est enregistrée, la transcription brute est oubliée elle aussi ;
+  4. l'audio est supprimé du tampon dès que l'appel est analysé, en échec définitif ou abandonné, et au plus
+     tard JULIE_TAMPON_HEURES après sa récupération (statut « expire ») ; audio_supprime_le en garde la preuve.
 Un appel sans enregistrement 6 heures après son import passe en « absent » (enregistrement non activé
-sur ce poste dans Yeastar). Un plafond journalier de minutes protège contre une facture imprévue.
+sur ce poste dans Yeastar).
+L'API Yeastar P-Series ne permet pas de supprimer un enregistrement : rien n'est effacé sur le standard.
 """
 import logging
 import re
 import unicodedata
-from datetime import date
+import time
+from datetime import date, datetime
+from zoneinfo import ZoneInfo
 
 import httpx
 
 import config
 import db
 import ia
+import securite
 import yeastar
 
 log = logging.getLogger("julie.audio")
@@ -29,6 +37,8 @@ ESSAIS = 3
 PAGES_ENREG = 10
 DELAI_ABSENT_H = 6
 _plafond_signale = None
+_tampon_plein_signale = 0.0
+BUDGET_RECUP_S = 180                               # temps de téléchargement par passage
 _transport = None                                  # tests : transport httpx simulé
 
 
@@ -179,106 +189,309 @@ def analyser(client: yeastar.Client, t: dict, enregistrements: list[dict], http:
     return s
 
 
+FINAUX = ("traite", "absent", "expire")
+
+
 def _maj(t, statut, essais=None, erreur=None, s=None):
+    """Met à jour un traitement. Un appel terminé (analysé, sans enregistrement, abandonné ou en échec
+    définitif) perd aussitôt son audio du tampon, dans la même transaction."""
     s = s or {}
     with db.proprio() as c:
-        c.execute(
+        r = c.execute(
             """update traitements_audio set statut = %s, essais = coalesce(%s, essais), erreur = %s, maj_le = now(),
                  secondes_audio = coalesce(%s, secondes_audio), fichiers = coalesce(%s, fichiers),
                  jetons_entree = coalesce(%s, jetons_entree), jetons_sortie = coalesce(%s, jetons_sortie),
                  cout_euros = coalesce(%s, cout_euros),
                  audio_supprime_le = case when %s then now() else audio_supprime_le end
-               where id = %s""",
+               where id = %s returning statut, essais""",
             (statut, essais, erreur, s.get("secondes"), s.get("fichiers"), s.get("jetons_entree"), s.get("jetons_sortie"),
              ia.cout(s["secondes"], s["jetons_entree"], s["jetons_sortie"]) if s else None,
-             bool(s.get("fichiers")), t["id"]))
+             bool(s.get("fichiers")), t["id"])).fetchone()
+        if r and (r["statut"] in FINAUX or (r["statut"] == "erreur" and r["essais"] >= ESSAIS)):
+            if c.execute("delete from tampon_audio where traitement_id = %s", (t["id"],)).rowcount:
+                c.execute("update traitements_audio set audio_supprime_le = now() where id = %s", (t["id"],))
+
+
+# ----------------------------------------------------------------- tampon chiffré
+def _contexte_chiffrement(traitement_id, record_id) -> str:
+    return f"tampon:{traitement_id}:{record_id}"
+
+
+def verifier_audio(audio: bytes, mime: str):
+    """Un fichier tronqué (téléchargement coupé) ne doit pas passer pour récupéré."""
+    if mime == "audio/wav" and len(audio) >= 12:
+        annonce = int.from_bytes(audio[4:8], "little")
+        if 0 < annonce < 0xFFFFFFF0 and annonce + 8 > len(audio):
+            raise yeastar.ErreurYeastar("Enregistrement incomplet : téléchargement interrompu.")
+    if len(audio) < 12:
+        raise yeastar.ErreurYeastar("Enregistrement vide.")
+
+
+def ranger(client: yeastar.Client, t: dict, enregistrements: list[dict]) -> int:
+    """Télécharge les enregistrements d'un appel et les range, chiffrés, dans le tampon (tout ou rien).
+    Renvoie le nombre de fichiers. Le standard n'est pas modifié."""
+    lignes = []
+    for rec in sorted(enregistrements, key=lambda r: (str(r.get("time") or ""), r.get("id") or 0)):
+        audio, mime = client.telecharger(rec["id"])
+        verifier_audio(audio, mime)
+        rid = str(rec["id"])
+        try:
+            duree = int(float(rec.get("duration") or 0)) or None
+        except (TypeError, ValueError):
+            duree = None
+        lignes.append((t["id"], t["hotel_id"], rid, str(rec.get("time") or ""), duree, mime, len(audio),
+                       securite.chiffrer_audio(audio, _contexte_chiffrement(t["id"], rid))))
+        del audio
+    with db.proprio() as c:
+        for ligne in lignes:
+            c.execute("insert into tampon_audio (traitement_id, hotel_id, record_id, heure, duree_s, mime, taille, contenu) "
+                      "values (%s, %s, %s, %s, %s, %s, %s, %s) on conflict (traitement_id, record_id) do nothing", ligne)
+        c.execute("update traitements_audio set statut = 'recupere', recupere_le = now(), essais = 0, erreur = null, "
+                  "fichiers = %s, maj_le = now() where id = %s", (len(lignes), t["id"]))
+    return len(lignes)
+
+
+class Tampon:
+    """Lit l'audio d'un appel dans le tampon comme on le téléchargerait du standard : un fichier à la fois,
+    déchiffré en mémoire seulement le temps de le transcrire."""
+
+    def __init__(self, traitement_id):
+        self.traitement_id = traitement_id
+
+    def fichiers(self) -> list[dict]:
+        with db.proprio() as c:
+            return [{"id": r["id"], "time": r["heure"], "duration": r["duree_s"]} for r in c.execute(
+                "select id, heure, duree_s from tampon_audio where traitement_id = %s order by heure, id",
+                (self.traitement_id,))]
+
+    def telecharger(self, tampon_id) -> tuple[bytes, str]:
+        with db.proprio() as c:
+            r = c.execute("select record_id, mime, contenu from tampon_audio where id = %s and traitement_id = %s",
+                          (tampon_id, self.traitement_id)).fetchone()
+        if not r:
+            raise yeastar.ErreurYeastar("Enregistrement absent du tampon.")
+        return securite.dechiffrer_audio(r["contenu"], _contexte_chiffrement(self.traitement_id, r["record_id"])), r["mime"]
+
+
+def purger() -> int:
+    """Supprime l'audio qui n'a plus à être gardé. Renvoie le nombre d'appels abandonnés (« expire »)."""
+    with db.proprio() as c:
+        # analyse interrompue (redémarrage du service) : l'appel repasse dans la file
+        c.execute("update traitements_audio t set statut = 'recupere', maj_le = now() where t.statut = 'en_cours' "
+                  "and t.maj_le < now() - interval '1 hour' and exists (select 1 from tampon_audio b where b.traitement_id = t.id)")
+        expires = c.execute(
+            """update traitements_audio t set statut = 'expire', maj_le = now(), audio_supprime_le = now(),
+                 erreur = case when h.transcription then %s else 'Analyse désactivée : audio supprimé sans analyse.' end
+               from hotels h where h.id = t.hotel_id and t.recupere_le is not null
+                 and (t.statut in ('recupere', 'en_cours') or (t.statut = 'erreur' and t.essais < %s))
+                 and (t.recupere_le < now() - make_interval(hours => %s) or not h.transcription)
+               returning t.id""",
+            (f"Non analysé dans les {config.TAMPON_HEURES} h (plafond journalier d'analyse atteint) : "
+             "l'audio a été supprimé.", ESSAIS, config.TAMPON_HEURES)).rowcount
+        c.execute("delete from tampon_audio b using traitements_audio t where t.id = b.traitement_id "
+                  "and (t.statut in ('traite', 'absent', 'expire', 'attendu') or (t.statut = 'erreur' and t.essais >= %s))",
+                  (ESSAIS,))
+        # filet de sécurité : rien ne reste plus longtemps que la durée annoncée
+        c.execute("delete from tampon_audio where cree_le < now() - make_interval(hours => %s)", (config.TAMPON_HEURES,))
+    if expires:
+        log.warning("%s appel(s) non analysé(s) à temps : audio supprimé du tampon.", expires)
+    return expires
+
+
+def tampon_plein() -> bool:
+    with db.proprio() as c:
+        octets = c.execute("select coalesce(sum(taille), 0) o from tampon_audio").fetchone()["o"]
+    return octets >= config.TAMPON_MAX_MO * 1024 * 1024
 
 
 # ----------------------------------------------------------------- passage
 def passage() -> dict:
-    """Un passage complet. Renvoie un compteur pour le journal."""
-    global _plafond_signale
-    res = {"traites": 0, "absents": 0, "erreurs": 0}
+    """Un passage complet : purge, récupération (sans plafond), analyse (plafonnée). Renvoie un compteur."""
+    res = {"recuperes": 0, "traites": 0, "absents": 0, "erreurs": 0, "expires": 0}
     if not config.IA_ACTIVE:
         return res
     preparer()
+    res["expires"] = purger()
+    recuperer(res)
+    analyser_tampon(res)
+    return res
+
+
+def recuperer(res: dict):
+    """Télécharge dans le tampon les enregistrements des appels en attente, sans tenir compte du plafond d'analyse."""
+    global _tampon_plein_signale
+    if tampon_plein():
+        if time.time() - _tampon_plein_signale > 3600:
+            log.error("Tampon audio plein (%s Mo, JULIE_TAMPON_MAX_MO) : récupération suspendue, des enregistrements "
+                      "risquent d'être effacés par le standard avant d'être récupérés.", config.TAMPON_MAX_MO)
+            _tampon_plein_signale = time.time()
+        return
     with db.proprio() as c:
         attente = c.execute(
             """select t.id, t.appel_id, t.hotel_id, t.essais, t.cree_le < now() - make_interval(hours => %s) vieux,
                       t.cree_le < now() - interval '2 days' perime, a.uid, a.connexion_id
                from traitements_audio t join appels a on a.id = t.appel_id join hotels h on h.id = t.hotel_id
                where h.transcription and (t.statut = 'attendu'
-                     or (t.statut = 'erreur' and t.essais < %s and t.maj_le < now() - interval '15 minutes'))
-               order by a.uid desc limit %s""", (DELAI_ABSENT_H, ESSAIS, config.IA_PAR_TOUR * 3)).fetchall()
+                     or (t.statut = 'erreur' and t.essais < %s and t.maj_le < now() - interval '15 minutes'
+                         and not exists (select 1 from tampon_audio b where b.traitement_id = t.id)))
+               order by a.uid desc limit %s""", (DELAI_ABSENT_H, ESSAIS, config.RECUP_PAR_TOUR)).fetchall()
     if not attente:
-        return res
+        return
     par_cx: dict[int, list[dict]] = {}
     for t in attente:
         par_cx.setdefault(t["connexion_id"], []).append(t)
-    restant = config.IA_PAR_TOUR
-    with httpx.Client(timeout=300, transport=_transport) as http:
-        for cx_id, liste in par_cx.items():
-            if restant <= 0:
+    fin = time.monotonic() + BUDGET_RECUP_S
+    import collecte                                  # import tardif : collecte importe ce module
+    for cx_id, liste in par_cx.items():
+        if time.monotonic() > fin:
+            break
+        with db.proprio() as c:
+            cx = c.execute("select * from pbx_connexions where id = %s and secret_chiffre is not null",
+                           (cx_id,)).fetchone()
+        if not cx:
+            continue
+        try:
+            client = collecte.client(cx)
+            trouves, plus_ancien, complete = chercher(client, {t["uid"] for t in liste})
+        except yeastar.ErreurYeastar as e:
+            log.warning("Enregistrements Yeastar illisibles (connexion %s) : %s", cx_id, e)
+            continue
+        for t in liste:
+            recs = trouves.get(t["uid"])
+            if not recs:
+                couvert = complete or (plus_ancien is not None and plus_ancien <= t["uid"])
+                if couvert and t["vieux"]:
+                    _maj(t, "absent", erreur="Aucun enregistrement sur le PBX pour cet appel.")
+                    res["absents"] += 1
+                elif t["perime"]:          # appel ancien analysé sur demande : enregistrement trop ancien ou effacé
+                    _maj(t, "absent", erreur="Enregistrement introuvable sur le PBX (trop ancien ou effacé).")
+                    res["absents"] += 1
+                continue
+            if time.monotonic() > fin:
                 break
-            with db.proprio() as c:
-                cx = c.execute("select * from pbx_connexions where id = %s and secret_chiffre is not null",
-                               (cx_id,)).fetchone()
-            if not cx:
-                continue
-            import collecte                          # import tardif : collecte importe ce module
             try:
-                client = collecte.client(cx)
-                trouves, plus_ancien, complete = chercher(client, {t["uid"] for t in liste})
+                ranger(client, t, recs)
+                res["recuperes"] += 1
             except yeastar.ErreurYeastar as e:
-                log.warning("Enregistrements Yeastar illisibles (connexion %s) : %s", cx_id, e)
-                continue
-            for t in liste:
-                if restant <= 0:
-                    break
-                recs = trouves.get(t["uid"])
-                if not recs:
-                    couvert = complete or (plus_ancien is not None and plus_ancien <= t["uid"])
-                    if couvert and t["vieux"]:
-                        _maj(t, "absent", erreur="Aucun enregistrement sur le PBX pour cet appel.")
-                        res["absents"] += 1
-                    elif t["perime"]:          # appel ancien analysé sur demande : enregistrement trop ancien ou effacé
-                        _maj(t, "absent", erreur="Enregistrement introuvable sur le PBX (trop ancien ou effacé).")
-                        res["absents"] += 1
-                    continue
-                if minutes_du_jour() >= config.IA_MAX_MINUTES_JOUR:
-                    if _plafond_signale != date.today().isoformat():
-                        log.warning("Plafond de %s minutes d'audio atteint aujourd'hui : analyse suspendue "
-                                    "jusqu'à minuit (JULIE_IA_MAX_MINUTES_JOUR).", config.IA_MAX_MINUTES_JOUR)
-                        _plafond_signale = date.today().isoformat()
-                    return res
-                restant -= 1
-                _maj(t, "en_cours")
-                try:
-                    s = analyser(client, t, recs, http)
-                    with db.proprio() as c:
-                        enregistrer(c, t, s)
-                    _maj(t, "traite", erreur=None, s=s)
-                    res["traites"] += 1
-                except (ia.ErreurIA, yeastar.ErreurYeastar) as e:
-                    essais = t["essais"] + 1
-                    definitif = getattr(e, "definitif", False)
-                    _maj(t, "erreur", essais=ESSAIS if definitif else essais, erreur=str(e)[:300])
-                    res["erreurs"] += 1
-                    log.warning("Analyse de l'appel %s en échec : %s", t["uid"], e)
-                    if "Clé IA refusée" in str(e):     # inutile d'insister sur les autres appels
-                        return res
-                except Exception as e:                 # noqa: BLE001 — journalisé, l'appel sera retenté
-                    _maj(t, "erreur", essais=t["essais"] + 1, erreur=type(e).__name__)
-                    res["erreurs"] += 1
-                    log.exception("Analyse de l'appel %s en échec", t["uid"])
-    return res
+                _maj(t, "erreur", essais=t["essais"] + 1, erreur=str(e)[:300])
+                res["erreurs"] += 1
+                log.warning("Récupération de l'enregistrement de l'appel %s en échec : %s", t["uid"], e)
+            except Exception as e:                     # noqa: BLE001 — journalisé, l'appel sera retenté
+                _maj(t, "erreur", essais=t["essais"] + 1, erreur=type(e).__name__)
+                res["erreurs"] += 1
+                log.exception("Récupération de l'enregistrement de l'appel %s en échec", t["uid"])
+
+
+def analyser_tampon(res: dict):
+    """Analyse les appels dont l'audio est dans le tampon, dans la limite du plafond journalier."""
+    global _plafond_signale
+    with db.proprio() as c:
+        attente = c.execute(
+            """select t.id, t.appel_id, t.hotel_id, t.essais, a.uid
+               from traitements_audio t join appels a on a.id = t.appel_id join hotels h on h.id = t.hotel_id
+               where h.transcription and (t.statut = 'recupere'
+                     or (t.statut = 'erreur' and t.essais < %s and t.maj_le < now() - interval '15 minutes'
+                         and exists (select 1 from tampon_audio b where b.traitement_id = t.id)))
+               order by a.uid desc limit %s""", (ESSAIS, config.IA_PAR_TOUR)).fetchall()
+    if not attente:
+        return
+    with httpx.Client(timeout=300, transport=_transport) as http:
+        for t in attente:
+            if minutes_du_jour() >= config.IA_MAX_MINUTES_JOUR:
+                if _plafond_signale != date.today().isoformat():
+                    log.warning("Plafond de %s minutes d'audio atteint aujourd'hui : analyse suspendue jusqu'à minuit "
+                                "(JULIE_IA_MAX_MINUTES_JOUR). Les enregistrements restent dans le tampon %s h au plus.",
+                                config.IA_MAX_MINUTES_JOUR, config.TAMPON_HEURES)
+                    _plafond_signale = date.today().isoformat()
+                return
+            _maj(t, "en_cours")
+            try:
+                source = Tampon(t["id"])
+                s = analyser(source, t, source.fichiers(), http)
+                with db.proprio() as c:
+                    enregistrer(c, t, s)
+                _maj(t, "traite", erreur=None, s=s)
+                res["traites"] += 1
+            except (ia.ErreurIA, yeastar.ErreurYeastar) as e:
+                essais = t["essais"] + 1
+                definitif = getattr(e, "definitif", False)
+                _maj(t, "erreur", essais=ESSAIS if definitif else essais, erreur=str(e)[:300])
+                res["erreurs"] += 1
+                log.warning("Analyse de l'appel %s en échec : %s", t["uid"], e)
+                if "Clé IA refusée" in str(e):     # inutile d'insister sur les autres appels
+                    return
+            except Exception as e:                 # noqa: BLE001 — journalisé, l'appel sera retenté
+                _maj(t, "erreur", essais=t["essais"] + 1, erreur=type(e).__name__)
+                res["erreurs"] += 1
+                log.exception("Analyse de l'appel %s en échec", t["uid"])
+
+
+# ----------------------------------------------------------------- remplissage du standard
+PAGES_MESURE = 30
+
+
+def mesurer(client: yeastar.Client, fuseau: str = "Europe/Paris") -> dict:
+    """Minutes d'enregistrement gardées par le standard et période couverte (du plus ancien à maintenant).
+    L'API Yeastar ne donne pas ce remplissage : on additionne les durées de la liste des enregistrements."""
+    secondes, fichiers, plus_ancien, complet = 0, 0, None, False
+    for page in range(1, PAGES_MESURE + 1):
+        rows = client.enregistrements(page)
+        for r in rows:
+            try:
+                secondes += float(r.get("duration") or 0)
+            except (TypeError, ValueError):
+                pass
+            fichiers += 1
+            u = str(r.get("uid") or "")
+            if u and (plus_ancien is None or u < plus_ancien):
+                plus_ancien = u
+        if len(rows) < 100:
+            complet = True
+            break
+    couverture = None
+    if plus_ancien:
+        try:
+            debut = datetime.strptime(plus_ancien[:14], "%Y%m%d%H%M%S")
+            maintenant = datetime.now(ZoneInfo(fuseau)).replace(tzinfo=None)
+            couverture = max(0.0, (maintenant - debut).total_seconds() / 3600)
+        except (ValueError, KeyError):
+            couverture = None
+    return {"minutes": round(secondes / 60), "fichiers": fichiers, "couverture_h": couverture, "complet": complet}
+
+
+def mesurer_standards() -> int:
+    """Une fois par heure : remplissage des standards dont une organisation analyse les conversations."""
+    import collecte
+    n = 0
+    with db.proprio() as c:
+        connexions = c.execute(
+            "select cx.*, (select h.fuseau from hotels h where h.transcription and (h.id = cx.hotel_id or h.id in "
+            "  (select hotel_id from postes where connexion_id = cx.id and valable_au is null "
+            "   union select hotel_id from numeros where connexion_id = cx.id)) limit 1) fuseau_hotel "
+            "from pbx_connexions cx where cx.archive_le is null and cx.connecte_le is not null "
+            "and cx.secret_chiffre is not null").fetchall()
+    for cx in connexions:
+        if not cx["fuseau_hotel"]:
+            continue                                   # aucune organisation n'analyse ses conversations
+        try:
+            m = mesurer(collecte.client(cx), cx["fuseau_hotel"])
+        except yeastar.ErreurYeastar as e:
+            log.info("Remplissage des enregistrements illisible (connexion %s) : %s", cx["id"], e)
+            continue
+        with db.proprio() as c:
+            c.execute("update pbx_connexions set enreg_minutes = %s, enreg_fichiers = %s, enreg_couverture_h = %s, "
+                      "enreg_maj_le = now() where id = %s",
+                      (m["minutes"], m["fichiers"], m["couverture_h"], cx["id"]))
+        n += 1
+    return n
 
 
 def consommation(hotel_id) -> dict:
     """Consommation du mois en cours pour un hôtel (page Réglages)."""
     with db.proprio() as c:
         r = c.execute("""select count(*) filter (where statut = 'traite') traites,
-                                count(*) filter (where statut in ('attendu', 'en_cours')) attente,
+                                count(*) filter (where statut in ('attendu', 'recupere', 'en_cours')) attente,
+                                count(*) filter (where statut = 'expire') expires,
                                 count(*) filter (where statut = 'absent') absents,
                                 count(*) filter (where statut = 'erreur' and essais >= %s) erreurs,
                                 coalesce(sum(secondes_audio) filter (where statut = 'traite'), 0) secondes,

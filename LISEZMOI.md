@@ -84,8 +84,19 @@ Réservé aux adresses de `JULIE_ADMINS` (réglées par `bash serveur/configurer
 
 Pour chaque appel décroché, Julie récupère l'enregistrement sur le PBX Yeastar, le transcrit (Whisper) puis en écrit
 une synthèse anonymisée avec ses sujets et ses langues (Mistral Small). Les deux modèles tournent chez Scaleway
-Generative APIs, à Paris. L'audio n'est jamais écrit sur disque (traité en mémoire puis oublié) et la transcription
-brute n'est pas gardée. Coût estimé : environ 0,3 centime par minute de conversation, plafonné par jour.
+Generative APIs, à Paris. La transcription brute n'est pas gardée. Coût estimé : environ 0,3 centime par minute de
+conversation, plafonné par jour.
+
+**Récupération et tampon.** Le standard Yeastar ne garde qu'un nombre limité de minutes d'enregistrement (500 min par
+exemple) ; plein, il efface les plus anciens. Toutes les 5 minutes, Julie télécharge les nouveaux enregistrements, sans
+tenir compte du plafond d'analyse, et les garde chiffrés (AES-256-GCM, clé dérivée de `JULIE_CHIFFREMENT`) dans la table
+privée `tampon_audio`, illisible par le site. L'analyse suit à son rythme ; l'audio est supprimé dès l'appel analysé,
+et au plus tard après `JULIE_TAMPON_HEURES` (48 h) s'il n'a pas pu l'être (plafond journalier) : l'appel passe alors en
+« non analysé ». Désactiver l'analyse supprime aussitôt l'audio en attente. `JULIE_TAMPON_MAX_MO` (5000) protège le
+serveur ; `JULIE_RECUP_PAR_TOUR` (300) appels récupérés par passage. L'API Yeastar P-Series ne permet pas de supprimer
+un enregistrement : Julie n'efface rien sur le standard. Une fois par heure, Julie additionne les durées des
+enregistrements gardés par le standard : la page Intégrations affiche ce remplissage face à la capacité saisie
+(500 min par défaut) et une alerte (cloche et e-mail, une fois par semaine) part au-delà de `JULIE_ENREG_ALERTE_PCT` (90 %).
 
 1. Console Scaleway > IAM > Clés API : créer une clé (droit `GenerativeApisFullAccess`) et copier la Secret Key.
 2. `bash serveur/deployer.sh` (nouvelle version), puis `bash serveur/configurer-ia.sh` : saisit la clé sans
@@ -99,7 +110,7 @@ Passer à un serveur auto-hébergé plus tard : mettre dans `/etc/julie/julie.en
 `JULIE_IA_SYNTHESE_MODELE` d'un serveur compatible OpenAI (faster-whisper-server, llama.cpp, vLLM).
 
 Tests (PostgreSQL local sur le port 5499) : `python tests/test_parcours.py` puis, chacun sur une base neuve,
-`python tests/test_transcriptions.py` et `python tests/test_collecte_complete.py`.
+`python tests/test_transcriptions.py`, `python tests/test_collecte_complete.py` et `python tests/test_tampon_audio.py`.
 
 ## Support et conservation des données
 

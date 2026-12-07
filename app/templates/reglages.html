@@ -41,15 +41,16 @@
   </div>
   <h2>Analyse des conversations</h2>
   <p class="discret">CallPlot récupère l'enregistrement de chaque appel décroché, le transcrit puis en écrit une synthèse
-    anonymisée (sans nom, numéro ni e-mail). L'audio n'est jamais conservé : il est traité en mémoire puis oublié, et la
-    transcription brute n'est pas gardée. Les pages Conversations et Analyse multilingue et la colonne Synthèse en dépendent.</p>
+    anonymisée (sans nom, numéro ni e-mail). L'audio n'est pas conservé : il est récupéré quelques minutes après l'appel,
+    gardé chiffré le temps de l'analyse (48 heures au plus, même quand le plafond journalier est atteint), transcrit en
+    mémoire puis supprimé, et la transcription brute n'est pas gardée. Les pages Conversations et Analyse multilingue et la colonne Synthèse en dépendent.</p>
   <p class="discret">Il faut que l'enregistrement des appels soit activé dans Yeastar pour les postes ou les numéros
     concernés (<a href="#enregistrement">guide pas à pas</a>). Seuls les appels passés après l'activation sont analysés ;
     pour des appels plus anciens, voir <a href="/h/{{ h.id }}/standard#passe">Analyser les conversations des appels passés</a> dans Intégrations. Les heures analysées sont décomptées de votre formule.</p>
   {% if not ia_active %}<div class="alerte ko">L'analyse n'est pas encore configurée sur le serveur (clé IA manquante) : vous pouvez l'activer, elle démarrera dès que la clé sera en place.</div>{% endif %}
   <label class="case"><input type="checkbox" name="transcription" value="1"{% if r.transcription %} checked{% endif %}> Analyser les conversations de cette organisation</label>
   {% if r.transcription or conso.traites or conso.attente or conso.analyses_ia %}
-  <p class="discret">Ce mois-ci : {{ conso.traites }} appel(s) analysé(s), {{ conso.minutes }} min d'audio, coût estimé {{ '%.2f' % conso.cout }} € HT{% if conso.attente %} · {{ conso.attente }} en attente{% endif %}{% if conso.analyses_ia %} · dont {{ '%.2f' % conso.cout_analyses }} € pour {{ conso.analyses_ia }} analyse(s) automatique(s){% endif %}{% if conso.absents %} · {{ conso.absents }} sans enregistrement sur le PBX{% endif %}{% if conso.erreurs %} · {{ conso.erreurs }} en échec{% endif %}.</p>
+  <p class="discret">Ce mois-ci : {{ conso.traites }} appel(s) analysé(s), {{ conso.minutes }} min d'audio, coût estimé {{ '%.2f' % conso.cout }} € HT{% if conso.attente %} · {{ conso.attente }} en attente{% endif %}{% if conso.analyses_ia %} · dont {{ '%.2f' % conso.cout_analyses }} € pour {{ conso.analyses_ia }} analyse(s) automatique(s){% endif %}{% if conso.absents %} · {{ conso.absents }} sans enregistrement sur le PBX{% endif %}{% if conso.erreurs %} · {{ conso.erreurs }} en échec{% endif %}{% if conso.expires %} · {{ conso.expires }} non analysé(s) à temps (plafond journalier), audio supprimé{% endif %}.</p>
   {% if conso.derniere_erreur %}<p class="discret">Dernière erreur : {{ conso.derniere_erreur }}</p>{% endif %}
   {% endif %}
   <div><button class="btn">Enregistrer les réglages</button></div>

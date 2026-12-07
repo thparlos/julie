@@ -8,8 +8,9 @@
     <td>{{ a.parcours }}{% if a.transfere %} <span class="badge neutre">transfert</span>{% endif %}</td><td>{{ duree(a.traitement_s or a.duree_s) }}</td>
     <td><span class="badge {{ {'Répondu':'ok','Sans réponse':'ko','Abandonné':'ko'}.get(a.statut, 'att') }}">{{ a.statut }}</span></td>
     <td class="discret">{% if a.resume %}{% if a.langue and a.langue != 'fr' %}<span class="badge neutre">{{ a.langue|upper }}</span> {% endif %}{{ a.resume }}
-      {% elif a.analyse in ('attendu', 'en_cours') %}analyse en cours
+      {% elif a.analyse in ('attendu', 'recupere', 'en_cours') %}analyse en cours
       {% elif a.analyse == 'absent' %}pas d'enregistrement
+      {% elif a.analyse == 'expire' %}non analysé (plafond journalier)
       {% elif a.analyse == 'erreur' %}analyse en échec
       {% else %}—{% endif %}</td></tr>
   {% else %}

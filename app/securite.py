@@ -8,6 +8,9 @@ from collections import defaultdict, deque
 from argon2 import PasswordHasher
 from argon2.exceptions import InvalidHashError, VerificationError
 from cryptography.fernet import Fernet
+from cryptography.hazmat.primitives import hashes
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 from itsdangerous import BadSignature, URLSafeTimedSerializer
 
 import config
@@ -76,6 +79,22 @@ def chiffrer(texte: str) -> bytes:
 
 def dechiffrer(donnee: bytes) -> str:
     return _fernet.decrypt(bytes(donnee)).decode()
+
+
+# Audio du tampon (audio.py) : AES-256-GCM avec une clé dérivée de JULIE_CHIFFREMENT, propre à cet usage.
+# Le contexte (appel, enregistrement) est authentifié : un contenu recopié sur une autre ligne ne se déchiffre pas.
+_cle_audio = HKDF(algorithm=hashes.SHA256(), length=32, salt=None,
+                  info=b"julie-tampon-audio").derive(config.CHIFFREMENT.encode())
+
+
+def chiffrer_audio(audio: bytes, contexte: str) -> bytes:
+    nonce = secrets.token_bytes(12)
+    return nonce + AESGCM(_cle_audio).encrypt(nonce, audio, contexte.encode())
+
+
+def dechiffrer_audio(donnee: bytes, contexte: str) -> bytes:
+    donnee = bytes(donnee)
+    return AESGCM(_cle_audio).decrypt(donnee[:12], donnee[12:], contexte.encode())
 
 
 def empreinte_numero(numero: str | None) -> str | None:

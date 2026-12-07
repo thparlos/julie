@@ -44,6 +44,11 @@ IA_ACTIVE = os.getenv("JULIE_IA", "1") == "1" and bool(IA_CLE or "api.scaleway.a
 IA_MAX_MINUTES_JOUR = int(os.getenv("JULIE_IA_MAX_MINUTES_JOUR", "600"))   # plafond de sécurité, tous hôtels
 IA_PAR_TOUR = int(os.getenv("JULIE_IA_PAR_TOUR", "40"))                  # appels traités par passage
 IA_CONVERSATION_MIN_S = int(os.getenv("JULIE_IA_CONVERSATION_MIN_S", "5"))
+# Tampon des enregistrements (audio.py) : récupérés dès l'appel terminé, analysés ensuite à leur rythme.
+TAMPON_HEURES = int(os.getenv("JULIE_TAMPON_HEURES", "48"))          # au-delà, l'audio non analysé est supprimé
+TAMPON_MAX_MO = int(os.getenv("JULIE_TAMPON_MAX_MO", "5000"))        # place maximale du tampon en base
+RECUP_PAR_TOUR = int(os.getenv("JULIE_RECUP_PAR_TOUR", "300"))       # appels récupérés par passage (5 min)
+ENREG_ALERTE_PCT = int(os.getenv("JULIE_ENREG_ALERTE_PCT", "90"))    # alerte quand le standard est plein à 90 %
 # Prix servant à estimer la facture affichée dans les réglages (HT, Scaleway, décembre 2026)
 IA_PRIX_MINUTE = float(os.getenv("JULIE_IA_PRIX_MINUTE", "0.003"))
 IA_PRIX_MTOK_ENTREE = float(os.getenv("JULIE_IA_PRIX_MTOK_ENTREE", "0.15"))
