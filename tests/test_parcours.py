@@ -47,36 +47,44 @@ with TestClient(main.app) as app:
                                         "type_espace": "hotel", "nom_espace": "Ki Space", "siret": "73282932000074"}, follow_redirects=False)
     ok(r.status_code == 303 and r.headers["location"] == "/verifier-email", "inscription hôtel → page « Vérifiez votre e-mail »")
     with db.proprio() as c: hid = str(c.execute("select id from hotels where nom='Ki Space'").fetchone()["id"])
-    # 1b. Vérification de l'adresse obligatoire : tout est bloqué tant que le lien n'est pas cliqué
-    m1 = mails[-1]; ok(m1[0] == "claire@hotel.test" and "48 heures" in m1[2] and "/lien/" in m1[2] and "essai gratuit de 14 jours commencera" in m1[2], "e-mail de vérification (48 h, essai)")
-    r = dir_.get("/verifier-email"); ok("claire@hotel.test" in r.text and "Renvoyer" in r.text and "Changer d'adresse" in r.text and "Se déconnecter" in r.text, "page Vérifiez votre e-mail")
+    # 1b. Vérification de l'adresse obligatoire : tout est bloqué tant que le code à 8 chiffres n'est pas saisi
+    code_de = lambda m: re.search(r"^(\d{8})$", m[2], re.M).group(1)
+    def vieillir(email):   # code envoyé il y a 2 minutes : un nouveau renvoi est permis
+        with db.proprio() as c:
+            c.execute("update codes_verification v set cree_le = now() - interval '2 minutes' from utilisateurs u where u.id = v.utilisateur_id and u.email = %s", (email,))
+    m1 = mails[-1]; ok(m1[0] == "claire@hotel.test" and "1 heure" in m1[2] and "/lien/" not in m1[2] and code_de(m1) in m1[1] and "essai gratuit de 14 jours commencera" in m1[2], "e-mail de vérification : code à 8 chiffres, sans lien (1 h, essai)")
+    r = dir_.get("/verifier-email"); ok("claire@hotel.test" in r.text and "Recevoir un nouveau code" in r.text and 'name="code"' in r.text and "Changer d'adresse" in r.text and "Se déconnecter" in r.text, "page Vérifiez votre e-mail : saisie du code")
     for u in ("/", f"/h/{hid}", f"/h/{hid}/integration", "/compte", "/notifications", "/support/demandes", "/espaces"):
         ok(dir_.get(u, follow_redirects=False).headers.get("location") == "/verifier-email", f"bloqué avant vérification : {u}")
     n = len(mails); r = dir_.post(f"/h/{hid}/inviter-prestataire", data={"email": "x@y.test"}, follow_redirects=False)
     ok(r.headers["location"] == "/verifier-email" and len(mails) == n, "invitation impossible avant vérification")
     ok("Confirmez d'abord votre adresse" in dir_.get("/support").text, "support : formulaire remplacé par l'aide à la confirmation")
     r = dir_.post("/verifier-email/renvoyer"); ok("e-mail vient déjà de partir" in r.text and len(mails) == n, "renvoi limité : une minute d'attente")
+    vieillir("claire@hotel.test")
     with db.proprio() as c:
-        c.execute("update jetons_connexion j set expire_le = now() + interval '47 hours' from utilisateurs u where u.id = j.utilisateur_id and u.email = 'claire@hotel.test' and j.usage = 'verification'")
         c.execute("update hotels set essai_fin = now() + interval '3 days' where id = %s", (hid,))   # inscription ancienne : l'essai doit repartir à la vérification
-    r = dir_.post("/verifier-email/renvoyer"); ok("Un nouvel e-mail" in r.text and len(mails) == n + 1, "e-mail renvoyé")
-    ancien = re.search(r"/lien/\S+", m1[2]).group(0)
-    ok(TestClient(main.app).get(ancien, follow_redirects=False).status_code == 400, "l'ancien lien ne sert plus après un renvoi")
-    with db.proprio() as c:
-        c.execute("update jetons_connexion j set expire_le = now() + interval '47 hours' from utilisateurs u where u.id = j.utilisateur_id and u.email = 'claire@hotel.test' and j.usage = 'verification'")
+    r = dir_.post("/verifier-email/renvoyer"); ok("Un nouveau code" in r.text and len(mails) == n + 1, "code renvoyé")
+    r = dir_.post("/verifier-email/code", data={"code": code_de(m1)}); ok("Code incorrect" in r.text and "4 essais" in r.text, "l'ancien code ne sert plus après un renvoi")
+    vieillir("claire@hotel.test")
     ok("est déjà l" in dir_.post("/verifier-email/changer", data={"email": "claire@hotel.test"}).text, "changer d'adresse : même adresse refusée")
     r = dir_.post("/verifier-email/changer", data={"email": "claire.typo@hotel.test"})
-    ok("claire.typo@hotel.test" in r.text and mails[-1][0] == "claire.typo@hotel.test", "changer d'adresse : lien envoyé à la nouvelle adresse")
-    with db.proprio() as c:
-        c.execute("update jetons_connexion j set expire_le = now() + interval '47 hours' from utilisateurs u where u.id = j.utilisateur_id and u.email = 'claire.typo@hotel.test' and j.usage = 'verification'")
+    ok("claire.typo@hotel.test" in r.text and mails[-1][0] == "claire.typo@hotel.test", "changer d'adresse : code envoyé à la nouvelle adresse")
+    vieillir("claire.typo@hotel.test")
     dir_.post("/verifier-email/changer", data={"email": "claire@hotel.test"})
-    lv = re.search(r"/lien/\S+", mails[-1][2]).group(0); ok(mails[-1][0] == "claire@hotel.test", "retour à la bonne adresse")
+    cv = code_de(mails[-1]); ok(mails[-1][0] == "claire@hotel.test", "retour à la bonne adresse")
+    faux = f"{(int(cv) + 1) % 10**8:08d}"
+    r = dir_.post("/verifier-email/code", data={"code": faux}); ok("Il vous reste 4 essais" in r.text, "code faux : essais restants affichés")
     with db.proprio() as c:
-        c.execute("update jetons_connexion set expire_le = now() - interval '1 minute' where utilisateur_id = (select id from utilisateurs where email = 'claire@hotel.test') and usage = 'verification' and utilise_le is null")
-    r = dir_.get(lv, follow_redirects=False); ok(r.status_code == 400 and "/verifier-email" in r.text, "lien expiré : renvoi proposé")
+        c.execute("update codes_verification set expire_le = now() - interval '1 minute' where utilisateur_id = (select id from utilisateurs where email = 'claire@hotel.test')")
+    r = dir_.post("/verifier-email/code", data={"code": cv}); ok("expiré" in r.text and "Recevoir un nouveau code" in r.text, "code expiré : renvoi proposé")
     with db.proprio() as c:
-        c.execute("update jetons_connexion set expire_le = now() + interval '48 hours' where utilisateur_id = (select id from utilisateurs where email = 'claire@hotel.test') and usage = 'verification' and utilise_le is null")
-    r = dir_.get(lv); ok(str(r.url).endswith(f"/h/{hid}") and "pas encore connecté" in r.text, "lien de vérification → tableau de bord")
+        c.execute("update codes_verification set expire_le = now() + interval '1 hour', tentatives = 4 where utilisateur_id = (select id from utilisateurs where email = 'claire@hotel.test')")
+    r = dir_.post("/verifier-email/code", data={"code": faux}); ok("ne fonctionne plus" in r.text, "5e essai faux : code bloqué")
+    r = dir_.post("/verifier-email/code", data={"code": cv}); ok("Trop d" in r.text, "code bon refusé après 5 essais faux")
+    vieillir("claire@hotel.test"); dir_.post("/verifier-email/renvoyer"); cv = code_de(mails[-1])
+    r = dir_.post("/verifier-email/code", data={"code": f" {cv[:4]} {cv[4:]} "}); ok(str(r.url).endswith(f"/h/{hid}") and "pas encore connecté" in r.text, "bon code (espaces tolérés) → tableau de bord de l'organisation")
+    with db.proprio() as c:
+        ok(not c.execute("select 1 from codes_verification v join utilisateurs u on u.id = v.utilisateur_id where u.email = 'claire@hotel.test'").fetchone(), "code effacé après confirmation")
     with db.proprio() as c:
         h0 = c.execute("select essai_fin > now() + interval '13 days' ok from hotels where id = %s", (hid,)).fetchone()
         ok(h0["ok"], "l'essai de 14 jours démarre à la vérification")
@@ -314,7 +322,7 @@ with TestClient(main.app) as app:
                                            "nom_espace": "Cabinet Martin", "type_activite": "comptabilite", "siret": "443 061 841 00047"}, follow_redirects=False)
     ok(r.status_code == 303 and r.headers["location"] == "/verifier-email", "inscription d'un cabinet comptable")
     ok("essai gratuit de 14 jours" in mails[-1][2] and "CallPlot" in mails[-1][1], "e-mail de bienvenue CallPlot avec l'essai")
-    r = anonyme.get(re.search(r"/lien/\S+", mails[-1][2]).group(0), follow_redirects=False)
+    r = anonyme.post("/verifier-email/code", data={"code": code_de(mails[-1])}, follow_redirects=False)
     hc = r.headers["location"].split("/")[2]; ok(r.headers["location"].startswith("/h/"), "cabinet : adresse vérifiée")
     r = anonyme.get(f"/h/{hc}"); ok("Essai gratuit · J-14" in r.text and "pas encore connecté" in r.text, "badge d'essai dans l'en-tête")
     with db.proprio() as c:
@@ -689,7 +697,7 @@ with TestClient(main.app) as app:
     with db.proprio() as c: nid = c.execute("select id from utilisateurs where email = 'nouveau@inscrit.test'").fetchone()["id"]
     ok("nouveau@inscrit.test" in pre.get("/admin").text, "tableau de bord : comptes non vérifiés")
     n0 = len(mails); r = pre.post(f"/admin/utilisateurs/{nid}/verification", data={"retour": "/admin"})
-    ok("renvoyé à nouveau@inscrit.test" in r.text and mails[-1][0] == "nouveau@inscrit.test" and "48 heures" in mails[-1][2], "renvoi de l'e-mail de vérification")
+    ok("renvoyé à nouveau@inscrit.test" in r.text and mails[-1][0] == "nouveau@inscrit.test" and code_de(mails[-1]), "renvoi de l'e-mail de vérification")
     r = pre.get("/admin/journal")
     ok(all(x in r.text for x in ("Essai prolongé", "Formule activée", "Compte suspendu", "Compte réactivé", "E-mail de vérification renvoyé", "Données supprimées (90 jours)", "Usage abusif")), "journal : actions et suppressions automatiques")
     with db.proprio() as c: nj = c.execute("select count(*) n from journal_admin where par_email = 'marc@presta.test'").fetchone()["n"]

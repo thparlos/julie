@@ -6,10 +6,16 @@
   <h1 style="font-size:24px">Vérifiez votre adresse e-mail</h1>
   {% if erreur %}<div class="alerte ko">{{ erreur }}</div>{% endif %}
   {% if info %}<div class="alerte ok">{{ info }}</div>{% endif %}
-  <p>Nous avons envoyé un lien de confirmation à <strong>{{ moi.email }}</strong>.</p>
-  <p class="discret">Cliquez sur ce lien pour accéder à CallPlot. Il est valable 48 heures. Pensez à regarder dans les courriers indésirables.
+  <p>Nous avons envoyé un code à 8 chiffres à <strong>{{ moi.email }}</strong>.</p>
+  <form method="post" action="/verifier-email/code" class="ligne" style="margin:4px 0 8px">
+    <input name="code" value="{{ code or '' }}" required class="pousse" inputmode="numeric" autocomplete="one-time-code"
+      maxlength="12" placeholder="12345678" aria-label="Code à 8 chiffres" autofocus
+      style="font-size:22px;letter-spacing:4px;text-align:center">
+    <button class="btn">Valider</button>
+  </form>
+  <p class="discret">Le code est valable 1 heure. Pensez à regarder dans les courriers indésirables.
     Votre essai gratuit commence au moment où vous confirmez votre adresse.</p>
-  <form method="post" action="/verifier-email/renvoyer"><button class="btn">Renvoyer l'e-mail</button></form>
+  <form method="post" action="/verifier-email/renvoyer"><button class="btn2">Recevoir un nouveau code</button></form>
   <details style="margin-top:6px">
     <summary class="discret" style="cursor:pointer">Ce n'est pas la bonne adresse ? Changer d'adresse</summary>
     <form method="post" action="/verifier-email/changer" class="ligne" style="margin-top:10px">
