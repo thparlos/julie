@@ -8,7 +8,7 @@ Pour chaque connexion, toutes les JULIE_COLLECTE_INTERVALLE secondes :
        attribué à un hôtel. Sinon l'appel est ignoré et rien n'est enregistré ;
   3. enregistre l'appel et ses étapes, sans numéro appelant en clair (empreinte HMAC).
 Après chaque tour, audio.passage() analyse les conversations des hôtels qui l'ont activé
-(enregistrement en mémoire → transcription → synthèse anonymisée ; l'audio n'est jamais écrit sur disque).
+(enregistrement → tampon chiffré 48 h au plus → transcription en mémoire → synthèse anonymisée).
 """
 import logging
 import re
@@ -388,8 +388,9 @@ def boucle(arret: threading.Event):
             import audio
             r = audio.passage()
             if any(r.values()):
-                log.info("Analyse des conversations : %s traitée(s), %s sans enregistrement, %s en échec",
-                         r["traites"], r["absents"], r["erreurs"])
+                log.info("Analyse des conversations : %s récupérée(s), %s traitée(s), %s sans enregistrement, "
+                         "%s en échec, %s abandonnée(s)", r["recuperes"], r["traites"], r["absents"], r["erreurs"],
+                         r["expires"])
         except Exception:                                # noqa: BLE001
             log.exception("Analyse des conversations en échec")
         try:
@@ -412,6 +413,11 @@ def boucle(arret: threading.Event):
                 calendrier.mettre_a_jour()            # vacances scolaires et jours fériés, relus chaque semaine
             except Exception:                                # noqa: BLE001
                 log.exception("Calendrier des vacances en échec")
+            try:
+                import audio
+                audio.mesurer_standards()             # remplissage des enregistrements sur chaque standard
+            except Exception:                                # noqa: BLE001
+                log.exception("Mesure du remplissage des enregistrements en échec")
             try:
                 import surveillance
                 r = surveillance.passage()

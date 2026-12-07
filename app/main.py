@@ -1979,7 +1979,24 @@ def standard(request: Request, hid: str, envoye: int = 0, test: int = 0, info: s
         rech["jauge"] = jauge_recherche(rech)
     return page(request, "standard.html", moi=moi, **ctx, cx=cx, envoye=envoye, sante=sante, controles=controles,
                 info=info, erreur=erreur, rech=rech, systemes=systemes_hotel(hid), hist=hist, HIST_CHOIX=historique.CHOIX,
-                conso=audio.consommation(hid) if sante else None, menu="standard", rap=rap)
+                conso=audio.consommation(hid) if sante else None, menu="standard", rap=rap,
+                alerte_pct=config.ENREG_ALERTE_PCT, tampon_h=config.TAMPON_HEURES)
+
+
+@app.post("/h/{hid}/integrations/capacite-enregistrement")
+def capacite_enregistrement(request: Request, hid: str, minutes: int = Form(...)):
+    """Capacité d'enregistrement du standard (en minutes), pour l'alerte de remplissage."""
+    moi = connecte(request)
+    contexte_hotel(moi, hid)
+    exiger(moi, hid, "administration")
+    if not 0 <= minutes <= 1_000_000:
+        raise HTTPException(400, "Capacité invalide.")
+    with db.proprio() as c:
+        cx = connexion_de_l_hotel(c, hid)
+        if not cx or str(cx["hotel_id"]) != str(hid):
+            raise HTTPException(403, "Ce standard est géré par votre prestataire.")
+        c.execute("update pbx_connexions set enreg_quota_min = %s where id = %s", (minutes, cx["id"]))
+    raise Redirection(f"/h/{hid}/standard?info=" + quote("Capacité d'enregistrement enregistrée.") + "#remplissage")
 
 
 @app.post("/h/{hid}/integrations/prevenir")
