@@ -271,9 +271,16 @@ with TestClient(main.app) as app:
     ok("Presta SAS" in dir_.get(f"/h/{hid}/membres").text, "membres : entreprise listée")
     dir_.post(f"/h/{hid}/acces/{pid}", data={})
     ok(pre.get(f"/h/{hid}/integration").status_code == 403, "accès retiré par la directrice")
-    TestClient(main.app).post("/lien-magique", data={"email": "claire@hotel.test"})
-    lm = re.search(r"/lien/\S+", mails[-1][2]).group(0); t = TestClient(main.app)
-    ok(t.get(lm, follow_redirects=False).status_code == 303 and t.get(lm, follow_redirects=False).status_code == 400, "lien magique à usage unique")
+    t = TestClient(main.app); r = t.post("/lien-magique", data={"email": "Claire@hotel.test", "suite": f"/h/{hid}"})
+    cm = code_de(mails[-1]); ok("Saisissez votre code" in r.text and "/lien/" not in mails[-1][2] and cm in mails[-1][1] and "15 minutes" in mails[-1][2], "connexion sans mot de passe : code à 8 chiffres, sans lien")
+    r = t.post("/lien-magique", data={"email": "claire@hotel.test"}); ok("Patientez une minute" in r.text and code_de(mails[-1]) == cm, "code de connexion : un envoi par minute")
+    r = t.post("/connexion/code", data={"email": "claire@hotel.test", "code": f"{(int(cm) + 1) % 10**8:08d}"}); ok("Il vous reste 4 essais" in r.text, "code de connexion faux refusé")
+    with db.proprio() as c:
+        ok(not main.securite.code_correct(c.execute("select id from utilisateurs where email = 'claire@hotel.test'").fetchone()["id"], cm,
+                                          main.securite.empreinte_code("x", cm, "connexion")), "empreinte liée au compte")
+    r = t.post("/connexion/code", data={"email": "claire@hotel.test", "code": cm, "suite": f"/h/{hid}"}, follow_redirects=False)
+    ok(r.status_code == 303 and r.headers["location"] == f"/h/{hid}" and t.get("/compte").status_code == 200, "bon code de connexion → connecté")
+    ok("Aucun code en cours" in TestClient(main.app).post("/connexion/code", data={"email": "claire@hotel.test", "code": cm}).text, "code de connexion à usage unique")
     # 8b. Mot de passe oublié : lien à usage unique, refusé par /lien, l'ancien mot de passe ne marche plus
     n = len(mails); TestClient(main.app).post("/mot-de-passe-oublie", data={"email": "inconnu@nulle.part"})
     ok(len(mails) == n, "mot de passe oublié : rien n'est envoyé à une adresse inconnue")
@@ -693,7 +700,7 @@ with TestClient(main.app) as app:
     ok(anonyme.get(f"/h/{hc}/export").status_code == 200, "compte suspendu : export possible")
     pre.post(f"/admin/organisations/{hc}/action", data={"action": "reactiver", "confirmer": "oui"})
     ok(anonyme.get(f"/h/{hc}", follow_redirects=False).status_code == 200, "compte réactivé")
-    TestClient(main.app).post("/lien-magique", data={"email": "nouveau@inscrit.test"})
+    r = TestClient(main.app).post("/lien-magique", data={"email": "nouveau@inscrit.test"}); ok("Saisissez votre code" in r.text, "code de connexion pour une adresse sans compte")
     with db.proprio() as c: nid = c.execute("select id from utilisateurs where email = 'nouveau@inscrit.test'").fetchone()["id"]
     ok("nouveau@inscrit.test" in pre.get("/admin").text, "tableau de bord : comptes non vérifiés")
     n0 = len(mails); r = pre.post(f"/admin/utilisateurs/{nid}/verification", data={"retour": "/admin"})

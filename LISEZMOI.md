@@ -7,7 +7,7 @@ Déploiement sur le serveur Scaleway (en root) :
 2. `bash serveur/configurer.sh` (une seule fois : mots de passe de la base et clés, saisis sans affichage)
 3. `bash serveur/deployer.sh` (à chaque nouvelle version)
 
-Fonctionnalités : comptes (mot de passe ou lien magique), espaces hôtel et prestataire, rôles par hôtel
+Fonctionnalités : comptes (mot de passe ou code de connexion à 8 chiffres reçu par e-mail, valable 15 minutes), espaces hôtel et prestataire, rôles par hôtel
 (Administration, Consultation, Intégration), invitations dans les deux sens, intégration Yeastar en 4 étapes
 (PBX propre ou mutualisé, choix des numéros et postes), collecte toutes les 5 minutes, liste des appels
 et 4 chiffres clés. Les numéros appelants ne sont jamais stockés en clair.

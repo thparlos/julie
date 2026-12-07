@@ -1,0 +1,27 @@
+{% extends "base.html" %}
+{% block titre %}Code de connexion{% endblock %}
+{% block corps %}
+<div class="etroit"><div class="carte">
+  <div style="font-size:34px;line-height:1" aria-hidden="true">✉️</div>
+  <h1 style="font-size:24px">Saisissez votre code de connexion</h1>
+  {% if erreur %}<div class="alerte ko">{{ erreur }}</div>{% endif %}
+  {% if info %}<div class="alerte ok">{{ info }}</div>{% endif %}
+  <p>Code à 8 chiffres envoyé à <strong>{{ email }}</strong>.</p>
+  <form method="post" action="/connexion/code" class="ligne" style="margin:4px 0 8px">
+    <input type="hidden" name="email" value="{{ email }}">
+    <input type="hidden" name="suite" value="{{ suite }}">
+    <input name="code" value="{{ code or '' }}" required class="pousse" inputmode="numeric" autocomplete="one-time-code"
+      maxlength="12" placeholder="12345678" aria-label="Code à 8 chiffres" autofocus
+      style="font-size:22px;letter-spacing:4px;text-align:center">
+    <button class="btn">Se connecter</button>
+  </form>
+  <p class="discret">Le code est valable 15 minutes. Pensez à regarder dans les courriers indésirables.</p>
+  <div class="ligne">
+    <form method="post" action="/lien-magique">
+      <input type="hidden" name="email" value="{{ email }}"><input type="hidden" name="suite" value="{{ suite }}">
+      <button class="btn2">Recevoir un nouveau code</button>
+    </form>
+    <span class="pousse"></span><a class="discret" href="/connexion?suite={{ suite|urlencode }}">Autre adresse ou mot de passe</a>
+  </div>
+</div></div>
+{% endblock %}

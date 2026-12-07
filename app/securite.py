@@ -60,13 +60,14 @@ def nouveau_code() -> str:
     return f"{secrets.randbelow(10**8):08d}"
 
 
-def empreinte_code(uid, code: str) -> str:
-    """Empreinte du code liée au compte (HMAC avec la clé du serveur) : la base seule ne permet pas de le retrouver."""
-    return hmac.new(config.HMAC.encode(), f"code|{uid}|{code}".encode(), hashlib.sha256).hexdigest()
+def empreinte_code(uid, code: str, usage: str = "verification") -> str:
+    """Empreinte du code liée au compte et à son usage (HMAC avec la clé du serveur) : la base seule ne permet
+    pas de le retrouver, et un code de confirmation ne sert pas à se connecter (ni l'inverse)."""
+    return hmac.new(config.HMAC.encode(), f"code|{usage}|{uid}|{code}".encode(), hashlib.sha256).hexdigest()
 
 
-def code_correct(uid, code: str, empreinte: str) -> bool:
-    return hmac.compare_digest(empreinte_code(uid, code), empreinte)
+def code_correct(uid, code: str, empreinte: str, usage: str = "verification") -> bool:
+    return hmac.compare_digest(empreinte_code(uid, code, usage), empreinte)
 
 
 def chiffrer(texte: str) -> bytes:
