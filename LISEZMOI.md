@@ -49,6 +49,25 @@ Sécurité (`app/demandes_email.py`, table `demandes_email`) :
 - `JULIE_RAPPORT_COPIE` : `tous` (par défaut), `membres` (seulement les membres de l'organisation) ou `admin`
   (externes seulement si l'expéditeur a le rôle Administration).
 
+## Assistant (bulle en bas à droite)
+
+Sur toutes les pages d'une organisation, une bulle ouvre l'assistant CallPlot. La personne écrit ce qu'elle veut
+(« un CR envoyé par mail tous les lundis avec les conversations », « combien d'appels manqués cette semaine ? »,
+« inviter un collègue ») et l'assistant :
+- **agit** après confirmation : programmer un envoi automatique (fréquence, jour, heure, destinataires, compte rendu
+  complet ou analyse personnalisée, téléphones), mettre en pause, reprendre ou supprimer un envoi, lancer une
+  Nouvelle analyse, générer et envoyer un compte rendu tout de suite. Chaque action s'affiche dans une carte avec
+  « Confirmer » : rien n'est enregistré avant le clic. La proposition est signée, liée à la personne et à
+  l'organisation, valable 1 h et utilisable une fois ; les droits sont revérifiés à la confirmation ;
+- **répond** avec les chiffres clés (7 derniers jours, aujourd'hui, 30 jours) ;
+- **emmène** sur la bonne page (bouton), en ne proposant que les pages permises par les rôles de la personne.
+
+Code : `app/assistant.py` (outils et règles), routes `/h/<id>/assistant` et `/h/<id>/assistant/confirmer` dans
+`main.py`, `app/static/assistant.js`. Même modèle que les analyses (Scaleway, `JULIE_IA_SYNTHESE_MODELE`) avec appels
+d'outils ; il ne voit ni audio, ni transcription, ni numéro. Sans clé IA ou si le service ne répond pas, un lecteur
+simple reconnaît les envois programmés et les pages courantes. 40 messages par personne et par 10 minutes.
+Tests : `python tests/test_assistant.py` (après `test_parcours.py`, même base).
+
 ## Historique des appels et aides
 
 À la connexion, CallPlot récupère les 30 derniers jours. Depuis l'étape « Téléphones » de l'intégration ou la page Intégrations, on peut remonter jusqu'à 3, 6, 12 ou 24 mois : l'import se fait en arrière-plan, des appels les plus récents aux plus anciens (les statistiques récentes sont là en quelques minutes), et un e-mail prévient quand il est terminé, par lots (`JULIE_IMPORT_SECONDES`, 120 s par tour ; `JULIE_IMPORT_PAUSE_S`, 0,5 s entre deux pages), avec une barre de progression. Pour un standard mutualisé, seuls les appels des numéros et postes de l'organisation sont importés. Les anciens appels ne sont jamais transcrits automatiquement : Réglages → « Analyser des appels passés » (7, 30 ou 90 jours) affiche une estimation des heures avant confirmation. Si l'analyse est activée mais que les enregistrements n'arrivent pas, une alerte et une notification (client et prestataire) renvoient au guide pas à pas d'activation de l'enregistrement dans Yeastar.
