@@ -17,12 +17,13 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 from urllib.parse import quote
 
-from fastapi import FastAPI, Form, HTTPException, Query, Request
+from fastapi import Body, FastAPI, Form, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
 import abonnement
+import assistant
 import audio
 import collecte
 import comptes_rendus as cr
@@ -78,7 +79,7 @@ def _version_statique() -> str:
     """Empreinte des fichiers CSS/JS : leur adresse change à chaque version, le navigateur ne garde pas l'ancienne."""
     import hashlib
     h = hashlib.sha1()
-    for f in ("style.css", "tableau.js"):
+    for f in ("style.css", "tableau.js", "assistant.js"):
         h.update((ICI / "static" / f).read_bytes())
     return h.hexdigest()[:10]
 
@@ -1144,18 +1145,13 @@ async def programmer_compte_rendu(request: Request, hid: str):
         except ValueError:
             raise Redirection(retour + quote("Choisissez la date et l'heure de l'envoi."))
         heure, minute = date_unique.hour, date_unique.minute
-    couverture = str(f.get("couverture") or "auto")
-    couverture = couverture if couverture in cr.COUVERTURES else "auto"
-    nom = str(f.get("nom") or "").strip()[:80] or ("Compte rendu complet" if modele == "complet" else "Analyse personnalisée")
-    prochain = cr.prochaine_echeance(frequence, fuseau, None, jour, heure, minute, date_unique).replace(tzinfo=ZoneInfo(fuseau))
     with db.proprio() as c:
-        c.execute("insert into comptes_rendus_programmes (hotel_id, nom, frequence, destinataires, cree_par, prochain, "
-                  "modele, demande, jour, heure, minute, couverture, cibles) "
-                  "values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
-                  (hid, nom, frequence, dest, moi["id"], prochain, modele, demande, jour, heure, minute, couverture, cibles))
+        p = cr.creer_programme(c, hid, moi["id"], fuseau, frequence=frequence, destinataires=dest, modele=modele,
+                               demande=demande, nom=str(f.get("nom") or ""), jour=jour, heure=heure, minute=minute,
+                               couverture=str(f.get("couverture") or "auto"), cibles=cibles, date_unique=date_unique)
+    prochain = p["prochain"].astimezone(ZoneInfo(fuseau))
     raise Redirection(f"/h/{hid}/rapports/automatiques?info=" + quote(
-        f"« {nom} » programmé : premier envoi le {prochain:%d/%m/%Y} à {prochain.hour} h"
-        + (f"{prochain:%M}" if prochain.minute else "") + "."))
+        f"« {p['nom']} » programmé : premier envoi le {cr.libelle_prochain(prochain)}."))
 
 
 @app.post("/h/{hid}/comptes-rendus/programmes/{pid}/{action}")
@@ -1328,6 +1324,126 @@ async def envoyer_document(request: Request, hid: str, did: int):
     if ko:
         raise Redirection(f"{retour}{sep}erreur=" + quote(f"Envoi en échec pour {', '.join(ko)} : {statuts[ko[0]]}"))
     raise Redirection(f"{retour}{sep}info=" + quote(f"Envoyé par e-mail à {', '.join(dest)}."))
+
+
+# ----------------------------------------------------------------- assistant (bulle en bas à droite)
+limiteur_assistant = securite.Limiteur(40, 10 * 60)
+
+
+def _contexte_assistant(request, hid):
+    """Personne et organisation pour l'assistant ; erreurs rendues en JSON plutôt qu'en page."""
+    moi = utilisateur(request)
+    if not moi or not moi["email_verifie_le"]:
+        raise HTTPException(401, "Connectez-vous pour utiliser l'assistant.")
+    try:
+        ctx = contexte_hotel(moi, hid)
+    except Redirection:
+        return moi, None
+    return moi, ctx
+
+
+def _env_assistant(moi, ctx, hid) -> dict:
+    roles = list(ctx["roles"])
+    with db.proprio() as c:
+        telephones = services_hotel(c, hid)
+        programmes = c.execute("select * from comptes_rendus_programmes where hotel_id = %s order by cree_le",
+                               (hid,)).fetchall() if "consultation" in roles else []
+
+    def chiffres(periode):
+        k = indicateurs.chiffres(moi["id"], hid, periode)
+        return {"periode": k["libelle"], "appels_recus": k["entrants"], "taux_decroche_pct": k["taux"],
+                "appels_manques": k["manques"], "conversation_moyenne": indicateurs.duree(k["conv_moy"]),
+                "par_telephone": [{"nom": x["nom"], "appels": x["appels"], "decroches": x["decroches"]}
+                                  for x in k["par_service"][:20]]}
+    return {"uid": moi["id"], "hid": hid, "email": moi["email"], "nom": moi["nom"], "roles": roles,
+            "organisation": ctx["h"]["nom"], "fuseau": ctx["h"].get("fuseau") or "Europe/Paris",
+            "telephones": telephones, "programmes": programmes, "chiffres": chiffres}
+
+
+@app.post("/h/{hid}/assistant")
+def assistant_message(request: Request, hid: str, corps: dict = Body(...)):
+    moi, ctx = _contexte_assistant(request, hid)
+    if not ctx:
+        return JSONResponse({"texte": "L'accès à cette organisation est suspendu : seuls l'abonnement, l'export et le "
+                                      "support restent ouverts.", "liens": [{"titre": "Support", "url": "/support"}],
+                             "propositions": []})
+    if not limiteur_assistant.autorise(str(moi["id"])):
+        return JSONResponse({"texte": "Beaucoup de messages en peu de temps : réessayez dans quelques minutes.",
+                             "liens": [], "propositions": []}, status_code=429)
+    rep = assistant.repondre(corps.get("messages") or [], _env_assistant(moi, ctx, hid))
+    if rep.get("cout"):
+        log.info("Assistant : organisation %s, coût IA %.5f €", hid, rep["cout"])
+    return JSONResponse({k: rep[k] for k in ("texte", "liens", "propositions")})
+
+
+@app.post("/h/{hid}/assistant/confirmer")
+def assistant_confirmer(request: Request, hid: str, corps: dict = Body(...)):
+    moi, ctx = _contexte_assistant(request, hid)
+    if not ctx or "consultation" not in ctx["roles"]:
+        return JSONResponse({"ok": False, "texte": "Cette action demande le rôle Consultation sur une organisation active."},
+                            status_code=403)
+    try:
+        d = assistant.lire_proposition(str(corps.get("jeton") or ""), moi["id"], hid)
+    except ValueError as e:
+        return JSONResponse({"ok": False, "texte": str(e)}, status_code=400)
+    a, p = d["a"], d["p"]
+    fuseau = ctx["h"].get("fuseau") or "Europe/Paris"
+    with db.proprio() as c:
+        connus = set(services_hotel(c, hid))
+    cibles = [x for x in p.get("cibles") or [] if x in connus]
+    dest = cr.adresses(" ".join(p.get("destinataires") or []))
+    automatiques = {"titre": "Analyses automatiques", "url": f"/h/{hid}/rapports/automatiques"}
+    if a == "programmer_envoi":
+        if not dest:
+            return JSONResponse({"ok": False, "texte": "Aucune adresse e-mail valide."}, status_code=400)
+        date_unique = datetime.fromisoformat(p["date_unique"]) if p.get("date_unique") else None
+        with db.proprio() as c:
+            prog = cr.creer_programme(c, hid, moi["id"], fuseau, frequence=p["frequence"], destinataires=dest,
+                                      modele=p["modele"], demande=p.get("demande"), nom=p.get("nom") or "", jour=p.get("jour"),
+                                      heure=p["heure"], minute=p["minute"], couverture=p.get("couverture") or "auto",
+                                      cibles=cibles, date_unique=date_unique)
+        prochain = prog["prochain"].astimezone(ZoneInfo(fuseau))
+        return JSONResponse({"ok": True, "texte": f"C'est fait : « {prog['nom']} » est programmé ({cr.libelle_programme(prog)}). "
+                             f"Premier envoi le {cr.libelle_prochain(prochain)} à {', '.join(dest)}.", "lien": automatiques})
+    if a == "modifier_envoi":
+        with db.proprio() as c:
+            if p["action"] == "supprimer":
+                n = c.execute("delete from comptes_rendus_programmes where id = %s and hotel_id = %s", (p["id"], hid)).rowcount
+                texte = "Envoi automatique supprimé. Les comptes rendus déjà générés restent disponibles."
+            else:
+                n = c.execute("update comptes_rendus_programmes set actif = %s where id = %s and hotel_id = %s",
+                              (p["action"] == "reprendre", p["id"], hid)).rowcount
+                texte = "Envoi automatique repris." if p["action"] == "reprendre" else "Envoi automatique mis en pause."
+        if not n:
+            return JSONResponse({"ok": False, "texte": "Cet envoi n'existe plus."}, status_code=404)
+        return JSONResponse({"ok": True, "texte": texte, "lien": automatiques})
+    if ctx["abo"] and ctx["abo"].get("pause"):
+        return JSONResponse({"ok": False, "texte": "Le forfait d'analyse de ce mois est atteint : les nouvelles analyses "
+                             "reprendront avec le prochain forfait ou après une augmentation du plafond."}, status_code=402)
+    if a == "envoyer_compte_rendu":
+        per = cr.periode(p["periode"], fuseau)
+        with db.proprio() as c:
+            doc = cr.generer(c, hid, *per, cree_par=moi["id"], modele=p["modele"], demande=p.get("demande"), cibles=cibles)
+            statuts = cr.envoyer(c, doc, dest, par=moi["nom"] or moi["email"]) if dest else {}
+        ko = [x for x, e in statuts.items() if e]
+        texte = (f"Document généré, mais l'envoi a échoué pour {', '.join(ko)} : {statuts[ko[0]]}" if ko
+                 else f"Document généré et envoyé à {', '.join(dest)}.")
+        if doc["contenu"].get("analyse_erreur"):
+            texte += " L'analyse rédigée n'a pas pu être faite : c'est le compte rendu complet qui est parti."
+        return JSONResponse({"ok": not ko, "texte": texte,
+                             "lien": {"titre": "Voir le document", "url": f"/h/{hid}/documents/{doc['id']}"}})
+    if a == "lancer_analyse":
+        per = periode_analyse(ctx["h"], p["periode"])
+        with db.proprio() as c:
+            ecrite = calendrier.periode_de_la_demande(c, p["question"], cr.maintenant_local(fuseau).date())
+            if ecrite:
+                per = ecrite
+            doc = cr.question(c, hid, p["question"], per["debut"], per["fin"], per["libelle"], cibles, cree_par=moi["id"])
+        err = doc["contenu"]["echanges"][-1].get("erreur")
+        return JSONResponse({"ok": True, "texte": f"Analyse prête ({per['libelle']})." if not err else
+                             f"Les chiffres sont prêts, mais l'analyste n'a pas pu rédiger la réponse : {err}",
+                             "lien": {"titre": "Voir l'analyse", "url": f"/h/{hid}/documents/{doc['id']}#conversation"}})
+    return JSONResponse({"ok": False, "texte": "Action inconnue."}, status_code=400)
 
 
 # ----------------------------------------------------------------- abonnement (paiement simulé)

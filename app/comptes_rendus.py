@@ -115,6 +115,35 @@ def adresses(texte: str) -> list[str]:
     return vus[:10]
 
 
+def creer_programme(c, hotel_id, cree_par, fuseau, *, frequence, destinataires, modele="complet", demande=None,
+                    nom="", jour=None, heure=HEURE_ENVOI, minute=0, couverture="auto", cibles=None, date_unique=None):
+    """Enregistre un envoi automatique (formulaire Analyses automatiques ou assistant) et renvoie la ligne créée.
+    Les valeurs sont supposées déjà vérifiées : fréquence connue, au moins une adresse valide."""
+    fuseau = fuseau or "Europe/Paris"
+    if frequence == "hebdo":
+        jour = int(jour or 0) % 7
+    elif frequence == "mensuel":
+        jour = min(max(int(jour or 1), 1), 28)
+    else:
+        jour = None
+    if frequence == "unique" and date_unique:
+        heure, minute = date_unique.hour, date_unique.minute
+    heure, minute = int(heure) % 24, int(minute) % 60
+    couverture = couverture if couverture in COUVERTURES else "auto"
+    nom = (nom or "").strip()[:80] or ("Compte rendu complet" if modele == "complet" else "Analyse personnalisée")
+    prochain = prochaine_echeance(frequence, fuseau, None, jour, heure, minute, date_unique).replace(tzinfo=ZoneInfo(fuseau))
+    return c.execute("insert into comptes_rendus_programmes (hotel_id, nom, frequence, destinataires, cree_par, prochain, "
+                     "modele, demande, jour, heure, minute, couverture, cibles) "
+                     "values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) returning *",
+                     (hotel_id, nom, frequence, destinataires, cree_par, prochain, modele,
+                      demande if modele == "personnalise" else None, jour, heure, minute, couverture,
+                      list(cibles or []))).fetchone()
+
+
+def libelle_prochain(d) -> str:
+    return f"{d:%d/%m/%Y} à {d.hour} h" + (f"{d:%M}" if d.minute else "")
+
+
 # ----------------------------------------------------------------- calcul
 def _taux(n, d):
     return round(100 * n / d) if d else None

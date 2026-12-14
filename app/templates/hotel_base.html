@@ -52,4 +52,8 @@
 {% block contenu %}{% endblock %}
 </div></main>
 </div>
+{% if not bloque %}
+<div id="assistant" class="asst-racine" data-hid="{{ h.id }}" data-suggestions="{% if consult %}Recevoir un compte rendu par e-mail chaque lundi|Combien d'appels manqués cette semaine ?|Quels sont les motifs d'appel les plus fréquents ?|{% endif %}{% if admin %}Inviter un collègue|{% endif %}{% if admin or 'integration' in roles %}Connecter mon standard{% else %}Contacter le support{% endif %}"></div>
+<script src="/static/assistant.js?v={{ V }}" defer></script>
+{% endif %}
 {% endblock %}
