@@ -5,6 +5,7 @@
 <title>{% block titre %}CallPlot{% endblock %} · CallPlot</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect width='24' height='24' rx='6' fill='%230F6B66'/%3E%3Cpath d='M6 16l4-5 3 3 5-7' stroke='white' stroke-width='2.2' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="/static/style.css?v={{ V }}">
+<script>try { if (localStorage.getItem('callplot-menu-reduit') === '1') document.documentElement.classList.add('menu-reduit'); } catch (e) {}</script>
 </head>
 <body>
 {% macro logo() %}<svg width="26" height="26" viewBox="0 0 24 24" aria-hidden="true"><rect width="24" height="24" rx="6" fill="#0F6B66"/><path d="M6 16l4-5 3 3 5-7" stroke="#fff" stroke-width="2.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="mot">CallPlot</span>{% endmacro %}
@@ -67,6 +68,41 @@
 {% block corps %}{% endblock %}
 {% block pied %}{% if not moi %}<footer class="pub-pied"><span>© 2026 CallPlot · callplot.io</span><a href="/mentions">Mentions légales</a><a href="/mentions#confidentialite">Confidentialité</a><a href="/mentions#cgu">Conditions d'utilisation</a><a href="/support">Support</a></footer>{% endif %}{% endblock %}
 <script>
+/* Menu latéral : bouton pour le réduire ou le rouvrir, et rubriques repliables. Les deux choix sont mémorisés. */
+document.querySelectorAll('nav.menu').forEach(function (nav) {
+  var racine = document.documentElement, cleR = 'callplot-menu-reduit', cleS = 'callplot-menu-rubriques';
+  var fermees = {}; try { fermees = JSON.parse(localStorage.getItem(cleS) || '{}') || {}; } catch (e) {}
+  var bouton = document.createElement('button');
+  bouton.type = 'button'; bouton.className = 'menu-reduire';
+  bouton.innerHTML = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/><path d="M15 10l-2 2 2 2"/></svg>';
+  var majBouton = function () { var r = racine.classList.contains('menu-reduit');
+    bouton.setAttribute('aria-label', r ? 'Afficher le menu' : 'Réduire le menu'); bouton.title = r ? 'Afficher le menu' : 'Réduire le menu';
+    bouton.setAttribute('aria-expanded', r ? 'false' : 'true'); };
+  bouton.addEventListener('click', function () {
+    var r = racine.classList.toggle('menu-reduit'); majBouton();
+    try { localStorage.setItem(cleR, r ? '1' : '0'); } catch (e) {}
+    setTimeout(function () { window.dispatchEvent(new Event('resize')); }, 220);
+  });
+  majBouton(); nav.insertBefore(bouton, nav.firstChild);
+  nav.querySelectorAll(':scope > .titre:not(.nom)').forEach(function (t) {
+    var nomR = t.textContent.trim(), sect = document.createElement('div'), dedans = document.createElement('div');
+    sect.className = 'rubrique'; dedans.className = 'rubrique-liens'; sect.appendChild(dedans);
+    while (t.nextElementSibling && !t.nextElementSibling.matches('.titre, .bas')) dedans.appendChild(t.nextElementSibling);
+    if (!dedans.children.length) return;
+    var b = document.createElement('button'); b.type = 'button'; b.className = 'titre rubrique-tete';
+    b.innerHTML = '<span></span><svg class="chevron" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>';
+    b.firstChild.textContent = nomR;
+    var ouverte = !fermees[nomR] || !!dedans.querySelector('.actif');
+    var maj = function () { sect.classList.toggle('fermee', !ouverte); b.setAttribute('aria-expanded', ouverte ? 'true' : 'false');
+      dedans.querySelectorAll('a, button').forEach(function (x) { x.tabIndex = ouverte ? 0 : -1; }); };
+    b.addEventListener('click', function () {
+      ouverte = !ouverte; maj();
+      if (ouverte) delete fermees[nomR]; else fermees[nomR] = 1;
+      try { localStorage.setItem(cleS, JSON.stringify(fermees)); } catch (e) {}
+    });
+    t.replaceWith(b); b.after(sect); maj();
+  });
+});
 /* Période « Personnalisée » : affiche les champs date et heure à côté du choix de période */
 document.querySelectorAll('select[data-perso]').forEach(function (sel) {
   var bloc = sel.form && sel.form.querySelector('.perso-dates');
