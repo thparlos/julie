@@ -51,7 +51,8 @@ Sécurité (`app/demandes_email.py`, table `demandes_email`) :
 
 ## Assistant (bulle en bas à droite)
 
-Sur toutes les pages d'une organisation, une bulle ouvre l'assistant CallPlot. La personne écrit ce qu'elle veut
+Sur toutes les pages d'une organisation, une bulle ouvre l'assistant CallPlot (pas pour un rôle Intégration seul,
+comme un prestataire invité pour connecter le standard : il ne voit pas les statistiques). La personne écrit ce qu'elle veut
 (« un CR envoyé par mail tous les lundis avec les conversations », « combien d'appels manqués cette semaine ? »,
 « inviter un collègue ») et l'assistant :
 - **agit** après confirmation : programmer un envoi automatique (fréquence, jour, heure, destinataires, compte rendu

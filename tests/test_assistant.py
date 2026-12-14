@@ -56,7 +56,7 @@ with TestClient(main.app):
     adm, integ, autre_c = client("asst-admin@hotel.test"), client("asst-integ@hotel.test"), client("asst-autre@hotel.test")
     page = adm.get(f"/h/{hid}").text
     ok('id="assistant"' in page and "/static/assistant.js" in page and "Recevoir un compte rendu" in page, "bulle présente sur les pages de l'organisation")
-    ok("Inviter un collègue" not in integ.get(f"/h/{hid}/integration").text, "suggestions adaptées aux rôles")
+    ok('id="assistant"' not in integ.get(f"/h/{hid}/integration").text, "rôle Intégration seul (prestataire invité pour le standard) : pas de bulle")
 
     dire = lambda cl, texte, h=hid: cl.post(f"/h/{h}/assistant", json={"messages": [{"role": "user", "content": texte}]})
     config.IA_ACTIVE = False
@@ -82,10 +82,7 @@ with TestClient(main.app):
 
     rep = dire(adm, "comment inviter un collègue ?").json()
     ok(rep["liens"] and rep["liens"][0]["url"] == f"/h/{hid}/membres" and not rep["propositions"], "navigation : Équipe et accès")
-    rep = dire(integ, "je veux un compte rendu par mail tous les lundis").json()
-    ok(not rep["propositions"] and all("/rapports" not in l["url"] for l in rep["liens"]), "rôle Intégration : pas d'action sur les rapports")
-    rep = dire(integ, "abonnement").json()
-    ok(all("/abonnement" not in l["url"] for l in rep["liens"]), "pages réservées non proposées")
+    ok(dire(integ, "je veux un compte rendu par mail tous les lundis").status_code == 403, "rôle Intégration seul : assistant refusé")
     ok(adm.post(f"/h/{hid}/assistant", data={"messages": "x"}).status_code == 422, "JSON obligatoire (pas de formulaire d'un autre site)")
     ok(TestClient(main.app).post(f"/h/{hid}/assistant", json={"messages": []}).status_code == 401, "non connecté : refusé")
     ok(autre_c.post(f"/h/{hid}/assistant", json={"messages": [{"role": "user", "content": "x"}]}).status_code == 403, "autre organisation : refusé")
@@ -138,9 +135,6 @@ with TestClient(main.app):
         rep = adm.post(f"/h/{hid}/assistant", json={"messages": [{"role": "user", "content": "combien d'appels manqués ?"}]}).json()
         ok('"appels_recus": 0' in vus[1]["messages"][-1]["content"], "chiffres clés lus pour le modèle")
         ok(rep["liens"][0]["url"].startswith(f"/h/{hid}/rapports/analyse?q=Pourquoi") and "0612345678" not in rep["texte"], "bouton vers Nouvelle analyse pré-remplie, numéro masqué")
-        reponses[:] = [outil("ouvrir_page", page="abonnement"), {"role": "assistant", "content": "ok"}]
-        rep = integ.post(f"/h/{hid}/assistant", json={"messages": [{"role": "user", "content": "abonnement"}]}).json()
-        ok(not rep["liens"] and not any(t["function"]["name"] == "programmer_envoi" for t in vus[-1]["tools"]), "rôle Intégration : ni page réservée, ni outil de rapport")
 
         # service IA en panne : le lecteur simple prend le relais
         assistant.httpx = types.SimpleNamespace(Client=lambda **kw: httpx.Client(transport=httpx.MockTransport(lambda r: httpx.Response(503))), HTTPError=httpx.HTTPError)

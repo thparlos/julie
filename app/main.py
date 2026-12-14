@@ -1339,6 +1339,8 @@ def _contexte_assistant(request, hid):
         ctx = contexte_hotel(moi, hid)
     except Redirection:
         return moi, None
+    if "consultation" not in ctx["roles"]:       # Intégration seule (prestataire invité pour le standard)
+        raise HTTPException(403, "L'assistant est réservé aux personnes qui consultent les statistiques.")
     return moi, ctx
 
 
