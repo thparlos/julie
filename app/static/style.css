@@ -407,5 +407,3 @@ summary.btn3::-webkit-details-marker{display:none}
 .fil li.courant::before{background:var(--accent)}
 .fil .d{font-size:12px;color:var(--gris)}
 .encadre{background:var(--att-fond);color:var(--att);border-radius:8px;padding:10px 12px;margin-top:4px;font-size:13.5px}
-.recherche-postes{display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:0 20px 14px}
-.recherche-postes input{max-width:380px}

@@ -252,8 +252,6 @@ with TestClient(main.app) as app:
     ok('id="panneau-fil">' in r.text and "Fil du client" in r.text, "fil du client ouvert directement par l'adresse")
     r = app.get(f"/h/{hid}/journal.csv")
     ok("Résultat;Ressenti;À rappeler;Suivi" in r.text and "Impatient;oui;Réception" in r.text, "export CSV avec les nouveaux champs")
-    r = app.get(f"/h/{hid}/telephones")
-    ok('id="cherche-postes"' in r.text and "1 téléphone" in r.text, "page Téléphones : champ de recherche")
     r = app.get(f"/h/{hid}")
     ok("Le client veut modifier la réservation" in r.text and "Pas d'enregistrement pour cet appel" in r.text, "synthèse affichée dans les derniers appels")
     r = app.get(f"/h/{hid}/reglages")
