@@ -7,7 +7,7 @@
   {% set e = d.envois[-1] if d.envois else none %}
   {% set ko = (e.statuts|dictsort|selectattr(1)|list) if e and e.statuts else [] %}
   <tr><td><a href="/h/{{ h.id }}/documents/{{ d.id }}"><strong>{{ d.titre }}</strong></a><br><span class="discret">généré le {{ d.cree_le.strftime('%d/%m/%Y à %H:%M') }}</span></td>
-    {% if montrer_genre %}<td>{{ 'Analyse automatique' if d.genre == 'compte_rendu' else 'Analyse manuelle' }}</td>{% endif %}
+    {% if montrer_genre %}<td>{{ {'compte_rendu': 'Analyse automatique', 'alerte': 'Alerte'}.get(d.genre, 'Analyse manuelle') }}</td>{% endif %}
     <td class="discret">{% if d.programme %}Automatique · {{ d.programme }}{% elif d.programme_id %}Automatique{% else %}À la demande{% if d.auteur %} · {{ d.auteur }}{% endif %}{% endif %}</td>
     <td>{% if not e %}<span class="discret">Non envoyé</span>
       {% elif ko %}<span class="badge ko">Échec</span><br><span class="discret">{{ ko[0][0] }} : {{ ko[0][1] }}</span>
@@ -158,7 +158,8 @@
 <form method="get" class="filtres-periode">
   <label class="champ">Type<select name="genre"><option value="">Tous</option>
     <option value="compte_rendu"{% if filtre.genre == 'compte_rendu' %} selected{% endif %}>Analyses automatiques</option>
-    <option value="document"{% if filtre.genre == 'document' %} selected{% endif %}>Analyses manuelles</option></select></label>
+    <option value="document"{% if filtre.genre == 'document' %} selected{% endif %}>Analyses manuelles</option>
+    <option value="alerte"{% if filtre.genre == 'alerte' %} selected{% endif %}>Alertes</option></select></label>
   <label class="champ">Du<input type="date" name="du" value="{{ filtre.du }}"></label>
   <label class="champ">Au<input type="date" name="au" value="{{ filtre.au }}"></label>
   <button class="btn2">Filtrer</button>{% if filtre.genre or filtre.du or filtre.au %}<a class="btn3" href="?">Tout afficher</a>{% endif %}

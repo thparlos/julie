@@ -364,8 +364,13 @@ def precalculer():
             log.exception("Pré-calcul du tableau de bord en échec (hôtel %s)", hid)
 
 
+def alertes_intervalle() -> int:
+    import alertes
+    return alertes.INTERVALLE - 5
+
+
 def boucle(arret: threading.Event):
-    dernier_calcul = derniere_conservation = 0.0
+    dernier_calcul = derniere_conservation = derniere_alerte = 0.0
     while not arret.is_set():
         try:
             tour()
@@ -399,6 +404,15 @@ def boucle(arret: threading.Event):
                 log.info("Comptes rendus automatiques : %s envoyé(s)", n)
         except Exception:                                # noqa: BLE001
             log.exception("Comptes rendus automatiques en échec")
+        if time.time() - derniere_alerte >= alertes_intervalle():      # alertes : toutes les 10 minutes
+            try:
+                import alertes
+                r = alertes.passage()
+                if r["ouvertes"] or r["resolues"]:
+                    log.info("Alertes : %s", r)
+            except Exception:                                # noqa: BLE001
+                log.exception("Alertes en échec")
+            derniere_alerte = time.time()
         if time.time() - derniere_conservation >= 3600:      # rappels et suppressions des données, une fois par heure
             try:
                 import conservation

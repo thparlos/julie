@@ -6,6 +6,7 @@ essai gratuit et abonnement (paiement simulé pour l'instant).
 Dans le code et la base, une organisation cliente s'appelle encore « hotel » (nom historique).
 """
 import csv
+import json
 import io
 import logging
 import re
@@ -23,6 +24,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
 import abonnement
+import alertes
 import assistant
 import audio
 import collecte
@@ -1112,7 +1114,7 @@ def rapports(request: Request, hid: str, vue: str = "analyse", q: str = "", info
                                           (hid,)).fetchall())
         elif vue == "documents":
             where, args = "", [hid]
-            if genre in ("compte_rendu", "document"):
+            if genre in ("compte_rendu", "document", "alerte"):
                 where += "and d.genre = %s "
                 args.append(genre)
             for borne, op, plus in ((du, ">=", 0), (au, "<", 1)):
@@ -1123,6 +1125,151 @@ def rapports(request: Request, hid: str, vue: str = "analyse", q: str = "", info
             donnees["filtre"] = {"genre": genre, "du": du, "au": au}
     return page(request, "rapports.html", moi=moi, **ctx, vue=vue, q=q.strip()[:300], menu=vue, info=info,
                 erreur=erreur, **donnees)
+
+
+# ----------------------------------------------------------------- alertes
+@app.get("/h/{hid}/alertes", response_class=HTMLResponse)
+def page_alertes(request: Request, hid: str, info: str = "", erreur: str = ""):
+    moi, ctx = pilotage(request, hid)
+    with db.proprio() as c:
+        reg = alertes.reglages(c, hid)
+        lignes = alertes.regles(c, hid)
+        dest = alertes.destinataires(c, hid)
+        hist = alertes.historique(c, hid)
+        en_cours = [e for e in hist if e["statut"] == "ouvert"]
+        tels = services_hotel(c, hid)
+        surveillable = alertes.surveillable(c, hid)
+    return page(request, "alertes.html", moi=moi, **ctx, menu="alertes", info=info, erreur=erreur, reg=reg,
+                regles=[r for r in lignes if r["type"] != "sur_mesure"], sur_mesure=[r for r in lignes if r["type"] == "sur_mesure"],
+                types=alertes.TYPES, sensibilites=alertes.libelles_sensibilite, decrire=alertes.decrire, dest=dest,
+                historique=hist, en_cours=en_cours, telephones_cibles=tels, admin="administration" in ctx["roles"],
+                surveillable=surveillable, actives=sum(1 for r in lignes if r["actif"]),
+                local=lambda d: d.astimezone(ZoneInfo(ctx["h"].get("fuseau") or "Europe/Paris")) if d else d)
+
+
+def _admin_alertes(ctx, hid):
+    if "administration" not in ctx["roles"]:
+        raise Redirection(f"/h/{hid}/alertes?erreur=" + quote("Seul un administrateur peut changer ce réglage."))
+
+
+@app.post("/h/{hid}/alertes/regles/{rid}")
+async def regler_alerte(request: Request, hid: str, rid: int):
+    moi, ctx = pilotage(request, hid)
+    f = await formulaire(request)
+    with db.proprio() as c:
+        r = c.execute("select * from alertes_regles where id = %s and hotel_id = %s", (rid, hid)).fetchone()
+        if not r:
+            raise HTTPException(404, "Alerte introuvable.")
+        if r["type"] != "sur_mesure" or r["cree_par"] != moi["id"]:
+            _admin_alertes(ctx, hid)
+        action = str(f.get("action") or "enregistrer")
+        if action == "supprimer" and r["type"] == "sur_mesure":
+            c.execute("delete from alertes_regles where id = %s", (rid,))
+            raise Redirection(f"/h/{hid}/alertes?info=" + quote("Alerte sur mesure supprimée."))
+        connus = set(services_hotel(c, hid))
+        sens = str(f.get("sensibilite") or r["sensibilite"])
+        c.execute("update alertes_regles set actif = %s, cibles = %s, sensibilite = %s, cloche = %s, email = %s where id = %s",
+                  (f.get("actif") == "1", [x for x in f.getlist("cibles") if x in connus][:30],
+                   sens if sens in alertes.SENSIBILITES else r["sensibilite"], f.get("cloche") == "1", f.get("email") == "1", rid))
+    raise Redirection(f"/h/{hid}/alertes?info=" + quote("Alerte enregistrée.") + f"#regle-{rid}")
+
+
+@app.post("/h/{hid}/alertes/sur-mesure")
+async def alerte_sur_mesure(request: Request, hid: str):
+    moi, ctx = pilotage(request, hid)
+    f = await formulaire(request)
+    phrase = str(f.get("phrase") or "").strip()[:200]
+    with db.proprio() as c:
+        regle = alertes.comprendre(phrase, services_hotel(c, hid))
+        if not regle:
+            raise Redirection(f"/h/{hid}/alertes?erreur=" + quote(
+                "Je n'ai pas compris cette alerte. Précisez ce qui doit vous alerter et un seuil, par exemple « si les "
+                "Réservations passent sous 80 % de décroché » ou « si plus de 10 appels sont perdus dans la journée ».") + "#sur-mesure")
+        texte = alertes.decrire(regle, regle["cibles"])
+        r = creer_sur_mesure(c, hid, moi["id"], phrase, regle)
+    raise Redirection(f"/h/{hid}/alertes?info=" + quote(f"Alerte créée : {texte}.") + f"#regle-{r['id']}")
+
+
+def creer_sur_mesure(c, hid, uid, phrase, regle):
+    alertes.initialiser(c, hid)
+    regle = dict(regle)
+    cibles = regle.pop("cibles", [])
+    nom = re.sub(r"^(?:pr[ée]viens|alerte|envoie|dis|signale)[- ]?(?:moi|nous)?\s*(?:une alerte)?\s*(?:si|quand|d[eè]s que|lorsque)?\s*",
+                 "", phrase, flags=re.I).strip(" .") or alertes.decrire(regle, cibles)
+    return c.execute("insert into alertes_regles (hotel_id, type, actif, cibles, cloche, email, nom, regle, cree_par) "
+                     "values (%s, 'sur_mesure', true, %s, true, true, %s, %s, %s) returning *",
+                     (hid, cibles, nom[:1].upper() + nom[1:200], json.dumps(regle), uid)).fetchone()
+
+
+@app.post("/h/{hid}/alertes/destinataires")
+async def destinataires_alertes(request: Request, hid: str):
+    moi, ctx = pilotage(request, hid)
+    _admin_alertes(ctx, hid)
+    f = await formulaire(request)
+    with db.proprio() as c:
+        connus = set(services_hotel(c, hid))
+        for d in alertes.destinataires(c, hid):
+            k = str(d["utilisateur_id"] or f"x{d['id']}")
+            cibles = [x for x in f.getlist(f"cibles_{k}") if x in connus][:30]
+            if d["externe"]:
+                c.execute("update alertes_destinataires set par_email = %s, cibles = %s, graves_seulement = %s where id = %s",
+                          (f.get(f"email_{k}") == "1", cibles, f.get(f"graves_{k}") == "1", d["id"]))
+            else:
+                alertes.choix_membre(c, hid, d["utilisateur_id"], cloche=f.get(f"cloche_{k}") == "1",
+                                     par_email=f.get(f"email_{k}") == "1", cibles=cibles,
+                                     graves_seulement=f.get(f"graves_{k}") == "1")
+        c.execute("update alertes_reglages set nuit_calme = %s, un_par_jour = %s, retour_normale = %s where hotel_id = %s",
+                  (f.get("nuit_calme") == "1", f.get("un_par_jour") == "1", f.get("retour_normale") == "1", hid))
+    raise Redirection(f"/h/{hid}/alertes?info=" + quote("Destinataires enregistrés.") + "#destinataires")
+
+
+@app.post("/h/{hid}/alertes/destinataires/ajouter")
+async def ajouter_destinataire(request: Request, hid: str):
+    moi, ctx = pilotage(request, hid)
+    _admin_alertes(ctx, hid)
+    f = await formulaire(request)
+    adr = cr.adresses(str(f.get("email") or ""))
+    if not adr:
+        raise Redirection(f"/h/{hid}/alertes?erreur=" + quote("Adresse e-mail invalide.") + "#destinataires")
+    with db.proprio() as c:
+        c.execute("insert into alertes_destinataires (hotel_id, email, cloche, par_email, graves_seulement) "
+                  "values (%s, %s, false, true, true) on conflict do nothing", (hid, adr[0]))
+    raise Redirection(f"/h/{hid}/alertes?info=" + quote(f"{adr[0]} recevra les alertes graves par e-mail.") + "#destinataires")
+
+
+@app.post("/h/{hid}/alertes/destinataires/{did}/retirer")
+def retirer_destinataire(request: Request, hid: str, did: int):
+    moi, ctx = pilotage(request, hid)
+    _admin_alertes(ctx, hid)
+    with db.proprio() as c:
+        c.execute("delete from alertes_destinataires where id = %s and hotel_id = %s and email is not null", (did, hid))
+    raise Redirection(f"/h/{hid}/alertes?info=" + quote("Adresse retirée.") + "#destinataires")
+
+
+@app.post("/h/{hid}/alertes/moi")
+async def mes_alertes(request: Request, hid: str):
+    """Chaque membre choisit pour lui-même : cloche et e-mail."""
+    moi, ctx = pilotage(request, hid)
+    f = await formulaire(request)
+    with db.proprio() as c:
+        d = next((x for x in alertes.destinataires(c, hid) if x["utilisateur_id"] == moi["id"]), None)
+        if d:
+            alertes.choix_membre(c, hid, moi["id"], cloche=f.get("cloche") == "1", par_email=f.get("email") == "1",
+                                 cibles=d["cibles"], graves_seulement=d["graves_seulement"])
+    raise Redirection(f"/h/{hid}/alertes?info=" + quote("Vos préférences sont enregistrées.") + "#destinataires")
+
+
+@app.get("/h/{hid}/alertes/{eid}/pdf")
+def pdf_alerte(request: Request, hid: str, eid: int):
+    pilotage(request, hid)
+    with db.proprio() as c:
+        e = c.execute("select * from alertes_evenements where id = %s and hotel_id = %s", (eid, hid)).fetchone()
+    if not e:
+        raise HTTPException(404, "Alerte introuvable.")
+    import pdf_synthese
+    contenu = {**(e["contenu"] or {}), "titre": e["titre"], "texte": e["texte"], "grave": e["grave"], "lien": alertes.lien(hid, eid)}
+    return Response(pdf_synthese.construire_alerte(contenu, config.URL), media_type="application/pdf",
+                    headers={"Content-Disposition": f'attachment; filename="alerte-callplot-{eid}.pdf"'})
 
 
 def _periode_cr(f, fuseau):
@@ -1326,6 +1473,9 @@ def voir_document(request: Request, hid: str, did: int, info: str = "", erreur: 
     moi, ctx = pilotage(request, hid)
     with db.proprio() as c:
         d = _document(c, hid, did)
+        if d["genre"] == "alerte":
+            ev = c.execute("select id from alertes_evenements where document_id = %s", (did,)).fetchone()
+            raise Redirection(alertes.lien(hid, ev["id"] if ev else None))
     return page(request, "compte_rendu.html", moi=moi, **ctx, doc=d, c=d["contenu"], info=info, erreur=erreur,
                 figures=cr.graphiques_web(d["contenu"]),
                 menu="automatiques" if d["genre"] == "compte_rendu" else "historique")
@@ -1439,6 +1589,14 @@ def assistant_confirmer(request: Request, hid: str, corps: dict = Body(...)):
         prochain = prog["prochain"].astimezone(ZoneInfo(fuseau))
         return JSONResponse({"ok": True, "texte": f"C'est fait : « {prog['nom']} » est programmé ({cr.libelle_programme(prog)}). "
                              f"Premier envoi le {cr.libelle_prochain(prochain)} à {', '.join(dest)}.", "lien": automatiques})
+    if a == "creer_alerte":
+        regle = dict(p["regle"])
+        regle["cibles"] = [x for x in regle.get("cibles") or [] if x in connus]
+        with db.proprio() as c:
+            r = creer_sur_mesure(c, hid, moi["id"], p["phrase"], regle)
+        return JSONResponse({"ok": True, "texte": f"C'est fait : l'alerte « {r['nom']} » est active. Vérifiée toutes les "
+                             "10 minutes ; l'équipe sera prévenue dans la cloche et par e-mail.",
+                             "lien": {"titre": "Alertes", "url": f"/h/{hid}/alertes#regle-{r['id']}"}})
     if a == "modifier_envoi":
         with db.proprio() as c:
             if p["action"] == "supprimer":

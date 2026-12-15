@@ -14,6 +14,20 @@
 {% if info %}<div class="alerte ok">{{ info }}</div>{% endif %}{% if erreur %}<div class="alerte ko">{{ erreur }}</div>{% endif %}
 {% if c.test %}<div class="alerte info">Le standard n'a encore reçu aucun appel extérieur : les appels internes de test sont comptés.</div>{% endif %}
 
+{% if c.synthese %}{% set s = c.synthese %}
+<div class="carte verdict v-{{ s.verdict.niveau }}">
+  <div class="v-tete"><span class="v-ico">{{ '✓' if s.verdict.niveau == 'ok' else '!' }}</span>
+    <div><h2>{{ s.verdict.titre }}</h2><p>{{ s.verdict.texte }}</p></div></div>
+  <div class="tuiles">{% for t in s.indicateurs %}
+    <div class="tuile t-{{ t.etat }}"><span class="lib">{{ t.nom }}</span><span class="val" style="font-size:22px">{{ t.texte }}</span>
+      <span class="evo">{{ t.habituel }}</span></div>{% endfor %}</div>
+  {% if s.problemes %}<ol class="v-points">{% for p in s.problemes %}<li class="{{ p.niveau }}"><strong>{{ p.titre }}</strong><br><span class="discret">{{ p.texte }}</span></li>{% endfor %}</ol>{% endif %}
+  {% if s.verifie %}<ul class="v-ok">{% for v in s.verifie %}<li class="{{ v.etat }}">{{ v.texte }}{% if v.detail %} <span class="discret">· {{ v.detail }}</span>{% endif %}</li>{% endfor %}</ul>{% endif %}
+  {% set conseil = (c.analyse.recommandations[0] if c.analyse and c.analyse.recommandations else s.conseil) %}
+  {% if conseil %}<p class="v-conseil"><strong>Notre conseil :</strong> {{ conseil }}</p>{% endif %}
+  <p class="discret" style="margin:0">Repères : {{ s.comparaison|replace('repères : ', '') }}. Le détail complet est plus bas.</p>
+</div>
+{% endif %}
 {% if doc.genre == 'document' and c.echanges %}
 <div class="carte" id="conversation">
   <div class="carte-tete"><h2>Conversation avec l'assistant</h2><span class="discret">{{ c.periode }}{% if c.cibles %} · {{ c.cibles|join(', ') }}{% else %} · tous les téléphones{% endif %}</span></div>

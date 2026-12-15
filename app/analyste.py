@@ -51,6 +51,15 @@ rappelé, exemples anonymisés), files d'attente et menu vocal, vacances scolair
 vacances, mêmes vacances l'année précédente) et même période un an avant. Ses « definitions » disent comment chaque
 chiffre est compté : appuie-toi dessus, et signale quand une partie est vide ou indisponible (et pourquoi).
 
+Le document est lu par un responsable pressé : sois synthétique.
+- « lecture_calculee » donne le verdict calculé par CallPlot à partir de l'habitude (périodes précédentes) et des
+  objectifs, les problèmes déjà repérés (ils seront illustrés par CallPlot) et ce qui va bien. Ne le contredis pas.
+- Quand tout va bien, dis-le simplement et clairement dans le résumé, sans chercher de problème.
+- resume : réponds d'abord à la question posée, en 2 à 3 phrases.
+- sections : 1 à 3 au plus, courtes (2 à 3 phrases, 3 points au plus), seulement ce qui aide à répondre.
+- recommandations : une seule action concrète si les données la justifient (la plus utile), sinon aucune.
+- graphiques : 0 à 2, seulement s'ils aident à répondre à la question ; les problèmes repérés ont déjà le leur.
+
 Règles :
 - Utilise uniquement les chiffres fournis : ne calcule pas de nouveaux totaux, n'invente aucune donnée.
   Si une information demandée n'est pas dans les données, dis-le simplement.
@@ -75,6 +84,11 @@ def donnees_pour_ia(cr: dict, syntheses: list[dict]) -> dict:
         "chiffres_cles": [{"nom": t["nom"], "valeur": t["texte"], "evolution_vs_periode_precedente":
                            (f"{t['ev']:+d}{' points' if t.get('points') else ' %'}" if t.get("ev") is not None else None)}
                           for t in cr["tuiles"]],
+        "lecture_calculee": {
+            "verdict": cr["synthese"]["verdict"], "conseil": cr["synthese"]["conseil"], "verifie": cr["synthese"]["verifie"],
+            "problemes": [{k: p[k] for k in ("niveau", "titre", "texte")} for p in cr["synthese"]["problemes"]],
+            "reperes": {i["nom"]: {"valeur": i["texte"], "habituel": i["habituel"], "etat": i["etat"]}
+                        for i in cr["synthese"]["indicateurs"]}} if cr.get("synthese") else None,
         "par_telephone": cr["telephones"], "transferts": cr["transferts"], "creneaux_appels_manques": cr["creneaux"],
         "conversations_analysees": cr["conversations"], "points_d_attention_calcules": cr["points"],
         "bilan_detaille": cr.get("bilan"),

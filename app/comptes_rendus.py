@@ -19,6 +19,7 @@ import ia
 import emails
 import notifications
 import stats
+import synthese
 
 log = logging.getLogger("julie.comptes_rendus")
 
@@ -167,22 +168,15 @@ def construire(c, hotel_id, debut, fin, libelle, cibles=None, demande=None) -> d
     types = ["Inbound"] + (["Internal"] if r["test"] else [])
     duree = fin - debut
     A = stats.charger(c, hotel_id, debut, fin, types)
-    B = stats.charger(c, hotel_id, debut - duree, debut, types)
+    # Périodes précédentes de même durée (8 semaines pour une semaine) : repères habituels du compte rendu
+    H = stats.charger(c, hotel_id, debut - synthese.nb_periodes(duree) * duree, debut, types)
     S = stats.charger(c, hotel_id, debut, fin, ["Outbound"])
     if cibles:      # téléphones ou groupes ciblés : les appels qui sont passés par l'un d'eux
         garde = lambda L: [a for a in L if any(stats.groupe(e) in cibles for e in a["legs"])]
-        A, B, S = garde(A), garde(B), garde(S)
+        A, H, S = garde(A), garde(H), garde(S)
+    B = [a for a in H if a["debut"] and a["debut"] >= debut - duree]
     sortants = len(S)
-
-    def chiffres(L):
-        dec = [a for a in L if stats.decroche(a)]
-        issues = Counter(stats.issue(a) for a in L)
-        conv = [stats._conv(a) for a in dec]
-        att = [x for x in (stats.attente_decroche(a) for a in dec) if x is not None]
-        return {"recus": len(L), "decroches": len(dec), "taux": _taux(len(dec), len(L)),
-                "manques": issues["Sans réponse"] + issues["Abandonné"], "messagerie": issues["Messagerie"],
-                "conv_moy": sum(conv) / len(conv) if conv else None, "attente_moy": sum(att) / len(att) if att else None,
-                "appelants": len({a["origine_empreinte"] for a in L if a["origine_empreinte"]})}
+    chiffres = synthese.chiffres
 
     ca, cb = chiffres(A), chiffres(B)
     tuiles = [
@@ -282,11 +276,26 @@ def construire(c, hotel_id, debut, fin, libelle, cibles=None, demande=None) -> d
               "sujets": [{"sujet": x["sujet"], "repondu": x["repondu"]} for x in syn[a["id"]]["sujets"]]}
              for a in A if a["id"] in syn]
     detail = bilan.construire(c, hotel_id, A, debut, fin, syn, types, demande)
-    return {"organisation": h["nom"], "periode": libelle, "cibles": list(cibles or []), "_syntheses": synth, "debut": debut.isoformat(), "fin": fin.isoformat(),
+    partiel = {"telephones": telephones, "creneaux": creneaux, "conversations": conversations, "transferts": transferts}
+    lecture = synthese.analyser(A, H, debut, fin, r, partiel, cibles, alertes_de_la_periode(c, hotel_id, debut, fin, cibles))
+    return {"synthese": lecture,"organisation": h["nom"], "periode": libelle, "cibles": list(cibles or []), "_syntheses": synth, "debut": debut.isoformat(), "fin": fin.isoformat(),
             "bilan": detail,
             "genere_le": maintenant_local(r["fuseau"]).strftime("%d/%m/%Y à %H:%M"), "objectif": r["objectif_decroche"],
             "test": r["test"], "tuiles": tuiles, "telephones": telephones, "transferts": transferts,
             "creneaux": creneaux, "conversations": conversations, "points": pts, "series": series}
+
+
+def alertes_de_la_periode(c, hotel_id, debut, fin, cibles=None) -> list[dict]:
+    """Alertes ouvertes pendant la période (rappelées dans le compte rendu)."""
+    try:
+        with c.transaction():
+            lignes = c.execute("select titre, telephone, resolue_le from alertes_evenements where hotel_id = %s "
+                               "and statut in ('ouvert', 'resolu') and debut_local >= %s and debut_local < %s "
+                               "order by debut_local", (hotel_id, debut, fin)).fetchall()
+    except Exception:                                    # noqa: BLE001 — base sans la table des alertes
+        return []
+    return [{"titre": x["titre"], "telephone": x["telephone"], "resolue": x["resolue_le"] is not None}
+            for x in lignes if not cibles or not x["telephone"] or x["telephone"] in cibles]
 
 
 def graphiques_disponibles(cr: dict) -> list[str]:
@@ -331,6 +340,9 @@ def _ev_txt(t):
 
 
 def pdf(cr: dict) -> bytes:
+    if cr.get("alerte"):
+        import pdf_synthese
+        return pdf_synthese.construire_alerte(cr, config.URL)
     try:
         import pdf_rapport
         return pdf_rapport.construire_pdf(cr, graphiques_du_document(cr), config.URL)
@@ -492,7 +504,9 @@ def pdf_simple(cr: dict) -> bytes:
 
 
 def nom_fichier(doc) -> str:
-    base = re.sub(r"[^A-Za-z0-9]+", "-", _latin(f"compte-rendu-{doc['contenu']['organisation']}-{doc['contenu']['periode']}")
+    c_ = doc["contenu"]
+    debut = "alerte" if c_.get("alerte") else "compte-rendu"
+    base = re.sub(r"[^A-Za-z0-9]+", "-", _latin(f"{debut}-{c_['organisation']}-{c_.get('periode') or c_.get('detectee_le') or ''}")
                   .encode("ascii", "ignore").decode()).strip("-").lower()
     return (base or "compte-rendu") + ".pdf"
 
@@ -573,16 +587,29 @@ def envoyer(c, doc, destinataires: list[str], par: str | None = None, entete: st
     doc = {**doc, "contenu": cr}
     fichier = (nom_fichier(doc), pdf(cr), "application/pdf")
     tuiles = {t["nom"]: t["texte"] for t in cr["tuiles"]}
-    resume = (f"Appels reçus : {tuiles.get('Appels reçus')} · décrochés : {tuiles.get('Taux de décroché')} · "
-              f"manqués : {tuiles.get('Appels manqués')}")
+    s = cr.get("synthese")
+    if cr.get("alerte"):
+        resume, points = f"{cr['titre']}\n{cr['texte']}" + (f"\n\nÀ retenir : {cr['a_retenir']}" if cr.get("a_retenir") else ""), ""
+    elif s:          # verdict d'abord, puis ce qui ne va pas, et un seul conseil
+        conseil = ((cr.get("analyse") or {}).get("recommandations") or [None])[0] or s.get("conseil")
+        resume = (f"{s['verdict']['titre']}\n{s['verdict']['texte']}"
+                  + ("\n\n" + "\n".join(f"{i}. {p['titre']}" for i, p in enumerate(s["problemes"], 1)) if s["problemes"] else "")
+                  + (f"\n\nNotre conseil : {conseil}" if conseil else ""))
+        points = ""
+    else:
+        resume = (f"Appels reçus : {tuiles.get('Appels reçus')} · décrochés : {tuiles.get('Taux de décroché')} · "
+                  f"manqués : {tuiles.get('Appels manqués')}")
+        points = "\n\nPoints d'attention :\n" + "\n".join(f"• {x}" for x in cr["points"][:4])
     statuts = {}
     for a in destinataires:
         statuts[a] = emails.envoyer_suivi(
                        a, f"{doc['titre']} · {cr['organisation']}",
-                       "Bonjour,\n\n" + (f"{entete}\n\n" if entete else "") + f"Voici {'l’analyse' if cr.get('analyse') else 'le compte rendu'} CallPlot de "
-                       f"{cr['organisation']} pour la période : {cr['periode']}."
+                       "Bonjour,\n\n" + (f"{entete}\n\n" if entete else "") + (f"Voici une alerte CallPlot de {cr['organisation']}, détectée le {cr.get('detectee_le')}."
+                          if cr.get("alerte") else
+                          f"Voici {'l’analyse' if cr.get('analyse') else 'le compte rendu'} CallPlot de "
+                          f"{cr['organisation']} pour la période : {cr['periode']}.")
                        + (f"\n\n{cr['analyse']['titre']}\n{cr['analyse']['resume']}" if cr.get("analyse") else "")
-                       + f"\n\n{resume}\n\nPoints d'attention :\n" + "\n".join(f"• {x}" for x in cr["points"][:4]) +
+                       + f"\n\n{resume}{points}" +
                        f"\n\nLe document complet est joint en PDF. Vous pouvez aussi le consulter en ligne :\n"
                        f"{config.URL}/h/{doc['hotel_id']}/documents/{doc['id']}\n"
                        + (f"\nEnvoyé par {par}.\n" if par else ""),
