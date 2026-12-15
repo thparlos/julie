@@ -134,6 +134,16 @@ def utilisateur(request: Request):
                          "from utilisateurs where id = %s", (uid,)).fetchone()
 
 
+# Starlette refuse par défaut un formulaire de plus de 1000 champs. La page des téléphones en envoie 4 à 5 par
+# téléphone (inclure, nom, type, nom affiché, ne pas importer) : un standard de plus de 200 postes, files et groupes
+# dépassait la limite (« Too many fields »). La limite reste bornée pour ne pas accepter n'importe quoi.
+MAX_CHAMPS_FORMULAIRE = 50_000
+
+
+async def formulaire(request: Request):
+    return await request.form(max_fields=MAX_CHAMPS_FORMULAIRE)
+
+
 def connecte(request: Request, verifie: bool = True):
     """Personne connectée. Tant que son adresse e-mail n'est pas vérifiée, elle n'accède qu'à la page
     « Vérifiez votre e-mail » (verifie=False : pages qui restent ouvertes, comme une invitation reçue par e-mail)."""
@@ -1123,7 +1133,7 @@ def _demande_analyse(f, hid):
 @app.post("/h/{hid}/comptes-rendus/programmes")
 async def programmer_compte_rendu(request: Request, hid: str):
     moi, ctx = pilotage(request, hid)
-    f = await request.form()
+    f = await formulaire(request)
     frequence = str(f.get("frequence") or "")
     dest = cr.adresses(str(f.get("destinataires") or ""))
     retour = f"/h/{hid}/rapports/automatiques?erreur="
@@ -1173,7 +1183,7 @@ def modifier_programme(request: Request, hid: str, pid: int, action: str):
 @app.post("/h/{hid}/comptes-rendus/maintenant")
 async def compte_rendu_maintenant(request: Request, hid: str):
     moi, ctx = pilotage(request, hid)
-    f = await request.form()
+    f = await formulaire(request)
     per = _periode_cr(f, ctx["h"].get("fuseau") or "Europe/Paris")
     if f.get("modele") == "personnalise" and str(f.get("periode") or "") != "perso":
         with db.proprio() as c:
@@ -1236,7 +1246,7 @@ def _verifier_analyse(ctx, hid, retour):
 @app.post("/h/{hid}/analyses")
 async def nouvelle_analyse(request: Request, hid: str):
     moi, ctx = pilotage(request, hid)
-    f = await request.form()
+    f = await formulaire(request)
     q = str(f.get("q") or "").strip()[:2000]
     per = periode_analyse(ctx["h"], str(f.get("periode") or "7j"), str(f.get("du") or ""), str(f.get("au") or ""))
     if str(f.get("periode") or "7j") != "dates":       # « du 1er juillet au 5 décembre » écrit dans la question
@@ -1265,7 +1275,7 @@ async def nouvelle_analyse(request: Request, hid: str):
 @app.post("/h/{hid}/documents/{did}/preciser")
 async def preciser_analyse(request: Request, hid: str, did: int):
     moi, ctx = pilotage(request, hid)
-    f = await request.form()
+    f = await formulaire(request)
     q = str(f.get("q") or "").strip()[:2000]
     retour = f"/h/{hid}/documents/{did}?"
     _verifier_analyse(ctx, hid, retour)
@@ -1311,7 +1321,7 @@ def pdf_document(request: Request, hid: str, did: int):
 @app.post("/h/{hid}/documents/{did}/envoyer")
 async def envoyer_document(request: Request, hid: str, did: int):
     moi, ctx = pilotage(request, hid)
-    f = await request.form()
+    f = await formulaire(request)
     dest = cr.adresses(str(f.get("destinataires") or ""))
     retour = str(f.get("retour") or f"/h/{hid}/documents/{did}")
     retour = retour if retour.startswith(f"/h/{hid}/") else f"/h/{hid}/documents/{did}"
@@ -1946,7 +1956,7 @@ def integration_analyse(request: Request, hid: str, activer: str = Form("0"), cx
 async def enregistrer_reglages(request: Request, hid: str):
     moi = connecte(request)
     exiger(moi, hid, "administration")
-    f = await request.form()
+    f = await formulaire(request)
 
     def nombre(nom, lo, hi, vide=None):
         v = str(f.get(nom, "")).strip().rstrip("%").strip()
@@ -2022,7 +2032,7 @@ def telephones(request: Request, hid: str, info: str = ""):
 async def enregistrer_telephones(request: Request, hid: str):
     moi = connecte(request)
     exiger_telephones(moi, hid)
-    f = await request.form()
+    f = await formulaire(request)
     with db.proprio() as c:
         noms = {}
         for p in c.execute("select id, numero, nom_yeastar from postes where hotel_id = %s and valable_au is null",
@@ -2324,7 +2334,7 @@ def purger_exclus(c, hid) -> int:
 async def enregistrer_postes(request: Request, hid: str):
     moi = connecte(request)
     exiger(moi, hid, "integration")
-    form = await request.form()
+    form = await formulaire(request)
     cx = connexion_utilisable(moi, hid, int(form.get("cx") or 0))
     if not cx:
         raise HTTPException(403, "Connexion PBX inconnue.")
@@ -2437,7 +2447,7 @@ def membres(request: Request, hid: str, envoye: int = 0, info: str = "", erreur:
 async def roles_membre(request: Request, hid: str, uid: str):
     moi = connecte(request)
     exiger(moi, hid, "administration")
-    form = await request.form()
+    form = await formulaire(request)
     roles = [r for r in ROLES if form.get(r)]
     with db.proprio() as c:
         if str(uid) == str(moi["id"]) and "administration" not in roles:
@@ -2453,7 +2463,7 @@ async def roles_membre(request: Request, hid: str, uid: str):
 async def roles_entreprise(request: Request, hid: str, pid: str):
     moi = connecte(request)
     exiger(moi, hid, "administration")
-    form = await request.form()
+    form = await formulaire(request)
     roles = [r for r in ROLES if form.get(r) and r != "administration"]
     with db.proprio() as c:
         if roles:
@@ -2485,7 +2495,7 @@ def retirer_prestataire(request: Request, hid: str, pid: str, confirmer: str = F
 async def inviter_personne(request: Request, hid: str):
     moi = connecte(request)
     exiger(moi, hid, "administration")
-    form = await request.form()
+    form = await formulaire(request)
     email = str(form.get("email") or "").strip().lower()
     roles = [r for r in ROLES if form.get(r)]
     if not EMAIL_RE.match(email) or not roles:

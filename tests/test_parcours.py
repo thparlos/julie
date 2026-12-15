@@ -126,6 +126,15 @@ with TestClient(main.app) as app:
     ok("1 téléphone(s) ont encore un nom technique" in r.text and "le client sache" in r.text, "prestataire alerté d'un nom technique")
     m = next(m for m in reversed(mails) if "est connecté" in m[1])
     ok("Poste 230 → 230/SIP  (à renommer)" in m[2], "e-mail : nom technique signalé au client")
+    # Gros standard : plus de 1000 champs (5 par téléphone), dont des postes « Ne pas importer » (bug « Too many fields »)
+    gros = {"cx": cx, "poste_201": "on", "poste_230": "on", "service_201": "Réception", "service_230": "Spa",
+            "numero_0493000010": "on"}
+    for i in range(300):
+        n = str(5000 + i)
+        gros.update({f"nom_{n}": f"Chambre {n}", f"genre_{n}": "poste", f"service_{n}": n, f"exclu_{n}": "1"})
+    r = pre.post(f"/h/{hid}/integration/postes", data=gros)
+    ok(len(gros) > 1000 and r.status_code == 200 and "Standard connecté" in r.text and "Too many fields" not in r.text,
+       "formulaire des téléphones de plus de 1000 champs accepté")
     pre.post(f"/h/{hid}/integration/postes", data={"cx": cx, "poste_201": "on", "poste_230": "on",
              "service_201": "Réception", "service_230": "Spa", "numero_0493000010": "on"})
     with db.proprio() as c:
