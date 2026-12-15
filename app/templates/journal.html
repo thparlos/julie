@@ -8,11 +8,32 @@
 {% else %}
 {% include "partiels/collecte.html" %}
 {% with action=None, bouton='Afficher', memo=True %}{% include "partiels/periode.html" %}{% endwith %}
-<div class="carte plat">
-  <div class="ligne" style="padding:16px 20px"><h2 class="pousse">{% if per.periode == 'tout' %}{{ appels|length }} appel(s) les plus récents{% else %}{{ appels|length }}{% if appels|length >= limite %}+{% endif %} appel(s) · {{ per.libelle }}{% endif %}</h2>
-    <span class="discret">{% if derniere and derniere.fin %}Mis à jour le {{ derniere.fin.strftime('%d/%m à %H:%M') }}{% endif %}</span></div>
-  {% include "partiels/appels.html" %}
+<div class="tuiles-journal">
+  <a class="tuile{{ ' sel' if not filtre }}" href="{{ liens[''] }}"><span class="discret">Appels entrants répondus</span><b>{{ t.repondus }}</b><span class="discret">sur {{ t.entrants }}</span></a>
+  <a class="tuile{{ ' sel' if filtre == 'reservations' }}" href="{{ liens['reservations'] }}"><span class="discret">Réservations</span><b class="c-ok">{{ t.reservations }}</b><span class="discret">{{ t.reservations_faites }} faite{{ 's' if t.reservations_faites > 1 }} au téléphone, {{ t.reservations - t.reservations_faites }} probable{{ 's' if t.reservations - t.reservations_faites > 1 }}</span></a>
+  <a class="tuile{{ ' sel' if filtre == 'rappeler' }}" href="{{ liens['rappeler'] }}"><span class="discret">À rappeler</span><b class="c-att">{{ t.rappeler }}</b><span class="discret">{% if t.rappeler_relances %}dont {{ t.rappeler_relances }} client{{ 's' if t.rappeler_relances > 1 }} déjà en contact{% else %}d'après les conversations{% endif %}</span></a>
+  <a class="tuile{{ ' sel' if filtre == 'mecontents' }}" href="{{ liens['mecontents'] }}"><span class="discret">Clients mécontents ou impatients</span><b class="c-ko">{{ t.mecontents }}</b><span class="discret">sur {{ t.analyses }} conversation{{ 's' if t.analyses > 1 }} analysée{{ 's' if t.analyses > 1 }}</span></a>
 </div>
-<p class="discret">{% if per.periode == 'tout' %}Les 200 derniers appels sont affichés ; l'export CSV contient tout le journal.{% else %}L'export CSV contient tous les appels de la période choisie.{% endif %} Les numéros des appelants ne sont jamais conservés : « Client #a1f3 » est une empreinte qui permet de repérer les rappels.</p>
+<form method="get" class="journal-outils" role="search">
+  {% if per.periode != 'tout' %}<input type="hidden" name="periode" value="{{ per.periode }}">{% endif %}
+  {% if per.periode == 'dates' %}<input type="hidden" name="du" value="{{ per.du }}"><input type="hidden" name="au" value="{{ per.au }}">{% endif %}
+  {% if filtre %}<input type="hidden" name="filtre" value="{{ filtre }}">{% endif %}
+  <div class="puces">
+    <a class="puce{{ ' on' if not filtre }}" href="{{ liens[''] }}">Tous</a>
+    {% for k, v in filtres.items() %}<a class="puce{{ ' on' if filtre == k }}" href="{{ liens[k] }}">{{ v }}</a>{% endfor %}
+  </div>
+  <label class="recherche"><span class="sr">Rechercher dans le journal</span><input type="search" name="q" value="{{ q }}" placeholder="Rechercher : parking, facture, #4a41, réservation…"></label>
+  <button class="btn2 petit">Rechercher</button>{% if q %}<a class="btn3 petit" href="{{ liens[filtre or ''] }}">Effacer</a>{% endif %}
+</form>
+<div class="journal-grille{{ ' avec-fil' if fil }}" data-hotel="{{ h.id }}">
+  <div class="carte plat">
+    <div class="ligne" style="padding:16px 20px"><h2 class="pousse">{% if filtre or q %}{{ appels|length }} appel(s) sur {{ total }}{% elif per.periode == 'tout' %}{{ appels|length }} appel(s) les plus récents{% else %}{{ appels|length }}{% if appels|length >= limite %}+{% endif %} appel(s) · {{ per.libelle }}{% endif %}</h2>
+      <span class="discret">{% if derniere and derniere.fin %}Mis à jour le {{ derniere.fin.strftime('%d/%m à %H:%M') }}{% endif %}</span></div>
+    {% with fil_actif=fil.courant if fil else None, recherche_active=(filtre or q) %}{% include "partiels/appels.html" %}{% endwith %}
+  </div>
+  <aside class="panneau-fil" id="panneau-fil"{% if not fil %} hidden{% endif %}>{% if fil %}{% include "partiels/fil_client.html" %}{% endif %}</aside>
+</div>
+<script src="/static/journal.js?v={{ V }}"></script>
+<p class="discret">{% if per.periode == 'tout' %}Les 200 derniers appels sont affichés ; l'export CSV contient tout le journal.{% else %}L'export CSV contient tous les appels de la période choisie.{% endif %} Les numéros des appelants ne sont jamais conservés : « Client #a1f3 » est une empreinte qui permet de relier les appels d'un même client sur 90 jours. Cliquez dessus pour voir son fil.</p>
 {% endif %}
 {% endblock %}

@@ -1,18 +1,32 @@
-<div class="tableau"><table class="stack">
-  <thead><tr><th>Date</th><th>Type</th><th>Appelant</th><th>Parcours</th><th>Durée</th><th>Statut</th><th>Synthèse</th></tr></thead>
-  <tbody>
-  {% for a in appels %}
-  <tr><td>{{ a.debut.strftime('%d/%m %H:%M') if a.debut else '—' }}</td>
-    <td>{{ {'Inbound':'Entrant','Outbound':'Sortant','Internal':'Interne'}.get(a.type, a.type or '—') }}</td>
-    <td>{% if a.appelant %}Client #{{ a.appelant }}{% if a.rappels %} <span class="badge att">rappel</span>{% endif %}{% else %}—{% endif %}</td>
-    <td>{{ a.parcours }}{% if a.transfere %} <span class="badge neutre">transfert</span>{% endif %}</td><td>{{ duree(a.traitement_s or a.duree_s) }}</td>
-    <td><span class="badge {{ {'Répondu':'ok','Sans réponse':'ko','Abandonné':'ko'}.get(a.statut, 'att') }}">{{ a.statut }}</span></td>
-    <td class="discret">{% if a.resume %}{% if a.langue and a.langue != 'fr' %}<span class="badge neutre">{{ a.langue|upper }}</span> {% endif %}{{ a.resume }}
-      {% elif a.analyse in ('attendu', 'en_cours') %}analyse en cours
-      {% elif a.analyse == 'absent' %}pas d'enregistrement
-      {% elif a.analyse == 'erreur' %}analyse en échec
-      {% else %}—{% endif %}</td></tr>
-  {% else %}
-  <tr><td colspan="7" class="discret">Aucun appel importé pour l'instant. La collecte passe toutes les 5 minutes.</td></tr>
-  {% endfor %}
-  </tbody></table></div>
+{# Liste des appels en cartes : contexte de l'appelant, parcours, synthèse, résultat, ressenti, suivi.
+   Variables : appels, h ; fil_actif (facultatif) : appel dont le fil du client est ouvert. #}
+<div class="appels">
+{% for a in appels %}
+  <article class="appel{% if fil_actif and fil_actif == a.id %} actif{% endif %}" id="appel-{{ a.id }}">
+    <div class="appel-tete">
+      <span class="appel-heure">{{ a.debut.strftime('%d/%m %H:%M') if a.debut else '—' }}</span>
+      {% if a.appelant %}<a class="appel-client" href="/h/{{ h.id }}/journal?fil={{ a.id }}#fil" data-fil="{{ a.id }}" title="Voir tous les appels de ce client">Client #{{ a.appelant }}</a>{% else %}<span class="appel-client">Appelant inconnu</span>{% endif %}
+      {% for p in a.contexte_appelant %}<span class="badge {{ p.classe }}">{{ p.texte }}</span>{% endfor %}
+      <span class="appel-droite">
+        <span class="badge {{ {'Répondu':'ok','Sans réponse':'ko','Abandonné':'ko'}.get(a.statut, 'att') }}">{{ a.statut }}</span>
+        <span class="badge neutre">{{ {'Inbound':'Entrant','Outbound':'Sortant','Internal':'Interne'}.get(a.type, a.type or '—') }} · {{ duree(a.traitement_s or a.duree_s) }}</span>
+      </span>
+    </div>
+    {% if a.etapes %}<div class="parcours-etapes" aria-label="Parcours de l'appel">
+      {% for e in a.etapes %}{% if not loop.first %}<span class="fl" aria-hidden="true">→</span>{% endif %}<span class="etape {{ e.etat }}">{{ e.nom }}{% if e.etat == 'repond' %} · répondu{% elif e.etat == 'messagerie' %} · messagerie{% else %} · pas décroché{% endif %}</span>{% endfor %}
+    </div>{% endif %}
+    <p class="appel-resume">{% if a.resume %}{% if a.langue and a.langue != 'fr' %}<span class="badge neutre">{{ a.langue|upper }}</span> {% endif %}{{ a.resume }}{% if a.contexte %} <strong>{{ a.contexte }}</strong>{% endif %}
+      {% elif a.analyse in ('attendu', 'en_cours') %}<span class="discret">Analyse de la conversation en cours.</span>
+      {% elif a.analyse == 'absent' %}<span class="discret">Pas d'enregistrement pour cet appel.</span>
+      {% elif a.analyse == 'erreur' %}<span class="discret">Analyse en échec.</span>
+      {% else %}<span class="discret">Pas de synthèse.</span>{% endif %}</p>
+    {% if a.resume and a.issue %}<div class="appel-resultat">
+      <span class="lbl">Résultat</span><span class="badge {{ a.couleur_issue }}">● {{ a.issue }}</span>
+      {% if a.ressenti %}<span class="lbl">Ressenti</span><span class="badge {{ a.couleur_ressenti }}">{{ a.ressenti }}</span>{% endif %}
+      {% if a.a_rappeler is not none %}<span class="lbl">Suivi</span>{% if a.a_rappeler %}<span class="badge att"{% if a.suivi %} title="{{ a.suivi }}"{% endif %}>☎ À rappeler{% if a.suivi_service %} · {{ a.suivi_service }}{% endif %}</span>{% if a.suivi %} <span class="discret">{{ a.suivi }}</span>{% endif %}{% else %}<span class="badge neutre">Aucun</span>{% endif %}{% endif %}
+    </div>{% endif %}
+  </article>
+{% else %}
+  <p class="discret vide-appels">{% if recherche_active %}Aucun appel ne correspond à ce filtre ou à cette recherche.{% else %}Aucun appel importé pour l'instant. La collecte passe toutes les 5 minutes.{% endif %}</p>
+{% endfor %}
+</div>

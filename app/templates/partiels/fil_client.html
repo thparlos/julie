@@ -1,0 +1,15 @@
+{# Fil d'un client : tous ses appels (même empreinte de numéro) sur 90 jours. Variable : fil #}
+<div class="fil-client" id="fil">
+  <div class="ligne"><span class="discret pousse">Fil du client</span><a class="btn3 petit" href="#" data-fermer-fil aria-label="Fermer le fil du client">Fermer</a></div>
+  <h2>Client #{{ fil.appelant }} · {{ fil.appels|length }} appel{{ 's' if fil.appels|length > 1 }}</h2>
+  <p class="discret">Le numéro n'est jamais affiché ni conservé. Appels reliés sur 90 jours.</p>
+  <ul class="fil">
+  {% for a in fil.appels %}
+    <li class="{{ 'courant' if a.id == fil.courant }}"><span class="d">{{ a.debut.strftime('%d/%m/%Y %H:%M') if a.debut else '—' }} · {{ {'Inbound':'entrant','Outbound':"l'hôtel appelle",'Internal':'interne'}.get(a.type, a.type or '') }} · {{ duree(a.traitement_s or a.duree_s) }}</span><br>
+      {% if a.resume %}{{ a.resume }}{% elif a.statut != 'Répondu' %}{{ a.statut }}, pas de conversation.{% else %}Pas de synthèse.{% endif %}
+      {% if a.resume and a.issue %}<span class="badge {{ a.couleur_issue }}">{{ a.issue }}</span>{% elif a.statut != 'Répondu' %}<span class="badge ko">{{ a.statut }}</span>{% endif %}
+      {% if a.a_rappeler %}<span class="badge att">☎ À rappeler</span>{% endif %}</li>
+  {% endfor %}
+  </ul>
+  {% if fil.contexte %}<div class="encadre"><strong>En résumé :</strong> {{ fil.contexte }}</div>{% endif %}
+</div>

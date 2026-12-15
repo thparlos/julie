@@ -79,7 +79,7 @@ def _version_statique() -> str:
     """Empreinte des fichiers CSS/JS : leur adresse change à chaque version, le navigateur ne garde pas l'ancienne."""
     import hashlib
     h = hashlib.sha1()
-    for f in ("style.css", "tableau.js", "assistant.js"):
+    for f in ("style.css", "tableau.js", "assistant.js", "journal.js"):
         h.update((ICI / "static" / f).read_bytes())
     return h.hexdigest()[:10]
 
@@ -1001,13 +1001,33 @@ def _requete_periode(p) -> str:
 
 
 @app.get("/h/{hid}/journal", response_class=HTMLResponse)
-def journal(request: Request, hid: str, periode: str = "", du: str = "", au: str = ""):
+def journal(request: Request, hid: str, periode: str = "", du: str = "", au: str = "", filtre: str = "", q: str = "",
+            fil: int | None = None):
     moi, ctx = pilotage(request, hid)
     p = periode_demandee(ctx["h"], periode, du, au)
     limite = 200 if p["periode"] == "tout" else 1000
+    filtre = filtre if filtre in indicateurs.FILTRES else ""
+    q = q.strip()[:100]
+    tous = indicateurs.appels(moi["id"], hid, limite, p["debut"], p["fin"])
+    requete = _requete_periode(p)
+
+    def lien(f):
+        return requete + ("&" if requete else "?") + f"filtre={f}" if f else (requete or "?")
     return page(request, "journal.html", moi=moi, **ctx, **etat_connexion(hid), per=p, periodes_liste=PERIODES_LISTE,
-                appels=indicateurs.appels(moi["id"], hid, limite, p["debut"], p["fin"]), limite=limite,
-                requete=_requete_periode(p), menu="journal")
+                appels=indicateurs.filtrer(tous, filtre, q), total=len(tous), t=indicateurs.tuiles(tous), limite=limite,
+                filtre=filtre, q=q, filtres=indicateurs.FILTRES, liens={f: lien(f) for f in ["", *indicateurs.FILTRES]},
+                fil=indicateurs.fil_client(moi["id"], hid, fil) if fil else None,
+                requete=requete, menu="journal")
+
+
+@app.get("/h/{hid}/journal/fil/{appel_id}", response_class=HTMLResponse)
+def journal_fil(request: Request, hid: str, appel_id: int):
+    """Fil d'un client (tous ses appels sur 90 jours), chargé dans le panneau du journal."""
+    moi, ctx = pilotage(request, hid)
+    fil = indicateurs.fil_client(moi["id"], hid, appel_id)
+    if not fil:
+        raise HTTPException(404, "Appel introuvable ou sans numéro appelant.")
+    return tpl.TemplateResponse(request, "partiels/fil_client.html", {"fil": fil, "h": ctx["h"]})
 
 
 def exiger_export(moi, hid):
@@ -1027,12 +1047,14 @@ def journal_csv(request: Request, hid: str, periode: str = "", du: str = "", au:
     sortie = io.StringIO()
     w = csv.writer(sortie, delimiter=";")
     w.writerow(["Date", "Type", "Appelant (empreinte)", "Rappel", "Parcours", "Transfert", "Durée (s)", "Statut",
-                "Langue", "Synthèse"])
+                "Langue", "Synthèse", "Résultat", "Ressenti", "À rappeler", "Suivi", "Lien avec les appels précédents"])
     for a in indicateurs.appels(moi["id"], hid, 1_000_000, p["debut"], p["fin"]):
         w.writerow([a["debut"].strftime("%Y-%m-%d %H:%M:%S") if a["debut"] else "", a["type"] or "",
                     a["appelant"] or "", "oui" if a.get("rappels") else "", a["parcours"] or "",
                     "oui" if a.get("transfere") else "", a.get("traitement_s") or a.get("duree_s") or "",
-                    a["statut"] or "", a.get("langue") or "", a.get("resume") or ""])
+                    a["statut"] or "", a.get("langue") or "", a.get("resume") or "", a.get("issue") or "",
+                    a.get("ressenti") or "", {True: "oui", False: "non"}.get(a.get("a_rappeler"), ""),
+                    " · ".join(x for x in (a.get("suivi_service"), a.get("suivi")) if x), a.get("contexte") or ""])
     nom = re.sub(r"[^A-Za-z0-9]+", "-", ctx["h"]["nom"]).strip("-").lower() or "organisation"
     return Response("\ufeff" + sortie.getvalue(), media_type="text/csv; charset=utf-8",
                     headers={"Content-Disposition": f'attachment; filename="callplot-journal-{nom}'

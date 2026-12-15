@@ -1,5 +1,29 @@
 {% extends "hotel_base.html" %}
-{% block titre %}Téléphones{% endblock %}
+{% block titre %}Téléphones<script>
+/* Recherche dans la liste des téléphones : numéro, type, nom du standard, nom affiché, membres, numéros entrants. */
+(function () {
+  const champ = document.getElementById("cherche-postes");
+  if (!champ) return;
+  const lignes = [...document.querySelectorAll("table.stack tbody tr")];
+  const nb = document.getElementById("nb-postes"), aucun = document.getElementById("aucun-poste");
+  const norme = t => (t || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+  function filtrer() {
+    const mots = norme(champ.value).split(/\s+/).filter(Boolean);
+    let vus = 0;
+    for (const tr of lignes) {
+      const texte = norme(tr.textContent + " " + [...tr.querySelectorAll("input[type=text]")].map(i => i.value).join(" "));
+      const ok = mots.every(m => texte.includes(m));
+      tr.hidden = !ok; if (ok) vus++;
+    }
+    nb.textContent = mots.length ? `${vus} sur ${lignes.length} téléphone${lignes.length > 1 ? "s" : ""}`
+                                 : `${lignes.length} téléphone${lignes.length > 1 ? "s" : ""}`;
+    aucun.hidden = vus > 0;
+  }
+  champ.addEventListener("input", filtrer);
+  champ.addEventListener("keydown", e => { if (e.key === "Enter") e.preventDefault(); });
+})();
+</script>
+{% endblock %}
 {% block contenu %}
 <div class="entete"><div class="t"><h1>Téléphones</h1><p class="question">Le nom sous lequel chaque téléphone apparaît dans les statistiques et les comptes rendus.</p></div>
   <a class="btn3" href="/h/{{ h.id }}/{{ 'standard' if 'administration' in roles else 'integration' }}">Retour aux intégrations</a></div>
@@ -12,6 +36,10 @@
   {% if postes %}
   <datalist id="noms">{% for s in services %}<option value="{{ s }}">{% endfor %}</datalist>
   <input type="hidden" name="exclusions" value="1">
+  <div class="recherche-postes" role="search">
+    <label class="recherche"><span class="sr">Rechercher un téléphone</span><input type="search" id="cherche-postes" placeholder="Rechercher un numéro, un nom, un membre…" autocomplete="off"></label>
+    <span class="discret" id="nb-postes" role="status">{{ postes|length }} téléphone{{ 's' if postes|length > 1 }}</span>
+  </div>
   <div class="tableau"><table class="stack"><thead><tr><th>Numéro</th><th>Type</th><th>Nom dans le standard</th><th>Nom affiché dans CallPlot</th><th>Ne pas importer</th></tr></thead><tbody>
   {% for p in postes %}
     <tr class="{{ 'pris' if p.exclu }}"><td><strong>{{ p.numero }}</strong></td><td class="discret">{{ p.libelle_genre }}</td>
@@ -23,6 +51,7 @@
       <td><input type="checkbox" name="exclu_{{ p.id }}" value="1" aria-label="Ne pas importer {{ p.numero }}" {{ 'checked' if p.exclu }}></td></tr>
   {% endfor %}
   </tbody></table></div>
+  <p class="discret" id="aucun-poste" style="padding:0 20px" hidden>Aucun téléphone ne correspond à cette recherche.</p>
   <p class="discret" style="padding:0 20px">« Ne pas importer » : pour un poste de test, par exemple. Il reste dans la liste, mais les appels qui ne passent que par lui sont ignorés, et ceux déjà importés sont retirés des statistiques.</p>
   <div style="padding:14px 20px" class="ligne"><button class="btn">Enregistrer les noms</button>
     {% if cx %}<a class="btn3" href="/h/{{ h.id }}/integration?etape=4&cx={{ cx.id }}">Ajouter ou retirer des postes du standard</a>{% endif %}</div>
@@ -31,4 +60,28 @@
     <a class="btn2" href="/h/{{ h.id }}/{{ 'standard' if 'administration' in roles else 'integration' }}">Connecter le standard</a></div>
   {% endif %}
 </form>
+<script>
+/* Recherche dans la liste des téléphones : numéro, type, nom du standard, nom affiché, membres, numéros entrants. */
+(function () {
+  const champ = document.getElementById("cherche-postes");
+  if (!champ) return;
+  const lignes = [...document.querySelectorAll("table.stack tbody tr")];
+  const nb = document.getElementById("nb-postes"), aucun = document.getElementById("aucun-poste");
+  const norme = t => (t || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+  function filtrer() {
+    const mots = norme(champ.value).split(/\s+/).filter(Boolean);
+    let vus = 0;
+    for (const tr of lignes) {
+      const texte = norme(tr.textContent + " " + [...tr.querySelectorAll("input[type=text]")].map(i => i.value).join(" "));
+      const ok = mots.every(m => texte.includes(m));
+      tr.hidden = !ok; if (ok) vus++;
+    }
+    nb.textContent = mots.length ? `${vus} sur ${lignes.length} téléphone${lignes.length > 1 ? "s" : ""}`
+                                 : `${lignes.length} téléphone${lignes.length > 1 ? "s" : ""}`;
+    aucun.hidden = vus > 0;
+  }
+  champ.addEventListener("input", filtrer);
+  champ.addEventListener("keydown", e => { if (e.key === "Enter") e.preventDefault(); });
+})();
+</script>
 {% endblock %}

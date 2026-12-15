@@ -367,3 +367,45 @@ summary.btn3::-webkit-details-marker{display:none}
 .asst-saisie textarea{min-height:42px;max-height:120px;resize:none;font-size:14px}
 @media (max-width:640px){.asst-racine{right:12px;bottom:12px}}
 @media print{.asst-racine{display:none}}
+/* Journal d'appels en cartes (synthèses enrichies, maquette du 15 décembre 2026) */
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+.c-ok{color:var(--ok)}.c-att{color:var(--att)}.c-ko{color:var(--ko)}
+.tuiles-journal{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px}
+.tuile{display:flex;flex-direction:column;background:var(--surface);border:1px solid var(--bord);border-radius:12px;padding:12px 14px;color:var(--encre);text-decoration:none}
+.tuile:hover{border-color:#B9C6C2;color:var(--encre)}.tuile b{font-size:26px;line-height:1.3}
+.tuile.sel{border-color:var(--accent);box-shadow:0 0 0 2px var(--accent-doux)}
+.journal-outils{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+.puces{display:flex;flex-wrap:wrap;gap:6px;flex:1 1 auto}
+.puce{border:1px solid var(--bord);background:var(--surface);border-radius:999px;padding:4px 12px;font-size:13px;color:var(--encre);text-decoration:none}
+.puce:hover{color:var(--encre);border-color:#B9C6C2}.puce.on{background:var(--accent);border-color:var(--accent);color:#fff}
+.recherche{flex:0 1 340px}.recherche input{min-height:36px}
+.journal-grille{display:grid;grid-template-columns:1fr;gap:16px;align-items:start}
+.journal-grille.avec-fil{grid-template-columns:minmax(0,1fr) 360px}
+@media (max-width:980px){.journal-grille.avec-fil{grid-template-columns:1fr}}
+.panneau-fil{background:var(--surface);border:1px solid var(--bord);border-radius:12px;padding:16px;position:sticky;top:16px;max-height:calc(100vh - 32px);overflow:auto}
+.appels{display:flex;flex-direction:column}
+.appel{padding:14px 20px;border-top:1px solid var(--ligne);display:flex;flex-direction:column;gap:8px}
+.appel.actif{background:#F3FAF9;box-shadow:inset 3px 0 0 var(--accent)}
+.appel-tete{display:flex;align-items:center;gap:8px 10px;flex-wrap:wrap}
+.appel-heure{font-weight:700}.appel-client{font-weight:600}
+.appel-droite{margin-left:auto;display:flex;gap:6px;flex-wrap:wrap}
+.parcours-etapes{display:flex;align-items:center;gap:4px;flex-wrap:wrap;font-size:12.5px}
+.etape{border:1px solid var(--bord);border-radius:6px;padding:1px 8px;background:#fff}
+.etape.rate{border-style:dashed;color:var(--ko);background:#FFF8F7}
+.etape.messagerie{border-style:dashed;color:var(--att);background:var(--att-fond)}
+.etape.repond{border-color:#9FCBB0;background:var(--ok-fond);color:var(--ok);font-weight:600}
+.parcours-etapes .fl{color:#9AA6A3}
+.appel-resume{color:#24302D}
+.appel-resultat{display:flex;gap:6px;flex-wrap:wrap;align-items:center;padding-top:8px;border-top:1px dashed var(--ligne)}
+.appel-resultat .lbl{font-size:11px;text-transform:uppercase;letter-spacing:.04em;color:var(--gris);margin-left:4px}
+.appel-resultat .lbl:first-child{margin-left:0}
+.vide-appels{padding:20px}
+.fil-client h2{margin-top:2px}
+.fil{list-style:none;margin:14px 0 0;padding:0 0 0 16px;border-left:2px solid var(--bord)}
+.fil li{position:relative;margin-bottom:14px;font-size:14px}
+.fil li::before{content:"";position:absolute;left:-23px;top:5px;width:12px;height:12px;border-radius:50%;background:#fff;border:2px solid var(--accent)}
+.fil li.courant::before{background:var(--accent)}
+.fil .d{font-size:12px;color:var(--gris)}
+.encadre{background:var(--att-fond);color:var(--att);border-radius:8px;padding:10px 12px;margin-top:4px;font-size:13.5px}
+.recherche-postes{display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:0 20px 14px}
+.recherche-postes input{max-width:380px}

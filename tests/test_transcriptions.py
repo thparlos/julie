@@ -70,6 +70,7 @@ def ia_simulee(req: httpx.Request):
         donnees = json.loads(corps["messages"][1]["content"])
         tr = donnees["transcription"]
         if "spa" in tr:
+            ok(donnees["appels_precedents"] == [], "premier appel du numéro : aucun appel précédent transmis")
             r = {"resume": "Le client John Smith demande l'heure d'ouverture du spa ; réponse : 9 h.", "issue": "Renseigné",
                  "langue": "en", "langues": ["en"],
                  "sujets": [{"code": "nouveau", "libelle": "Horaires du spa", "service": "Réception",
@@ -82,11 +83,17 @@ def ia_simulee(req: httpx.Request):
                              "reformulation": "Réserver une table ce soir", "repondu": True},
                             {"code": "nouveau", "libelle": "Parking", "service": None,
                              "reformulation": "Le parking est-il gratuit ?", "repondu": False}]}
-            ok("modification_de_reservation" in codes, "le catalogue de l'hôtel est transmis au modèle")
+            ok("horaires_du_spa" in codes, "le catalogue de l'hôtel est transmis au modèle")
         else:
             ok("[Partie 2]" in tr, "deux enregistrements d'un même appel transcrits à la suite")
+            av = donnees["appels_precedents"]
+            ok(len(av) == 4 and any(p["resume"] and "spa" in p["resume"] for p in av) and any(not p["decroche"] for p in av)
+               and "0611" not in json.dumps(av), "appels précédents du même numéro transmis (synthèses, appel manqué), sans le numéro")
             r = {"resume": "Le client veut modifier la réservation AB12CD34, rappel au 06 11 22 33 44.",
-                 "issue": "Rappel nécessaire", "langue": "en", "langues": ["fr", "en"],
+                 "issue": "Rappel nécessaire", "ressenti": "Impatient", "a_rappeler": True,
+                 "suivi": "Rappeler le client au 06 11 22 33 44 pour modifier sa réservation.", "suivi_service": "Réception",
+                 "contexte": "Rappelle après un appel manqué, déjà venu pour les horaires du spa.",
+                 "langue": "en", "langues": ["fr", "en"],
                  "sujets": [{"code": "nouveau", "libelle": "Modification de réservation", "service": "Réception",
                              "reformulation": "Modifier la réservation AB12CD34", "repondu": False}]}
         return httpx.Response(200, json={"choices": [{"message": {"content": json.dumps(r, ensure_ascii=False)}}],
@@ -214,9 +221,41 @@ with TestClient(main.app) as app:
         except ia.ErreurIA as e:
             ok("Invalid file format" in str(e), "seul fichier refusé : l'appel passe en échec avec le motif")
 
+    with db.proprio() as c:
+        y = c.execute("select y.* from syntheses y join appels a on a.id = y.appel_id where a.uid = %s", (U["deux"],)).fetchone()
+        y_fr = c.execute("select y.* from syntheses y join appels a on a.id = y.appel_id where a.uid = %s", (U["fr"],)).fetchone()
+    ok(y["ressenti"] == "Impatient" and y["a_rappeler"] and y["suivi_service"] == "Réception" and "06 11" not in y["suivi"]
+       and "appel manqué" in y["contexte"], "synthèse enrichie : ressenti, suivi anonymisé, lien avec les appels précédents")
+    ok(y_fr["ressenti"] is None and y_fr["a_rappeler"] is False and y_fr["contexte"] is None,
+       "réponse sans les nouveaux champs : valeurs vides, pas d'erreur")
+
     # ------------------------------------------------------------------ 5. pages et tableau de bord
+    r = app.get(f"/h/{hid}/journal")
+    ok("5e appel de la journée" in r.text and "Premier appel" in r.text, "journal : contexte de l'appelant (n-ième appel, premier appel)")
+    ok("☎ À rappeler · Réception" in r.text and "Impatient" in r.text and "Rappelle après un appel manqué" in r.text
+       and "Réservation prise" in r.text, "journal : résultat, ressenti, suivi et lien avec les appels précédents")
+    ok('class="etape repond">Réception · répondu' in r.text and 'class="etape rate">Réception · pas décroché' in r.text,
+       "journal : parcours en étapes (répondu, pas décroché)")
+    ok('class="tuile sel"' in r.text and "filtre=rappeler" in r.text, "journal : tuiles et filtres")
+    r = app.get(f"/h/{hid}/journal?filtre=rappeler")
+    ok(r.text.count('<article class="appel') == 1 and "modifier la réservation" in r.text, "filtre « À rappeler » : un seul appel")
+    r = app.get(f"/h/{hid}/journal?q=PARKING")
+    ok(r.text.count('<article class="appel') == 1 and "parking" in r.text and "1 appel(s) sur 5" in r.text, "recherche dans le journal (casse ignorée)")
+    r = app.get(f"/h/{hid}/journal?q=introuvable")
+    ok("Aucun appel ne correspond" in r.text, "recherche sans résultat")
+    with db.proprio() as c:
+        id_deux = c.execute("select id from appels where uid = %s", (U["deux"],)).fetchone()["id"]
+    r = app.get(f"/h/{hid}/journal/fil/{id_deux}")
+    ok(r.status_code == 200 and "5 appels" in r.text and r.text.count("<li") == 5 and "Sans réponse" in r.text
+       and "Rappelle après un appel manqué" in r.text, "fil du client : ses 5 appels et le résumé")
+    r = app.get(f"/h/{hid}/journal?fil={id_deux}")
+    ok('id="panneau-fil">' in r.text and "Fil du client" in r.text, "fil du client ouvert directement par l'adresse")
+    r = app.get(f"/h/{hid}/journal.csv")
+    ok("Résultat;Ressenti;À rappeler;Suivi" in r.text and "Impatient;oui;Réception" in r.text, "export CSV avec les nouveaux champs")
+    r = app.get(f"/h/{hid}/telephones")
+    ok('id="cherche-postes"' in r.text and "1 téléphone" in r.text, "page Téléphones : champ de recherche")
     r = app.get(f"/h/{hid}")
-    ok("Le client veut modifier la réservation" in r.text and "pas d'enregistrement" in r.text, "colonne Synthèse remplie")
+    ok("Le client veut modifier la réservation" in r.text and "Pas d'enregistrement pour cet appel" in r.text, "synthèse affichée dans les derniers appels")
     r = app.get(f"/h/{hid}/reglages")
     ok("appel(s) analysé(s)" in r.text and "€ HT" in r.text, "consommation du mois affichée")
     s = app.get(f"/h/{hid}/stats.json?periode=7j&comparer=non&type=entrants").json()
@@ -240,6 +279,8 @@ with TestClient(main.app) as app:
         c.execute("update utilisateurs set email_verifie_le = now() where email = 'paul@autre.test'")
         hid2 = c.execute("select id from hotels where nom = 'Autre'").fetchone()["id"]
     ok(autre.get(f"/h/{hid}/stats.json").status_code == 403, "pas d'accès au tableau d'un autre hôtel")
+    ok(autre.get(f"/h/{hid}/journal/fil/{id_deux}", follow_redirects=False).status_code in (303, 403, 404),
+       "pas d'accès au fil d'un client d'un autre hôtel")
     with db.proprio() as c:
         s2 = stats.calculer(c, hid2, "7j")
     ok("Activez l'analyse" in next(c for c in s2["cartes"] if c["id"] == "cv-tuiles")["manque"], "hôtel sans analyse : invitation à l'activer")
