@@ -1,0 +1,40 @@
+{# Champ de recherche qui filtre, dans le navigateur, les lignes du tableau d'id « cible ».
+   Les lignes masquées gardent leurs champs : tout est envoyé à l'enregistrement, rien n'est perdu.
+   Le champ n'a pas de « name » : il n'est pas envoyé avec le formulaire. #}
+<div class="recherche-lignes" data-cible="{{ cible }}">
+  <label class="champ"><span>Rechercher un téléphone</span>
+    <input type="search" placeholder="Numéro ou nom, par ex. 201 ou réception" autocomplete="off" aria-controls="{{ cible }}"></label>
+  <span class="discret compte" aria-live="polite"></span>
+</div>
+<script>
+(function (bloc) { document.addEventListener('DOMContentLoaded', function () {   // le tableau est placé après ce champ
+  var table = document.getElementById(bloc.dataset.cible);
+  if (!table) return;
+  var champ = bloc.querySelector('input'), compte = bloc.querySelector('.compte');
+  var lignes = Array.prototype.slice.call(table.tBodies[0].rows).filter(function (tr) { return !tr.querySelector('td[colspan]'); });
+  var norm = function (s) { return (s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase(); };
+  var vide = document.createElement('tr'); vide.hidden = true;
+  vide.innerHTML = '<td colspan="' + table.tHead.rows[0].cells.length + '" class="discret">Aucun téléphone ne correspond à cette recherche.</td>';
+  table.tBodies[0].appendChild(vide);
+  var texte = function (tr) {   // texte affiché + noms saisis (qui peuvent avoir changé depuis le chargement)
+    var t = tr.textContent;
+    tr.querySelectorAll('input[type=text]').forEach(function (i) { t += ' ' + i.value; });
+    return norm(t);
+  };
+  var filtrer = function () {
+    var mots = norm(champ.value).split(/\s+/).filter(Boolean), n = 0;
+    lignes.forEach(function (tr) {
+      var t = texte(tr), garde = mots.every(function (m) { return t.indexOf(m) !== -1; });
+      tr.hidden = !garde; if (garde) n++;
+    });
+    vide.hidden = n > 0;
+    compte.textContent = mots.length ? n + ' sur ' + lignes.length : lignes.length + ' téléphone' + (lignes.length > 1 ? 's' : '');
+  };
+  champ.addEventListener('input', filtrer); champ.addEventListener('search', filtrer);
+  champ.addEventListener('keydown', function (e) {   // Entrée ne doit pas enregistrer le formulaire ; Échap vide la recherche
+    if (e.key === 'Enter') e.preventDefault();
+    if (e.key === 'Escape' && champ.value) { champ.value = ''; filtrer(); }
+  });
+  filtrer();
+}); })(document.currentScript.previousElementSibling);
+</script>

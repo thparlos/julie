@@ -12,7 +12,8 @@
   {% if postes %}
   <datalist id="noms">{% for s in services %}<option value="{{ s }}">{% endfor %}</datalist>
   <input type="hidden" name="exclusions" value="1">
-  <div class="tableau"><table class="stack"><thead><tr><th>Numéro</th><th>Type</th><th>Nom dans le standard</th><th>Nom affiché dans CallPlot</th><th>Ne pas importer</th></tr></thead><tbody>
+  {% if postes|length > 8 %}<div style="padding:0 20px">{% with cible='liste-telephones' %}{% include "partiels/recherche_lignes.html" %}{% endwith %}</div>{% endif %}
+  <div class="tableau"><table class="stack" id="liste-telephones"><thead><tr><th>Numéro</th><th>Type</th><th>Nom dans le standard</th><th>Nom affiché dans CallPlot</th><th>Ne pas importer</th></tr></thead><tbody>
   {% for p in postes %}
     <tr class="{{ 'pris' if p.exclu }}"><td><strong>{{ p.numero }}</strong></td><td class="discret">{{ p.libelle_genre }}</td>
       <td class="discret">{{ p.nom_yeastar or '—' }}

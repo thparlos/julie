@@ -367,3 +367,6 @@ summary.btn3::-webkit-details-marker{display:none}
 .asst-saisie textarea{min-height:42px;max-height:120px;resize:none;font-size:14px}
 @media (max-width:640px){.asst-racine{right:12px;bottom:12px}}
 @media print{.asst-racine{display:none}}
+.recherche-lignes{display:flex;flex-wrap:wrap;gap:12px;align-items:flex-end;margin:8px 0 12px}
+.recherche-lignes .champ{flex:1 1 280px;max-width:420px;margin:0}
+.recherche-lignes .compte{padding-bottom:10px}
