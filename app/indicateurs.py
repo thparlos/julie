@@ -34,7 +34,7 @@ def _lire(c, hotel_id, where: str, args: tuple, limite: int | None = None):
                        (hotel_id, *args, *((limite,) if limite else ()))).fetchall()
     etapes = defaultdict(list)
     if appels:
-        for e in c.execute("select e.appel_id, e.numero, e.de, e.vers_numero, e.statut, e.conversation_s, e.sonnerie_s, "
+        for e in c.execute("select e.id, e.appel_id, e.numero, e.de, e.vers_numero, e.statut, e.conversation_s, e.sonnerie_s, "
                            "e.messagerie, e.decroche_humain, s.nom service, p.genre, p.membres, p.touches, p.nom_yeastar "
                            "from etapes e left join services s on s.id = e.service_id "
                            "left join postes p on p.id = e.poste_id where e.appel_id = any(%s) "
@@ -204,13 +204,16 @@ def _a_rappeler(a, statut, apres) -> bool:
     return not any(t == "Outbound" or dec for _, t, dec in apres)
 
 
-def numeros_visibles(hotel_id, appel_ids) -> dict:
-    """Numéros en clair des appels à rappeler (organisation qui l'a choisi), lus par le serveur seulement."""
-    if not appel_ids:
+def numeros_visibles(hotel_id, appels_) -> dict:
+    """Numéros en clair, lus par le serveur seulement, selon le choix de l'organisation : ceux des appels à
+    rappeler (« rappel »), ou de tous les appels avec l'extérieur (« tous »). `appels_` : appels enrichis."""
+    if not appels_:
         return {}
     with db.proprio() as c:
-        h = c.execute("select numeros_a_rappeler from hotels where id = %s", (hotel_id,)).fetchone()
-        if not h or not h["numeros_a_rappeler"]:
+        h = c.execute("select numeros_mode from hotels where id = %s", (hotel_id,)).fetchone()
+        mode = (h or {}).get("numeros_mode") or "aucun"
+        appel_ids = [a["id"] for a in appels_ if not a["interne"] and (mode == "tous" or a["rappel_en_attente"])]
+        if mode == "aucun" or not appel_ids:
             return {}
         rows = c.execute("select appel_id, numero_chiffre from numeros_rappel where hotel_id = %s and appel_id = any(%s) "
                          "and expire_le > now()", (hotel_id, list(appel_ids))).fetchall()
@@ -218,6 +221,23 @@ def numeros_visibles(hotel_id, appel_ids) -> dict:
     for r in rows:
         try:
             res[r["appel_id"]] = numero_lisible(securite.dechiffrer(r["numero_chiffre"]))
+        except Exception:                                # noqa: BLE001 — clé changée : le numéro n'est plus lisible
+            continue
+    return res
+
+
+def numeros_etapes(hotel_id, etape_ids) -> dict:
+    """Numéros extérieurs des étapes (transfert vers un numéro qui n'est pas un poste), lus par le serveur seulement."""
+    if not etape_ids:
+        return {}
+    with db.proprio() as c:
+        rows = c.execute("select n.etape_id, n.numero_chiffre from numeros_etapes n join hotels h on h.id = n.hotel_id "
+                         "where n.hotel_id = %s and n.etape_id = any(%s) and n.expire_le > now() "
+                         "and h.numeros_mode <> 'aucun'", (hotel_id, list(etape_ids))).fetchall()
+    res = {}
+    for r in rows:
+        try:
+            res[r["etape_id"]] = numero_lisible(securite.dechiffrer(r["numero_chiffre"]))
         except Exception:                                # noqa: BLE001 — clé changée : le numéro n'est plus lisible
             continue
     return res
@@ -265,7 +285,7 @@ def appels(uid, hotel_id, limite: int = 50, debut=None, fin=None) -> list[dict]:
         contacts = _contacts(c, hotel_id, {a["origine_empreinte"] for a in rows if a["origine_empreinte"]})
         noms = telephones.noms_postes(c, hotel_id)
     res = [_enrichir(a, etapes[a["id"]], contacts, noms) for a in rows]
-    nums = numeros_visibles(hotel_id, [a["id"] for a in res if a["rappel_en_attente"]])
+    nums = numeros_visibles(hotel_id, res)
     for a in res:
         a["numero"] = nums.get(a["id"])
     return res
@@ -322,10 +342,14 @@ def fil_client(uid, hotel_id, appel_id: int) -> dict | None:
         noms = telephones.noms_postes(c, hotel_id)
     rows.reverse()
     appels_ = [_enrichir(r, etapes[r["id"]], contacts, noms) for r in rows]
-    nums = numeros_visibles(hotel_id, [x["id"] for x in appels_ if x["rappel_en_attente"]])
+    nums = numeros_visibles(hotel_id, appels_)
+    for x in appels_:
+        x["numero"] = nums.get(x["id"])
     dernier_ctx = next((r["contexte"] for r in reversed(appels_) if r.get("contexte")), None)
     return {"appelant": a["origine_empreinte"][:4], "appels": appels_, "courant": appel_id, "contexte": dernier_ctx,
             "numero": next((nums[x["id"]] for x in reversed(appels_) if x["id"] in nums), None),
+            "numero_a_rappeler": next((nums[x["id"]] for x in reversed(appels_) if x["id"] in nums
+                                       and x["rappel_en_attente"]), None),
             "a_rappeler": any(x["rappel_en_attente"] for x in appels_),
             "premier": appels_[0]["debut"] if appels_ else None,
             "sans_reponse": sum(1 for x in appels_ if x["type"] == "Inbound" and x["statut"] != "Répondu")}
@@ -355,7 +379,7 @@ def _fleche(prec, e) -> str:
 def _boite(e, suivante, noms) -> dict:
     num = e["vers_numero"]
     if num == "externe":
-        return {"t": "Numéro extérieur", "s": "décroche · conversation " + duree(e["conversation_s"]) if e["decroche_humain"]
+        return {"t": "Numéro extérieur" + (f" · {e['numero_ext']}" if e.get("numero_ext") else ""), "s": "décroche · conversation " + duree(e["conversation_s"]) if e["decroche_humain"]
                 else "renvoi vers l'extérieur", "cls": "repond" if e["decroche_humain"] else "rate"}
     nom = _groupe(e) or "Étape inconnue"
     genre = e.get("genre") or "poste"
@@ -388,9 +412,10 @@ def blocs_parcours(a, legs, noms) -> list[dict]:
         blocs = [{"t": poste, "s": f"appelle un collègue · {heure}", "cls": "depart"}]
     elif a["type"] == "Outbound":
         blocs = [{"t": poste, "s": (f"appelle Client #{a['appelant']}" if a["appelant"] else "appelle un numéro extérieur")
-                  + f" · {heure}", "cls": "depart"}]
+                  + (f" au {a['numero']}" if a.get("numero") else "") + f" · {heure}", "cls": "depart"}]
     else:
-        blocs = [{"t": f"Client #{a['appelant']}" if a["appelant"] else "Appelant inconnu",
+        blocs = [{"t": (f"Client #{a['appelant']}" if a["appelant"] else "Appelant inconnu")
+                  + (f" · {a['numero']}" if a.get("numero") else ""),
                   "s": (f"appelle le {numero_lisible(a['did'])}" if a.get("did") else "appelle") + f" · {heure}", "cls": "depart"}]
     prec = None
     for i, e in enumerate(legs):
@@ -412,8 +437,10 @@ def detail_appel(uid, hotel_id, appel_id: int) -> dict | None:
         contacts = _contacts(c, hotel_id, {rows[0]["origine_empreinte"]} - {None})
         noms = telephones.noms_postes(c, hotel_id)
     a = _enrichir(rows[0], etapes[appel_id], contacts, noms)
-    if a["rappel_en_attente"]:
-        a["numero"] = numeros_visibles(hotel_id, [appel_id]).get(appel_id)
+    a["numero"] = numeros_visibles(hotel_id, [a]).get(appel_id)
+    ext = numeros_etapes(hotel_id, [e["id"] for e in etapes[appel_id] if e["vers_numero"] == "externe"])
+    for e in etapes[appel_id]:
+        e["numero_ext"] = ext.get(e["id"]) or (a["numero"] if a["type"] == "Outbound" else None)
     return {**a, "blocs": blocs_parcours(a, etapes[appel_id], noms)}
 
 

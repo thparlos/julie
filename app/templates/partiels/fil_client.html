@@ -3,9 +3,10 @@
 <div class="fil-client" id="fil">
   <span class="discret">Fiche du client</span>
   <h2>Client #{{ fil.appelant }}</h2>
-  {% if fil.numero %}<div class="encadre rappel-numero">☎ À rappeler : <strong>{{ fil.numero }}</strong><br><span class="discret">Numéro visible tant que le rappel est en attente (30 jours au plus).</span></div>
+  {% if fil.numero_a_rappeler %}<div class="encadre rappel-numero">☎ À rappeler : <strong>{{ fil.numero_a_rappeler }}</strong><br><span class="discret">Rappel en attente.</span></div>
   {% elif fil.a_rappeler %}<div class="encadre rappel-numero">☎ Rappel en attente.</div>
   {% else %}<p class="discret">Aucun rappel en attente.</p>{% endif %}
+  {% if fil.numero and not fil.numero_a_rappeler %}<p class="numero-fiche">☎ <strong>{{ fil.numero }}</strong></p>{% endif %}
   <div class="fiche-chiffres">
     <div><b>{{ fil.appels|length }}</b>appel{{ 's' if fil.appels|length > 1 }}</div>
     <div><b>{{ fil.premier.strftime('%d/%m/%Y') if fil.premier else '—' }}</b>premier contact</div>
@@ -13,7 +14,7 @@
   </div>
   <ul class="fil">
   {% for a in fil.appels %}
-    <li class="{{ 'courant' if a.id == fil.courant }}" data-appel="{{ a.id }}" tabindex="0" role="button" aria-label="Afficher le parcours de cet appel"{% if a.id == fil.courant %} aria-current="true"{% endif %}>
+    <li class="sens-{{ {'Inbound':'entrant','Outbound':'sortant','Internal':'interne'}.get(a.type, 'entrant') }}{{ ' courant' if a.id == fil.courant }}" data-appel="{{ a.id }}" tabindex="0" role="button" aria-label="Afficher le parcours de cet appel"{% if a.id == fil.courant %} aria-current="true"{% endif %}>
       <span class="d">{{ a.debut.strftime('%d/%m/%Y %H:%M') if a.debut else '—' }} · {{ {'Inbound':'entrant','Outbound':"l'hôtel appelle",'Internal':'interne'}.get(a.type, a.type or '') }} · {{ duree(a.traitement_s or a.duree_s) }}</span>{% if a.id == fil.courant %} <span class="affiche">● affiché</span>{% endif %}<br>
       {% if a.resume %}{{ a.resume }}{% elif a.statut != 'Répondu' %}{{ a.statut }}, pas de conversation.{% else %}Pas de synthèse.{% endif %}
       {% if a.resume and a.issue %}<span class="badge {{ a.couleur_issue }}">{{ a.issue }}</span>{% elif a.statut != 'Répondu' %}<span class="badge ko">{{ a.statut }}</span>{% endif %}

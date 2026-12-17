@@ -217,25 +217,92 @@ HEURES_ATTENTE_SYNTHESE = 48
 
 
 def garder_numero(conn, hotel_id, appel_id, row, decroche: bool):
-    """Numéro à rappeler (si l'organisation l'a choisi) : chiffré, 30 jours après un appel manqué ; pour un appel
-    décroché, gardé le temps de la synthèse (48 h) qui dira s'il faut rappeler. Jamais pour un appel interne."""
-    h = conn.execute("select numeros_a_rappeler, transcription, fuseau from hotels where id = %s", (hotel_id,)).fetchone()
-    if not h or not h["numeros_a_rappeler"] or _interne(row) or _sortant(row):
+    """Numéro du correspondant, selon le choix de l'organisation (hotels.numeros_mode), toujours chiffré :
+    - « tous » : chaque appel avec l'extérieur, entrant ou sortant, 30 jours après l'appel ;
+    - « rappel » : 30 jours après un appel entrant manqué ; pour un appel entrant décroché, le temps de la synthèse
+      (48 h au plus), qui dira s'il faut rappeler ;
+    - « aucun » : rien. Jamais pour un appel interne."""
+    h = conn.execute("select numeros_mode, transcription, fuseau from hotels where id = %s", (hotel_id,)).fetchone()
+    mode = (h or {}).get("numeros_mode") or "aucun"
+    if mode == "aucun" or _interne(row) or (mode == "rappel" and _sortant(row)):
         return
     num = re.sub(r"[^\d+]", "", str(_externe(row) or ""))
     if not re.fullmatch(r"\+?\d{6,}", num):
         return
-    if decroche and not h["transcription"]:
+    attente = mode == "rappel" and decroche
+    if attente and not h["transcription"]:
         return                                           # pas de synthèse : on ne saura pas s'il faut rappeler
     expire = conn.execute(
         "select case when %s then least(now() + make_interval(hours => %s), (a.debut at time zone %s) + make_interval(days => %s)) "
         "else (a.debut at time zone %s) + make_interval(days => %s) end e from appels a where a.id = %s",
-        (decroche, HEURES_ATTENTE_SYNTHESE, h["fuseau"], JOURS_NUMERO, h["fuseau"], JOURS_NUMERO, appel_id)).fetchone()["e"]
+        (attente, HEURES_ATTENTE_SYNTHESE, h["fuseau"], JOURS_NUMERO, h["fuseau"], JOURS_NUMERO, appel_id)).fetchone()["e"]
     if expire is None:
         return
     conn.execute("insert into numeros_rappel (appel_id, hotel_id, numero_chiffre, expire_le) "
                  "select %s, %s, %s, %s where %s > now() on conflict (appel_id) do nothing",
                  (appel_id, hotel_id, securite.chiffrer(num), expire, expire))
+
+
+def _num_long(n):
+    n = re.sub(r"[^\d+]", "", str(n or ""))
+    return n if re.fullmatch(r"\+?\d{6,}", n) else None
+
+
+def garder_numeros_etapes(conn, hotel_id, appel_id, row, sorties):
+    """Numéros extérieurs vers lesquels l'appel a été transféré ou renvoyé (autres que le correspondant), chiffrés,
+    30 jours après l'appel, si l'organisation affiche des numéros. `sorties` : [(etape_id, numéro)]."""
+    h = conn.execute("select numeros_mode, fuseau from hotels where id = %s", (hotel_id,)).fetchone()
+    if not sorties or not h or h["numeros_mode"] == "aucun":
+        return
+    client = _num_long(_externe(row))
+    expire = conn.execute("select (debut at time zone %s) + make_interval(days => %s) e from appels where id = %s",
+                          (h["fuseau"], JOURS_NUMERO, appel_id)).fetchone()["e"]
+    for etape_id, num in sorties:
+        num = _num_long(num)
+        if num and num != client and expire:
+            conn.execute("insert into numeros_etapes (etape_id, hotel_id, numero_chiffre, expire_le) "
+                         "select %s, %s, %s, %s where %s > now() on conflict (etape_id) do nothing",
+                         (etape_id, hotel_id, securite.chiffrer(num), expire, expire))
+
+
+def etapes_sans_numero(conn, cx, hotel_id, uid) -> bool:
+    """Appel déjà importé dont une étape part vers un numéro extérieur non encore gardé."""
+    return bool(conn.execute(
+        "select 1 from appels a join etapes e on e.appel_id = a.id where a.connexion_id = %s and a.uid = %s "
+        "and a.hotel_id = %s and e.vers = 'externe' and not exists (select 1 from numeros_etapes n where n.etape_id = e.id) "
+        "limit 1", (cx["id"], uid, hotel_id)).fetchone())
+
+
+def completer_etapes(conn, cx, hotel_id, row, detail):
+    """Import de l'historique, appel déjà connu : garde les numéros extérieurs de ses étapes."""
+    a = conn.execute("select id from appels where connexion_id = %s and uid = %s and hotel_id = %s",
+                     (cx["id"], row["uid"], hotel_id)).fetchone()
+    if not a:
+        return
+    ids = {r["numero"]: r["id"] for r in conn.execute(
+        "select id, numero from etapes where appel_id = %s and vers = 'externe'", (a["id"],))}
+    timeline = sorted((detail or {}).get("timeline") or [], key=lambda l: entier(l.get("leg")) or 0)
+    sorties = [(ids[entier(l.get("leg")) or i], numero(l.get("call_to"), l.get("call_to_number")))
+               for i, l in enumerate(timeline, start=1) if (entier(l.get("leg")) or i) in ids]
+    garder_numeros_etapes(conn, hotel_id, a["id"], row, sorties)
+
+
+def completer_numero(conn, cx, hotel_id, row):
+    """Appel déjà importé, revu par l'import de l'historique : son numéro est gardé s'il manque (réglage activé
+    après l'import), dans les mêmes conditions qu'à l'import."""
+    a = conn.execute("select a.id, exists (select 1 from etapes e where e.appel_id = a.id and e.decroche_humain) dec, "
+                     "exists (select 1 from numeros_rappel n where n.appel_id = a.id) deja, y.a_rappeler, "
+                     "y.appel_id is not null synthese from appels a left join syntheses y on y.appel_id = a.id "
+                     "where a.connexion_id = %s and a.uid = %s and a.hotel_id = %s", (cx["id"], row["uid"], hotel_id)).fetchone()
+    if not a or a["deja"]:
+        return
+    if a["dec"] and a["synthese"]:
+        mode = conn.execute("select numeros_mode from hotels where id = %s", (hotel_id,)).fetchone()["numeros_mode"]
+        if mode == "rappel" and not a["a_rappeler"]:
+            return                                       # synthèse déjà faite : rien à rappeler
+        garder_numero(conn, hotel_id, a["id"], row, False)   # rappel demandé (ou tous) : 30 jours
+        return
+    garder_numero(conn, hotel_id, a["id"], row, a["dec"])
 
 
 def enregistrer_appel(conn, cx, hotel_id, row, detail):
@@ -262,6 +329,7 @@ def enregistrer_appel(conn, cx, hotel_id, row, detail):
          basic.get("disconnected_by") or row.get("disconnected_by"))).fetchone()["id"]
     timeline = sorted((detail or {}).get("timeline") or [], key=lambda l: entier(l.get("leg")) or 0)
     decroche = False
+    sorties = []
     for i, leg in enumerate(timeline, start=1):
         n = entier(leg.get("leg")) or i
         vers_num = numero(leg.get("call_to"), leg.get("call_to_number"))
@@ -288,6 +356,8 @@ def enregistrer_appel(conn, cx, hotel_id, row, detail):
                returning id""",
             (appel_id, n, leg.get("time"), de, vers, vers, poste_id, service_id, leg.get("status"),
              entier(leg.get("ring_duration")), conv, entier(leg.get("hold_duration")), messagerie, humain)).fetchone()
+        if vers == "externe":
+            sorties.append((etape["id"], vers_num))
         # Événements de l'étape (transfert, mise en attente, entrée en file…), sans numéro externe
         for k, ev in enumerate(_evenements(leg)[:50], start=1):
             conn.execute("insert into evenements (etape_id, numero, heure, type, nom, contenu) values (%s,%s,%s,%s,%s,%s) "
@@ -297,6 +367,7 @@ def enregistrer_appel(conn, cx, hotel_id, row, detail):
                           str(ev.get("event_type") or "")[:60] or None, _anonyme(ev.get("event_name"))[:120] if ev.get("event_name") else None,
                           (_anonyme(ev.get("event_content")) or "")[:500] or None))
     garder_numero(conn, hotel_id, appel_id, row, decroche)
+    garder_numeros_etapes(conn, hotel_id, appel_id, row, sorties)
     return appel_id
 
 
