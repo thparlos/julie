@@ -4,6 +4,8 @@ Trois situations sont signalées (cloche et e-mail, une fois par semaine ou par 
 - le standard est connecté et reçoit des appels, mais l'analyse des conversations n'est pas activée ;
 - l'analyse est activée, des appels sont décrochés, mais le standard ne transmet pas (ou peu) d'enregistrements ;
 - les enregistrements arrivent mais la transcription échoue (problème de notre côté : le support est prévenu).
+Et, à part : le standard garde presque autant de minutes d'enregistrement que sa capacité (il va effacer les
+plus anciens), mesuré par audio.mesurer_standards().
 Seul le flux continu compte : l'analyse d'appels passés lancée à la main n'entre pas dans ce calcul.
 """
 import logging
@@ -58,8 +60,37 @@ def etat(c, h) -> dict | None:
     return None
 
 
+def etat_remplissage(c, h) -> dict | None:
+    """Le standard de l'organisation est-il presque plein d'enregistrements ? (seulement si l'analyse est active)"""
+    if not h["transcription"] or h.get("suspendu_le") or h.get("donnees_supprimees_le"):
+        return None
+    hid = h["id"]
+    cx = c.execute(
+        "select cx.enreg_minutes, cx.enreg_quota_min, cx.enreg_couverture_h from pbx_connexions cx "
+        "where cx.archive_le is null and cx.enreg_maj_le > now() - interval '1 day' and cx.enreg_quota_min > 0 "
+        "and (cx.hotel_id = %s or cx.id in (select connexion_id from postes where hotel_id = %s and valable_au is null "
+        "union select connexion_id from numeros where hotel_id = %s)) "
+        "order by cx.enreg_minutes::float / cx.enreg_quota_min desc limit 1", (hid, hid, hid)).fetchone()
+    if not cx or cx["enreg_minutes"] is None:
+        return None
+    pct = round(100 * cx["enreg_minutes"] / cx["enreg_quota_min"])
+    if pct < config.ENREG_ALERTE_PCT:
+        return None
+    return {"niveau": "plein", "pct": pct, "minutes": cx["enreg_minutes"], "quota": cx["enreg_quota_min"],
+            "couverture_h": float(cx["enreg_couverture_h"]) if cx["enreg_couverture_h"] is not None else None}
+
+
 def message(niveau: str, e: dict, nom: str) -> tuple[str, str]:
     """(titre, texte) de la notification."""
+    if niveau == "plein":
+        periode = (f", soit environ les {e['couverture_h']:.0f} dernières heures" if e.get("couverture_h") else "")
+        return (f"Le standard de {nom} est presque plein d'enregistrements",
+                f"Le standard garde {e['minutes']} min d'enregistrements pour une capacité de {e['quota']} min "
+                f"({e['pct']} %){periode}. Plein, Yeastar efface les plus anciens. CallPlot récupère chaque "
+                "enregistrement quelques minutes après l'appel et le garde, chiffré, le temps de l'analyser : rien "
+                "n'est perdu tant que la récupération fonctionne. Si de nouveaux appels n'ont plus d'enregistrement, "
+                "vérifiez dans Yeastar (Système → Stockage → Nettoyage automatique) que les plus anciens sont bien "
+                "effacés, ou augmentez la capacité d'enregistrement.")
     if niveau == "desactive":
         return (f"L'analyse des conversations n'est pas activée pour {nom}",
                 f"Le standard est connecté et {e['decroches']} appel(s) ont été décrochés cette semaine, mais leurs "
@@ -101,6 +132,8 @@ def lien(hid, niveau: str, admin: bool) -> str:
         return f"/h/{hid}/reglages#analyse" if admin else f"/h/{hid}/integration?etape=5#analyse"
     if niveau == "echec":
         return f"/h/{hid}/reglages#analyse"
+    if niveau == "plein":
+        return f"/h/{hid}/standard#remplissage" if admin else f"/h/{hid}/integration"
     return f"/h/{hid}/standard#enregistrement" if admin else f"/h/{hid}/integration?etape=5#enregistrement"
 
 
@@ -136,12 +169,12 @@ def passage() -> dict:
             try:
                 if abonnement.etat(h, 0)["bloque"]:          # essai fini, accès suspendu : rien à surveiller
                     continue
-                e = etat(c, h)
-                if e:
-                    n = signaler(c, h, e)
-                    if n:
-                        res["signalements"] += 1
-                        res["personnes"] += n
+                for e in (etat(c, h), etat_remplissage(c, h)):
+                    if e:
+                        n = signaler(c, h, e)
+                        if n:
+                            res["signalements"] += 1
+                            res["personnes"] += n
             except Exception:                                # noqa: BLE001
                 log.exception("Surveillance de l'organisation %s en échec", h["id"])
     return res

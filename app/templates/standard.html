@@ -32,6 +32,25 @@
   </div>
   {% if info %}<div class="alerte ok">{{ info }}</div>{% endif %}
   {% if erreur %}<div class="alerte ko">{{ erreur }}</div>{% endif %}
+  {% if h.transcription %}
+  {% set q = cx.enreg_quota_min or 0 %}{% set pct = ((100 * cx.enreg_minutes / q)|round|int) if (q and cx.enreg_minutes is not none) else none %}
+  <div class="carte" id="remplissage">
+    <div class="carte-tete"><h2>Enregistrements sur le standard</h2>
+      {% if pct is none %}<span class="badge info">Mesure en attente</span>{% elif pct >= alerte_pct %}<span class="badge att">Presque plein</span>{% else %}<span class="badge ok">De la place</span>{% endif %}</div>
+    {% if pct is not none %}
+    <p>{{ cx.enreg_minutes }} min gardées sur {{ q }} min de capacité ({{ pct }} %){% if cx.enreg_couverture_h is not none %}, soit environ les {{ '%.0f' % cx.enreg_couverture_h }} dernières heures{% endif %}.</p>
+    <div class="jauge"><i style="width:{{ [pct, 100]|min }}%"></i></div>
+    {% endif %}
+    <p class="discret">Quand il est plein, Yeastar efface les enregistrements les plus anciens. CallPlot récupère chaque enregistrement quelques minutes après l'appel et le garde, chiffré, au plus {{ tampon_h }} h le temps de l'analyser, puis le supprime : vous n'avez pas besoin d'augmenter la capacité du standard. Rien n'est effacé sur le standard par CallPlot.{% if conso and conso.expires %} Ce mois-ci, {{ conso.expires }} appel(s) n'ont pas pu être analysés à temps (plafond journalier) : leur audio a été supprimé.{% endif %}</p>
+    {% if cx.hotel_id|string == h.id|string %}
+    <form method="post" action="/h/{{ h.id }}/integrations/capacite-enregistrement" class="ligne">
+      <label>Capacité d'enregistrement du standard <input type="number" name="minutes" min="0" max="1000000" value="{{ q }}" style="width:110px"> min</label>
+      <button class="btn2" type="submit">Enregistrer</button>
+      <span class="discret">Voir dans Yeastar : Système → Stockage. 0 = pas d'alerte.</span>
+    </form>
+    {% endif %}
+  </div>
+  {% endif %}
   {% with retour='/h/' ~ h.id ~ '/standard' %}{% include "partiels/historique.html" %}{% endwith %}
   {% include "partiels/analyse_passe.html" %}
   {% with ouvert=(enreg is defined and enreg) %}{% include "partiels/guide_enregistrement.html" %}{% endwith %}
