@@ -23,6 +23,7 @@ from datetime import datetime, timedelta
 import httpx
 from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
 
+import alertes
 import comptes_rendus as cr
 import config
 import ia
@@ -47,6 +48,7 @@ PAGES = {
     "nouvelle_analyse": ("/rapports/analyse", "Nouvelle analyse", "poser une question sur une période, réponse rédigée et PDF", {"consultation"}),
     "historique_analyses": ("/rapports/historique", "Historique des analyses", "analyses déjà demandées, à reprendre", {"consultation"}),
     "analyses_automatiques": ("/rapports/automatiques", "Analyses automatiques", "comptes rendus et analyses envoyés par e-mail à date fixe", {"consultation"}),
+    "alertes": ("/alertes", "Alertes", "être prévenu quand quelque chose ne va pas : alertes actives, sensibilité, destinataires, historique", {"consultation"}),
     "documents": ("/rapports/documents", "Documents générés", "tous les PDF générés", {"consultation"}),
     "notifications": ("/notifications", "Notifications", "alertes et messages", None),
     "organisation": ("/reglages", "Organisation", "nom, objectifs, analyse des conversations, analyser des appels passés", {"administration"}),
@@ -135,6 +137,19 @@ def outils(roles, telephones: list[str]) -> list[dict]:
                 "destinataires": {"type": "array", "items": {"type": "string"}},
                 "modele": modele, "demande": {"type": "string"}, "telephones": tel}}}},
         {"type": "function", "function": {
+            "name": "creer_alerte",
+            "description": "Préparer une alerte sur mesure (cloche et e-mail quand la condition est remplie), après "
+                           "confirmation. Les 4 alertes essentielles (standard muet, chute du décroché, appels perdus, "
+                           "clients qui rappellent) sont déjà actives par défaut : ne les recrée pas.",
+            "parameters": {"type": "object", "required": ["phrase", "indicateur", "seuil"], "properties": {
+                "phrase": {"type": "string", "description": "la demande en une phrase, ex. « si les Réservations passent sous 80 % »"},
+                "indicateur": {"type": "string", "enum": list(alertes.INDICATEURS)},
+                "comparaison": {"type": "string", "enum": ["sous", "dessus"]},
+                "seuil": {"type": "number", "description": "% pour decroche, secondes pour attente, nombre sinon (1 pour sujet)"},
+                "mot": {"type": "string", "description": "pour sujet : le mot ou le sujet à repérer dans les conversations"},
+                "fenetre": {"type": "string", "enum": ["jour", "4h"], "description": "sur la journée ou les 4 dernières heures"},
+                "telephones": tel}}}},
+        {"type": "function", "function": {
             "name": "chiffres_cles",
             "description": "Lire les chiffres clés (appels reçus, taux de décroché, manqués, par téléphone).",
             "parameters": {"type": "object", "properties": {
@@ -161,6 +176,8 @@ Règles :
 - Pour une question sur ses chiffres, utilise chiffres_cles ; pour une question d'analyse plus fine (pourquoi,
   quels créneaux, quels sujets), propose lancer_analyse.
 - Pour retrouver un envoi à modifier, appelle d'abord lister_envois.
+- « Préviens-moi si… », « alerte-moi quand… » : appelle creer_alerte. Si la personne demande seulement d'être
+  prévenue « quand ça ne va pas », dis que les alertes essentielles sont déjà actives et propose la page alertes.
 - Si une action n'est pas permise par ses rôles, dis-le et indique qui peut le faire (un administrateur).
 - N'invente ni chiffre, ni page, ni fonction. Si CallPlot ne sait pas faire, dis-le simplement et propose le support.
 - N'écris jamais de numéro de téléphone."""
@@ -264,6 +281,32 @@ def preparer(action: str, args: dict, env: dict) -> dict:
         params = {"question": q, "periode": periode, "cibles": cibles}
         details = [("Question", q), ("Période", PERIODES_ANALYSE[periode])] + ([("Téléphones", ", ".join(cibles))] if cibles else [])
         return _proposition(uid, hid, action, params, "Lancer une nouvelle analyse", details, "Lancer l'analyse")
+    if action == "creer_alerte":
+        phrase = str(args.get("phrase") or "").strip()[:200]
+        regle = None
+        if args.get("indicateur") in alertes.INDICATEURS and (args.get("seuil") is not None or args.get("indicateur") == "sujet"):
+            try:
+                seuil = round(float(args.get("seuil") if args.get("seuil") is not None else 1))
+            except (TypeError, ValueError):
+                seuil = None
+            if seuil is not None:
+                regle = {"indicateur": args["indicateur"], "seuil": seuil,
+                         "comparaison": args.get("comparaison") if args.get("comparaison") in ("sous", "dessus")
+                         else ("sous" if args["indicateur"] == "decroche" else "dessus"),
+                         "fenetre": args.get("fenetre") if args.get("fenetre") in ("jour", "4h") else "jour",
+                         "cibles": cibles}
+                if args["indicateur"] == "sujet":
+                    regle["mot"] = str(args.get("mot") or "").strip()[:60]
+                    if len(regle["mot"]) < 3:
+                        regle = None
+        regle = regle or alertes.comprendre(phrase, tels)
+        if not regle:
+            return {"erreur": "Alerte incomprise : il faut un indicateur (décroché, appels perdus, attente, appels reçus, "
+                              "rappels, sujet) et un seuil."}
+        params = {"phrase": phrase or alertes.decrire(regle, regle["cibles"]), "regle": regle}
+        details = [("Surveille", alertes.decrire(regle, regle["cibles"])), ("Vérifié", "toutes les 10 minutes"),
+                   ("Prévient", "l'équipe dans la cloche et par e-mail (réglable dans Alertes)")]
+        return _proposition(uid, hid, action, params, "Créer une alerte", details, "Créer l'alerte")
     if action == "modifier_envoi":
         p = next((x for x in env["programmes"] if x["id"] == _entier(args.get("id"))), None)
         act = args.get("action")
@@ -315,7 +358,7 @@ def executer_outil(nom: str, args: dict, env: dict, sortie: dict) -> dict:
         if "consultation" not in env["roles"]:
             return {"erreur": "Réservé au rôle Consultation."}
         return env["chiffres"](args.get("periode") if args.get("periode") in ("jour", "7j", "30j") else "7j")
-    if nom in ("programmer_envoi", "envoyer_compte_rendu", "lancer_analyse", "modifier_envoi"):
+    if nom in ("programmer_envoi", "envoyer_compte_rendu", "lancer_analyse", "modifier_envoi", "creer_alerte"):
         p = preparer(nom, args, env)
         if "erreur" in p:
             return p
@@ -435,7 +478,8 @@ MOTS_PAGES = [  # (mots, page) : le premier qui correspond gagne
     (("programme", "automatique", "envoi"), "analyses_automatiques"),
     (("analyse", "question", "pourquoi"), "nouvelle_analyse"),
     (("decroche", "manque", "statistique", "chiffre", "appels"), "telephonie"),
-    (("notification", "alerte"), "notifications"),
+    (("alerte", "previens", "prevenir", "prevenu"), "alertes"),
+    (("notification",), "notifications"),
     (("mot de passe", "profil"), "profil"),
     (("support", "aide", "bug", "probleme"), "support"),
     (("reglage", "objectif", "organisation"), "organisation"),
@@ -473,6 +517,19 @@ def comprendre_envoi(texte: str) -> dict | None:
 
 def repondre_simple(texte: str, env: dict) -> dict:
     sortie = {"liens": [], "propositions": []}
+    s0 = _sans_accents(texte.lower())
+    if "consultation" in env["roles"] and re.search(r"previens|alerte|prevenir|signale", s0):
+        regle = alertes.comprendre(texte, env["telephones"]) if re.search(r"\bsi\b|quand|des que|lorsque", s0) else None
+        if regle:
+            p = preparer("creer_alerte", {"phrase": texte}, env)
+            if "erreur" not in p:
+                sortie["propositions"].append(p)
+                return {"texte": "Je vous propose cette alerte. Vérifiez et confirmez ci-dessous ; vous pourrez la régler "
+                                 "ou la supprimer dans Alertes.", **sortie, "ia": False}
+        executer_outil("ouvrir_page", {"page": "alertes"}, env, sortie)
+        return {"texte": "Les alertes essentielles sont déjà actives : standard muet, chute du décroché, appels perdus en "
+                         "hausse et clients qui rappellent sans réponse. Vous pouvez régler leur sensibilité, choisir qui "
+                         "les reçoit ou en créer une sur mesure dans Alertes.", **sortie, "ia": False}
     envoi = comprendre_envoi(texte)
     if envoi and "consultation" in env["roles"]:
         p = preparer("programmer_envoi", envoi, env)

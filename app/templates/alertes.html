@@ -1,0 +1,126 @@
+{% extends "hotel_base.html" %}
+{% block titre %}Alertes · {{ h.nom }}{% endblock %}
+{% block contenu %}
+{% macro choix_tels(nom, choisis, desactive) %}
+<details class="menu-det tels-det"><summary class="select-tels">{{ choisis|join(', ') if choisis else 'Tous' }}</summary>
+  <div class="deroulant" style="padding:10px 12px;min-width:220px">
+    {% for t in telephones_cibles %}<label class="case"><input type="checkbox" name="{{ nom }}" value="{{ t }}"{% if t in choisis %} checked{% endif %}{% if desactive %} disabled{% endif %}> {{ t }}</label>{% endfor %}
+    {% if not telephones_cibles %}<span class="discret">Aucun téléphone nommé pour l'instant.</span>{% endif %}
+    <span class="discret" style="font-size:12px">Rien de coché = tous les téléphones.</span></div></details>
+{% endmacro %}
+<div class="entete"><div class="t"><h1>Alertes</h1>
+  <p class="question">CallPlot surveille vos appels en continu et vous prévient quand quelque chose sort de l'ordinaire, en le comparant à vos 8 dernières semaines. Pas de message quand tout va bien, et un message quand la situation revient à la normale.</p></div></div>
+{% if info %}<div class="alerte ok">{{ info }}</div>{% endif %}{% if erreur %}<div class="alerte ko">{{ erreur }}</div>{% endif %}
+
+{% if en_cours %}
+<div class="etat-alertes ko"><span class="rond">!</span><div class="pousse"><strong>{{ en_cours|length }} alerte{{ 's' if en_cours|length > 1 }} en cours.</strong>
+  <span>{% for e in en_cours %}{{ e.titre }}{{ ' · ' if not loop.last }}{% endfor %}</span></div><a class="btn2 petit" href="#historique">Voir</a></div>
+{% elif not surveillable %}
+<div class="etat-alertes info"><span class="rond">i</span><div class="pousse"><strong>Les alertes démarreront après deux semaines d'appels.</strong>
+  <span>Il faut un peu d'historique pour savoir ce qui est habituel chez vous. Tout est déjà réglé : vous n'avez rien à faire.</span></div></div>
+{% else %}
+<div class="etat-alertes ok"><span class="rond">✓</span><div class="pousse"><strong>Tout est normal en ce moment.</strong>
+  <span>{{ actives }} alerte{{ 's' if actives > 1 }} active{{ 's' if actives > 1 }}{% if historique %} · dernière alerte le {{ local(historique[0].ouverte_le).strftime('%d/%m à %H h') }}{% if historique[0].resolue_le %}, revenue à la normale{% endif %}{% endif %}{% if reg.derniere_verif %} · dernière vérification à {{ local(reg.derniere_verif).strftime('%H h %M') }}{% endif %}.</span></div>
+  {% if historique %}<a class="btn2 petit" href="#historique">Voir l'historique</a>{% endif %}</div>
+{% endif %}
+
+<div class="carte" id="surveille">
+  <div><h2>Ce que CallPlot surveille</h2>
+  <p class="discret">Activées par défaut dès que votre standard reçoit des appels. Réglez la sensibilité pour recevoir plus ou moins d'alertes.{% if not admin %} Seul un administrateur peut modifier ces réglages.{% endif %}</p></div>
+  {% for r in regles %}{% set t = types[r.type] %}
+  <form method="post" action="/h/{{ h.id }}/alertes/regles/{{ r.id }}" class="regle{% if not r.actif %} eteinte{% endif %}" id="regle-{{ r.id }}" data-auto>
+    <label class="interrupteur"><input type="checkbox" name="actif" value="1"{% if r.actif %} checked{% endif %}{% if not admin %} disabled{% endif %}><span></span></label>
+    <div class="quoi"><strong>{{ t[0] }}</strong><span class="discret">{{ t[1] }}</span></div>
+    <div class="reg"><span class="mini">Téléphones</span>{{ choix_tels('cibles', r.cibles, not admin) }}</div>
+    <div class="reg"><span class="mini">Sensibilité</span><select name="sensibilite"{% if not admin %} disabled{% endif %}>
+      {% for k, v in sensibilites(r.type).items() %}<option value="{{ k }}"{% if r.sensibilite == k %} selected{% endif %}>{{ v }}</option>{% endfor %}</select></div>
+    <div class="reg"><span class="mini">Envoi</span><div class="puces">
+      <label class="puce"><input type="checkbox" name="cloche" value="1"{% if r.cloche %} checked{% endif %}{% if not admin %} disabled{% endif %}><span>Cloche</span></label>
+      <label class="puce"><input type="checkbox" name="email" value="1"{% if r.email %} checked{% endif %}{% if not admin %} disabled{% endif %}><span>E-mail</span></label></div></div>
+    {% if admin %}<noscript><button class="btn2 petit">Enregistrer</button></noscript>{% endif %}
+  </form>
+  {% endfor %}
+</div>
+
+<div class="carte" id="sur-mesure">
+  <div><h2>Vos alertes sur mesure</h2>
+  <p class="discret">Décrivez en une phrase ce qui doit vous alerter. Vous pouvez aussi le demander à l'assistant (bulle en bas à droite).</p></div>
+  {% for r in sur_mesure %}
+  <form method="post" action="/h/{{ h.id }}/alertes/regles/{{ r.id }}" class="regle perso{% if not r.actif %} eteinte{% endif %}" id="regle-{{ r.id }}" data-auto>
+    {% set modifiable = admin or r.cree_par == moi.id %}
+    <label class="interrupteur"><input type="checkbox" name="actif" value="1"{% if r.actif %} checked{% endif %}{% if not modifiable %} disabled{% endif %}><span></span></label>
+    <div class="quoi"><strong>{{ r.nom }}</strong><span class="discret">{{ decrire(r.regle, r.cibles) }}</span></div>
+    <input type="hidden" name="sensibilite" value="{{ r.sensibilite }}">{% for t in r.cibles %}<input type="hidden" name="cibles" value="{{ t }}">{% endfor %}
+    <div class="reg"><span class="mini">Envoi</span><div class="puces">
+      <label class="puce"><input type="checkbox" name="cloche" value="1"{% if r.cloche %} checked{% endif %}{% if not modifiable %} disabled{% endif %}><span>Cloche</span></label>
+      <label class="puce"><input type="checkbox" name="email" value="1"{% if r.email %} checked{% endif %}{% if not modifiable %} disabled{% endif %}><span>E-mail</span></label></div></div>
+    {% if modifiable %}<button class="btn3 petit" name="action" value="supprimer">Supprimer</button>{% endif %}
+  </form>
+  {% endfor %}
+  <form method="post" action="/h/{{ h.id }}/alertes/sur-mesure" class="ligne">
+    <input type="text" name="phrase" class="pousse" maxlength="200" required minlength="8" placeholder="Ex. Préviens-moi si le restaurant manque plus de 5 appels dans la journée" style="min-height:42px">
+    <button class="btn">Créer l'alerte</button></form>
+  <div class="exemples-alertes">{% for ex in ["Si les Réservations passent sous 80 % de décroché", "Si la réception rate plus de 10 appels dans la journée", "Si quelqu'un appelle pour une annulation de groupe", "Si l'attente dépasse 30 secondes"] %}
+    <button type="button" class="exemple" data-phrase="{{ ex }}">{{ ex }}</button>{% endfor %}</div>
+</div>
+
+<div class="carte" id="destinataires">
+  <div><h2>Qui reçoit les alertes</h2>
+  <p class="discret">Les membres de l'équipe reçoivent les alertes dans la cloche ; cochez ceux qui les reçoivent aussi par e-mail. Ajoutez une adresse extérieure si besoin (gérant, prestataire).</p></div>
+  {% if admin %}
+  <form method="post" action="/h/{{ h.id }}/alertes/destinataires" class="pile" style="gap:12px">
+  <div class="tableau"><table class="stack"><thead><tr><th>Personne</th><th>Rôle</th><th style="text-align:center">Cloche</th><th style="text-align:center">E-mail</th><th>Téléphones suivis</th><th style="text-align:center">Graves seulement</th><th></th></tr></thead><tbody>
+  {% for d in dest %}{% set k = d.utilisateur_id or ('x' ~ d.id) %}
+    <tr><td><strong>{{ d.nom }}</strong>{% if d.externe %} <span class="badge neutre">extérieur</span>{% elif d.nom != d.email %}<br><span class="discret">{{ d.email }}</span>{% endif %}</td>
+      <td class="discret">{{ d.role }}</td>
+      <td style="text-align:center">{% if d.externe %}—{% else %}<input type="checkbox" name="cloche_{{ k }}" value="1"{% if d.cloche %} checked{% endif %}>{% endif %}</td>
+      <td style="text-align:center"><input type="checkbox" name="email_{{ k }}" value="1"{% if d.par_email %} checked{% endif %}></td>
+      <td>{{ choix_tels('cibles_' ~ k, d.cibles, false) }}</td>
+      <td style="text-align:center"><input type="checkbox" name="graves_{{ k }}" value="1"{% if d.graves_seulement %} checked{% endif %}></td>
+      <td>{% if d.externe %}<button class="btn3 petit" formaction="/h/{{ h.id }}/alertes/destinataires/{{ d.id }}/retirer">Retirer</button>{% endif %}</td></tr>
+  {% endfor %}</tbody></table></div>
+  <div class="ligne reglages-alertes">
+    <label class="case"><input type="checkbox" name="nuit_calme" value="1"{% if reg.nuit_calme %} checked{% endif %}> Pas d'e-mail entre 21 h et 7 h (envoyé au réveil)</label>
+    <label class="case"><input type="checkbox" name="un_par_jour" value="1"{% if reg.un_par_jour %} checked{% endif %}> Au plus un e-mail par alerte et par jour</label>
+    <label class="case"><input type="checkbox" name="retour_normale" value="1"{% if reg.retour_normale %} checked{% endif %}> Prévenir quand la situation revient à la normale</label></div>
+  <div class="ligne"><button class="btn">Enregistrer</button></div>
+  </form>
+  <form method="post" action="/h/{{ h.id }}/alertes/destinataires/ajouter" class="ligne">
+    <input type="email" name="email" required placeholder="direction@exemple.fr" style="min-height:40px;min-width:260px">
+    <button class="btn2">+ Ajouter une adresse e-mail</button></form>
+  {% else %}
+  {% set d = (dest|selectattr('utilisateur_id', 'equalto', moi.id)|list or [none])[0] %}
+  {% if d %}
+  <form method="post" action="/h/{{ h.id }}/alertes/moi" class="ligne">
+    <span class="pousse">Pour vous :</span>
+    <label class="case"><input type="checkbox" name="cloche" value="1"{% if d.cloche %} checked{% endif %}> Dans la cloche</label>
+    <label class="case"><input type="checkbox" name="email" value="1"{% if d.par_email %} checked{% endif %}> Par e-mail ({{ d.email }})</label>
+    <button class="btn2 petit">Enregistrer</button></form>
+  {% endif %}
+  <p class="discret">Les autres destinataires sont choisis par un administrateur.</p>
+  {% endif %}
+</div>
+
+<div class="carte" id="historique">
+  <h2>Dernières alertes</h2>
+  {% if historique %}
+  <div class="tableau"><table class="stack"><thead><tr><th>Date</th><th>Alerte</th><th>Téléphone</th><th>État</th><th></th></tr></thead><tbody>
+  {% for e in historique %}
+    <tr id="alerte-{{ e.id }}"><td class="discret">{{ local(e.ouverte_le).strftime('%d/%m à %H h %M') }}</td>
+      <td><strong>{{ e.titre }}</strong><br><span class="discret">{{ e.texte|truncate(180) }}</span></td>
+      <td>{{ e.telephone or 'Tout le standard' }}</td>
+      <td>{% if e.statut == 'ouvert' %}<span class="badge ko">En cours</span>{% else %}<span class="badge ok">Revenue à la normale</span><br><span class="discret">{{ local(e.resolue_le).strftime('%d/%m à %H h %M') }}</span>{% endif %}</td>
+      <td><a class="btn3 petit" href="/h/{{ h.id }}/alertes/{{ e.id }}/pdf">PDF</a></td></tr>
+  {% endfor %}</tbody></table></div>
+  {% else %}<p class="discret">Aucune alerte pour l'instant. Quand quelque chose sortira de l'ordinaire, elle apparaîtra ici avec son PDF.</p>{% endif %}
+</div>
+<script>
+document.querySelectorAll('form[data-auto]').forEach(f => {
+  let modifie = false;
+  f.addEventListener('change', e => { if (e.target.closest('.tels-det')) { modifie = true; return; } f.requestSubmit(); });
+  f.querySelectorAll('.tels-det').forEach(d => d.addEventListener('toggle', () => { if (!d.open && modifie) f.requestSubmit(); }));
+});
+document.querySelectorAll('.exemple[data-phrase]').forEach(b => b.addEventListener('click', () => {
+  const i = document.querySelector('#sur-mesure input[name=phrase]'); i.value = 'Préviens-moi ' + b.dataset.phrase.charAt(0).toLowerCase() + b.dataset.phrase.slice(1); i.focus(); }));
+</script>
+{% endblock %}

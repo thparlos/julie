@@ -465,6 +465,14 @@ def couverture(pdf: RapportPDF, graphiques):
 
 
 def construire_pdf(cr: dict, graphiques: list[dict], url: str) -> bytes:
+    if cr.get("synthese"):
+        import pdf_synthese
+        return pdf_synthese.construire(cr, graphiques, url)
+    return construire_pdf_ancien(cr, graphiques, url)
+
+
+def construire_pdf_ancien(cr: dict, graphiques: list[dict], url: str) -> bytes:
+    """Mise en page d'avant décembre 2026 (couverture, sommaire, tous les graphiques) : documents déjà rangés."""
     pdf = RapportPDF(cr, url)
     couverture(pdf, graphiques)
     pdf.add_page()

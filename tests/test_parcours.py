@@ -568,7 +568,12 @@ with TestClient(main.app) as app:
     ok(float(d_ia["cout_euros"]) > 0 and main.audio.consommation(hid)["cout_analyses"] > 0, "coût IA de l'analyse compté dans le suivi des coûts")
     r = dir_.get(f"/h/{hid}/documents/{d_ia['id']}"); ok("Recommandations" in r.text and "Votre demande" in r.text, "analyse consultable en ligne")
     pdf_ia = dir_.get(f"/h/{hid}/documents/{d_ia['id']}/pdf").content
-    ok(pdf_ia[:4] == b"%PDF" and pdf_ia.count(b"/Type /Page\n") + pdf_ia.count(b"/Type /Page ") >= 3 or pdf_ia.count(b"/Type /Page") >= 4, "analyse en PDF illustré, sur plusieurs pages")
+    pages_ia = len(re.findall(rb"/Type /Page\b(?!s)", pdf_ia))
+    ok(pdf_ia[:4] == b"%PDF" and 1 <= pages_ia <= 3, f"analyse en PDF synthétique ({pages_ia} page(s) : verdict, réponse, points, conseil)")
+    s_ia = d_ia["contenu"]["synthese"]
+    ok(s_ia["verdict"]["niveau"] in ("ok", "att", "ko") and s_ia["verdict"]["titre"] and len(s_ia["indicateurs"]) == 4
+       and all("habituel" in i for i in s_ia["indicateurs"]), "lecture synthétique : verdict et 4 chiffres avec leur repère habituel")
+    ok(interne["donnees"]["lecture_calculee"]["verdict"]["titre"] == s_ia["verdict"]["titre"], "l'analyste reçoit le verdict calculé")
     figs = cr.graphiques_du_document(d_ia["contenu"])
     ok([f["cle"] for f in figs] == ["issues"] and "0612345678" not in figs[0]["commentaire"], "graphiques choisis par l'analyste parmi la liste prévue, commentaires anonymisés")
     ok("Issue des appels" in r.text and 'class="empile"' in r.text, "mêmes graphiques sur la page en ligne")
