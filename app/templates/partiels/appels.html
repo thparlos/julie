@@ -1,19 +1,22 @@
 {# Liste des appels en cartes : contexte de l'appelant, parcours, synthèse, résultat, ressenti, suivi.
-   Variables : appels, h ; fil_actif (facultatif) : appel dont le fil du client est ouvert. #}
+   Variables : appels, h ; fil_actif (facultatif) : appel ouvert (parcours et fiche du client).
+   Un clic sur une carte ouvre l'appel ; dans le journal, la liste se réduit alors à l'heure, au client et au résultat. #}
 <div class="appels">
 {% for a in appels %}
-  <article class="appel{% if fil_actif and fil_actif == a.id %} actif{% endif %}" id="appel-{{ a.id }}">
+  <article class="appel{% if fil_actif and fil_actif == a.id %} actif{% endif %}{% if a.interne %} interne{% endif %}" id="appel-{{ a.id }}" data-appel="{{ a.id }}">
     <div class="appel-tete">
       <span class="appel-heure">{{ a.debut.strftime('%d/%m %H:%M') if a.debut else '—' }}</span>
-      {% if a.appelant %}<a class="appel-client" href="/h/{{ h.id }}/journal?fil={{ a.id }}#fil" data-fil="{{ a.id }}" title="Voir tous les appels de ce client">Client #{{ a.appelant }}</a>{% else %}<span class="appel-client">Appelant inconnu</span>{% endif %}
-      {% for p in a.contexte_appelant %}<span class="badge {{ p.classe }}">{{ p.texte }}</span>{% endfor %}
+      {% if a.interne %}<a class="appel-client interne" href="/h/{{ h.id }}/journal?appel={{ a.id }}" data-appel="{{ a.id }}" title="Voir le parcours de l'échange">{{ a.interlocuteurs }}</a><span class="badge neutre contexte">Échange interne</span>
+      {% elif a.appelant %}<a class="appel-client" href="/h/{{ h.id }}/journal?appel={{ a.id }}" data-appel="{{ a.id }}" title="Voir le parcours et la fiche du client">Client #{{ a.appelant }}</a>{% else %}<a class="appel-client" href="/h/{{ h.id }}/journal?appel={{ a.id }}" data-appel="{{ a.id }}">Appelant inconnu</a>{% endif %}
+      {% for p in a.contexte_appelant %}<span class="badge {{ p.classe }} contexte">{{ p.texte }}</span>{% endfor %}
       <span class="appel-droite">
         <span class="badge {{ {'Répondu':'ok','Sans réponse':'ko','Abandonné':'ko'}.get(a.statut, 'att') }}">{{ a.statut }}</span>
-        <span class="badge neutre">{{ {'Inbound':'Entrant','Outbound':'Sortant','Internal':'Interne'}.get(a.type, a.type or '—') }} · {{ duree(a.traitement_s or a.duree_s) }}</span>
+        <span class="badge neutre type-duree">{{ {'Inbound':'Entrant','Outbound':'Sortant','Internal':'Interne'}.get(a.type, a.type or '—') }} · {{ duree(a.traitement_s or a.duree_s) }}</span>
       </span>
     </div>
+    {% if (a.resume and a.issue) or a.rappel_en_attente %}<div class="appel-mini">{{ a.issue if a.resume and a.issue else '' }}{% if a.resume and a.issue and a.rappel_en_attente %} · {% endif %}{% if a.rappel_en_attente %}☎ à rappeler{% endif %}</div>{% endif %}
     {% if a.etapes %}<div class="parcours-etapes" aria-label="Parcours de l'appel">
-      {% for e in a.etapes %}{% if not loop.first %}<span class="fl" aria-hidden="true">→</span>{% endif %}<span class="etape {{ e.etat }}">{{ e.nom }}{% if e.etat == 'repond' %} · répondu{% elif e.etat == 'messagerie' %} · messagerie{% else %} · pas décroché{% endif %}</span>{% endfor %}
+      {% for e in a.etapes %}{% if not loop.first %}<span class="fl" aria-hidden="true">→</span>{% endif %}<span class="etape {{ e.etat }}">{{ e.nom }}{% if e.etat == 'repond' %} · répondu{% elif e.etat == 'messagerie' %} · messagerie{% elif e.etat == 'auto' %}{% else %} · pas décroché{% endif %}</span>{% endfor %}
     </div>{% endif %}
     <p class="appel-resume">{% if a.resume %}{% if a.langue and a.langue != 'fr' %}<span class="badge neutre">{{ a.langue|upper }}</span> {% endif %}{{ a.resume }}{% if a.contexte %} <strong>{{ a.contexte }}</strong>{% endif %}
       {% elif a.analyse in ('attendu', 'recupere', 'en_cours') %}<span class="discret">Analyse de la conversation en cours.</span>
@@ -25,6 +28,10 @@
       <span class="lbl">Résultat</span><span class="badge {{ a.couleur_issue }}">● {{ a.issue }}</span>
       {% if a.ressenti %}<span class="lbl">Ressenti</span><span class="badge {{ a.couleur_ressenti }}">{{ a.ressenti }}</span>{% endif %}
       {% if a.a_rappeler is not none %}<span class="lbl">Suivi</span>{% if a.a_rappeler %}<span class="badge att"{% if a.suivi %} title="{{ a.suivi }}"{% endif %}>☎ À rappeler{% if a.suivi_service %} · {{ a.suivi_service }}{% endif %}</span>{% if a.suivi %} <span class="discret">{{ a.suivi }}</span>{% endif %}{% else %}<span class="badge neutre">Aucun</span>{% endif %}{% endif %}
+    </div>{% endif %}
+    {% if a.rappel_en_attente and (not a.a_rappeler or a.numero) %}<div class="appel-rappel">
+      {% if not a.a_rappeler %}<span class="badge att">☎ À rappeler · {{ 'message laissé' if a.statut == 'Messagerie' else 'appel manqué' }}</span>{% endif %}
+      {% if a.numero %}<span class="badge att numero" title="Numéro visible tant que le rappel est en attente (30 jours au plus)">☎ {{ a.numero }}</span>{% endif %}
     </div>{% endif %}
   </article>
 {% else %}

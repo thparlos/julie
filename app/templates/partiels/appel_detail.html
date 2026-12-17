@@ -1,0 +1,34 @@
+{# Un appel ouvert depuis le journal : le parcours en schéma (au centre) et la fiche du client (à droite).
+   Variables : detail (indicateurs.detail_appel), fil (fiche du client, None pour un échange interne), h #}
+{% set d = detail %}
+<section class="volet-schema" aria-label="Parcours de l'appel" data-courant="{{ d.id }}">
+  <div class="ligne"><span class="discret pousse">Parcours de l'appel</span><a class="btn3 petit" href="/h/{{ h.id }}/journal" data-fermer-detail>← Revenir au journal complet</a></div>
+  <h2>{{ d.debut.strftime('%d/%m/%Y %H:%M') if d.debut else '—' }} · {% if d.interne %}{{ d.interlocuteurs }}{% elif d.appelant %}Client #{{ d.appelant }}{% else %}Appelant inconnu{% endif %}</h2>
+  <div class="ligne-badges">
+    <span class="badge {{ {'Répondu':'ok','Sans réponse':'ko','Abandonné':'ko'}.get(d.statut, 'att') }}">{{ d.statut }}</span>
+    <span class="badge neutre">{{ {'Inbound':'Entrant','Outbound':'Sortant','Internal':'Échange interne'}.get(d.type, d.type or '—') }} · {{ duree(d.traitement_s or d.duree_s) }}</span>
+    {% if d.resume and d.issue %}<span class="badge {{ d.couleur_issue }}">● {{ d.issue }}</span>{% endif %}
+    {% if d.ressenti %}<span class="badge {{ d.couleur_ressenti }}">{{ d.ressenti }}</span>{% endif %}
+    {% if d.rappel_en_attente %}<span class="badge att">☎ À rappeler{% if d.suivi_service %} · {{ d.suivi_service }}{% endif %}</span>{% endif %}
+    {% if d.numero %}<span class="badge att numero">☎ {{ d.numero }}</span>{% endif %}
+  </div>
+  <div class="schema" role="list">
+  {% for b in d.blocs %}{% if b.fleche is defined %}
+    <div class="fleche" aria-hidden="true"><i></i>{% if b.fleche %}<b>{{ b.fleche }}</b><i></i>{% endif %}</div>
+  {% else %}
+    <div class="boite {{ b.cls }}" role="listitem">{% if b.coin %}<span class="coin" aria-hidden="true">{{ b.coin }}</span>{% endif %}
+      <div class="t">{{ b.t }}</div><div class="s">{{ b.s }}</div>
+      {% if b.membres %}<div class="membres">{% for m in b.membres %}<span class="m {{ 'oui' if m.oui else 'non' }}" title="{{ m.nom or ('Poste ' ~ m.numero) }}">{{ '✓' if m.oui else '·' }} {{ m.numero }}</span>{% endfor %}</div>{% endif %}
+    </div>
+  {% endif %}{% endfor %}
+  </div>
+  <p class="discret legende-schema">En pointillés : voix automatique. Vert : quelqu'un a décroché. Rose : a sonné sans réponse. Rouge : messagerie. Pour une file, ses téléphones sont ceux de sa configuration ; celui qui a répondu est coché.</p>
+  <div class="synth"><strong>Synthèse :</strong> {% if d.resume %}{{ d.resume }}{% if d.contexte %} <strong>{{ d.contexte }}</strong>{% endif %}{% if d.suivi %}<br><strong>À faire :</strong> {{ d.suivi }}{% endif %}{% elif d.analyse in ('attendu', 'recupere', 'en_cours') %}analyse de la conversation en cours.{% elif d.analyse == 'absent' %}pas d'enregistrement pour cet appel.{% else %}pas de synthèse.{% endif %}</div>
+</section>
+<aside class="volet-fiche" aria-label="Fiche du client">
+  {% if fil %}{% include "partiels/fil_client.html" %}
+  {% else %}<span class="discret">{{ 'Échange interne' if d.interne else 'Fiche du client' }}</span>
+  <h2>{{ d.interlocuteurs if d.interne else 'Appelant inconnu' }}</h2>
+  <p class="discret">{% if d.interne %}Appel entre deux téléphones de l'organisation : il n'y a pas de client, donc pas de fiche. Il n'est pas compté dans les appels des clients.{% else %}Le numéro de l'appelant n'a pas été transmis par le standard : impossible de relier cet appel à d'autres.{% endif %}</p>
+  {% endif %}
+</aside>

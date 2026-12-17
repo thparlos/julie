@@ -30,6 +30,7 @@ import config
 import db
 import ia
 import securite
+import telephones
 import yeastar
 
 log = logging.getLogger("julie.audio")
@@ -94,17 +95,38 @@ def chercher(client: yeastar.Client, uids: set[str]) -> tuple[dict[str, list[dic
 
 
 # ----------------------------------------------------------------- 3-5. traitement d'un appel
+GENRE_IA = {"menu": "menu vocal (voix automatique, personne ne parle)", "file": "file d'attente", "groupe": "groupe d'appel",
+            "poste": "téléphone"}
+
+
 def _contexte(c, appel_id, hotel_id):
+    """Ce que le modèle sait de l'appel en plus de la transcription : le parcours (avec le rôle de chaque étape),
+    qui appelle (un client ou un poste de l'organisation), le catalogue de sujets et les appels précédents."""
+    noms = telephones.noms_postes(c, hotel_id)
+    etapes = c.execute("select e.numero, e.de, e.vers_numero, e.decroche_humain, e.messagerie, e.conversation_s, "
+                       "s.nom service from etapes e left join services s on s.id = e.service_id "
+                       "where e.appel_id = %s order by e.numero", (appel_id,)).fetchall()
     parcours = [{"etape": e["numero"], "service": e["service"] or (f"Poste {e['vers_numero']}" if e["vers_numero"] else None),
+                 "genre": GENRE_IA.get((noms.get(e["vers_numero"]) or {}).get("genre"), "téléphone" if e["vers_numero"] != "externe"
+                                       else "numéro extérieur"),
                  "decroche": e["decroche_humain"], "messagerie": e["messagerie"], "conversation_s": e["conversation_s"]}
-                for e in c.execute("select e.numero, e.vers_numero, e.decroche_humain, e.messagerie, e.conversation_s, "
-                                   "s.nom service from etapes e left join services s on s.id = e.service_id "
-                                   "where e.appel_id = %s order by e.numero", (appel_id,))]
+                for e in etapes]
     catalogue = c.execute("select id, code, libelle from sujets_catalogue where hotel_id = %s "
                           "order by (statut = 'valide') desc, id limit 120", (hotel_id,)).fetchall()
-    return parcours, catalogue, precedents(c, appel_id)
+    a = c.execute("select type from appels where id = %s", (appel_id,)).fetchone()
+    depuis = etapes[0]["de"] if etapes else None
+    poste = (noms.get(depuis) or {}).get("nom") or (f"Poste {depuis}" if depuis and depuis != "externe" else None)
+    if a and a["type"] == "Internal":
+        appel = {"type": "interne", "appelant": f"poste interne de l'organisation : {poste or 'inconnu'}",
+                 "note": "échange entre collègues, aucun client au téléphone"}
+    elif a and a["type"] == "Outbound":
+        appel = {"type": "sortant", "appelant": f"l'organisation ({poste or 'un poste'}) appelle un client"}
+    else:
+        appel = {"type": "entrant", "appelant": "client ou correspondant extérieur"}
+    return parcours, catalogue, precedents(c, appel_id), appel
 
 
+JOURS_NUMERO = 30        # même durée que collecte.JOURS_NUMERO (numéro d'une personne à rappeler)
 LIEN_JOURS = 90          # au-delà, les appels d'un même numéro ne sont plus reliés entre eux
 
 
@@ -115,7 +137,7 @@ def precedents(c, appel_id) -> list[dict]:
                         from appels a join appels p on p.hotel_id = a.hotel_id and p.origine_empreinte = a.origine_empreinte
                           and p.id <> a.id and p.debut < a.debut and p.debut >= a.debut - interval '{LIEN_JOURS} days'
                         left join syntheses y on y.appel_id = p.id
-                        where a.id = %s and a.origine_empreinte is not null
+                        where a.id = %s and a.origine_empreinte is not null and p.type <> 'Internal'
                         order by p.debut desc limit 5""", (appel_id,)).fetchall()
     return [{"date": r["debut"].strftime("%d/%m/%Y %H:%M"),
              "sens": {"Outbound": "l'organisation a appelé le client"}.get(r["type"], "le client a appelé"),
@@ -135,6 +157,13 @@ def enregistrer(c, t: dict, s: dict):
               (t["appel_id"], t["hotel_id"], s["langue"], s["langues"], s["resume"], s["issue"], s.get("ressenti"),
                s.get("a_rappeler"), s.get("suivi"), s.get("suivi_service"), s.get("contexte"),
                f"{config.IA_TRANSCRIPTION_MODELE} + {config.IA_SYNTHESE_MODELE}"[:120]))
+    # Numéro gardé le temps de la synthèse : 30 jours s'il faut rappeler, effacé sinon.
+    if s.get("a_rappeler"):
+        c.execute("update numeros_rappel n set expire_le = (a.debut at time zone h.fuseau) + make_interval(days => %s) "
+                  "from appels a join hotels h on h.id = a.hotel_id where n.appel_id = a.id and a.id = %s",
+                  (JOURS_NUMERO, t["appel_id"]))
+    else:
+        c.execute("delete from numeros_rappel where appel_id = %s", (t["appel_id"],))
     c.execute("delete from sujets where appel_id = %s", (t["appel_id"],))
     catalogue = {r["code"]: r["id"] for r in c.execute(
         "select id, code from sujets_catalogue where hotel_id = %s", (t["hotel_id"],))}
@@ -205,8 +234,8 @@ def analyser(client: yeastar.Client, t: dict, enregistrements: list[dict], http:
              "langues": [langue] if langue else [], "sujets": [], "jetons_entree": 0, "jetons_sortie": 0}
     else:
         with db.proprio() as c:
-            parcours, catalogue, avant = _contexte(c, t["appel_id"], t["hotel_id"])
-        s = ia.synthetiser(texte, parcours, catalogue, langue, http, avant)
+            parcours, catalogue, avant, appel = _contexte(c, t["appel_id"], t["hotel_id"])
+        s = ia.synthetiser(texte, parcours, catalogue, langue, http, avant, appel)
     del texte, textes
     s["secondes"], s["fichiers"] = secondes, len(enregistrements)
     return s
@@ -316,6 +345,9 @@ def purger() -> int:
                   (ESSAIS,))
         # filet de sécurité : rien ne reste plus longtemps que la durée annoncée
         c.execute("delete from tampon_audio where cree_le < now() - make_interval(hours => %s)", (config.TAMPON_HEURES,))
+        # numéros à rappeler arrivés à échéance, ou dont l'organisation a désactivé l'affichage
+        c.execute("delete from numeros_rappel n using hotels h where h.id = n.hotel_id "
+                  "and (n.expire_le < now() or not h.numeros_a_rappeler)")
     if expires:
         log.warning("%s appel(s) non analysé(s) à temps : audio supprimé du tampon.", expires)
     return expires

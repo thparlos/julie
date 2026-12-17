@@ -1,0 +1,175 @@
+"""Journal par personne : menus vocaux non comptés comme décrochés, échanges internes sans client, parcours en
+schéma (menu → touche → file → téléphone, débordement, messagerie), fiche du client et numéro à rappeler (chiffré,
+désactivé par défaut). Base de test : PostgreSQL local sur le port 5499, comme test_parcours.py."""
+import os, sys
+from datetime import datetime, timedelta
+from cryptography.fernet import Fernet
+os.environ.update(JULIE_DB_PROPRIO="postgresql://julie_admin:a@/julie?host=/tmp&port=5499",
+                  JULIE_DB_WEB="postgresql://julie_web:w@/julie?host=/tmp&port=5499",
+                  JULIE_SECRET="s"*32, JULIE_CHIFFREMENT=Fernet.generate_key().decode(), JULIE_HMAC="h"*32,
+                  JULIE_COLLECTE="0")
+sys.path.insert(0, str(__import__("pathlib").Path(__file__).resolve().parents[1] / "app"))
+from psycopg.types.json import Jsonb
+import emails
+emails.envoyer = lambda *a, **k: None
+import audio, collecte, db, indicateurs, securite
+
+ok = lambda cond, msg: print(("OK   " if cond else "ÉCHEC ") + msg) or (cond or sys.exit(1))
+
+ok(indicateurs.numero_lisible("+33612345678") == "06 12 34 56 78" and indicateurs.numero_lisible("0033185491212")
+   == "01 85 49 12 12" and indicateurs.numero_lisible("+4420794600") == "+4420794600", "numéros remis en forme")
+
+maintenant = datetime.now().replace(microsecond=0)
+def uid(minutes): return (maintenant - timedelta(minutes=minutes)).strftime("%Y%m%d%H%M%S") + ".7"
+
+from fastapi.testclient import TestClient
+import main
+with TestClient(main.app) as app:
+    r = app.post("/inscription", data={"nom": "Léa", "email": "lea@hotel-parcours.test", "mot_de_passe": "motdepasse1",
+                                       "type_espace": "hotel", "nom_espace": "Hôtel Parcours", "siret": "73282932000074"},
+                 follow_redirects=False)
+    with db.proprio() as c:
+        c.execute("update utilisateurs set email_verifie_le = now() where email = 'lea@hotel-parcours.test'")
+        hid = c.execute("select id from hotels where nom = 'Hôtel Parcours'").fetchone()["id"]
+        cx = c.execute("insert into pbx_connexions (hotel_id, hote, client_id, secret_chiffre, connecte_le) "
+                       "values (%s, 'parcours.yeastarcloud.com', 'id', %s, now()) returning *", (hid, securite.chiffrer("s"))).fetchone()
+        sv = {n: c.execute("insert into services (hotel_id, nom) values (%s, %s) returning id", (hid, n)).fetchone()["id"]
+              for n in ("Réception", "Réservation", "Menu vocal – français", "Menu vocal 1212", "Chambre 214")}
+        def poste(num, service, genre="poste", membres=(), touches=None, exclu=False, nom=None):
+            c.execute("insert into postes (connexion_id, hotel_id, numero, nom_yeastar, service_id, genre, membres, touches, exclu) "
+                      "values (%s, %s, %s, %s, %s, %s, %s, %s, %s)",
+                      (cx["id"], hid, num, nom, sv.get(service), genre, list(membres), Jsonb(touches) if touches else None, exclu))
+        poste("803", "Menu vocal 1212", "menu", touches={"1": {"genre": "menu", "numero": "866", "libelle": "Menu vocal 866"}})
+        poste("866", "Menu vocal – français", "menu", touches={"1": {"genre": "file", "numero": "801", "libelle": "File 801"},
+                                                               "2": {"genre": "file", "numero": "804", "libelle": "File 804"}})
+        poste("801", "Réception", "file", membres=("906", "915"))
+        poste("804", "Réservation", "file", membres=("979", "980"))
+        for n in ("906", "915", "1001"):
+            poste(n, "Réception")
+        for n in ("979", "980"):
+            poste(n, "Réservation")
+        poste("214", "Chambre 214", exclu=True)
+
+    def leg(n, vers, statut="ANSWERED", talk=30, ring=5, de="0611111111"):
+        return {"leg": n, "call_from_number": de, "call_to_number": vers, "status": statut, "talk_duration": talk,
+                "ring_duration": ring}
+    entree = lambda: [leg(1, "803", talk=8), leg(2, "866", talk=6)]
+    U = {}
+    def appel(cle, minutes, legs, typ="Inbound", de="0611111111", vers="0185491212"):
+        U[cle] = uid(minutes)
+        with db.proprio() as c:
+            return collecte.enregistrer_appel(c, cx, hid, {"uid": U[cle], "call_from_number": de, "call_to_number": vers,
+                                                          "call_type": typ, "call_duration": 90,
+                                                           "dids": [{"number": vers}] if typ == "Inbound" else None},
+                                              {"timeline": legs})
+
+    # Paramètre désactivé : aucun numéro gardé
+    appel("perdu_sans_reglage", 300, entree() + [leg(3, "801", "NO ANSWER", 0, 40)], de="0699999999")
+    with db.proprio() as c:
+        ok(c.execute("select count(*) n from numeros_rappel").fetchone()["n"] == 0, "numéro jamais gardé quand le réglage est désactivé")
+    r = app.post(f"/h/{hid}/reglages", data={"objectif_decroche": "90", "jour_debut": "7", "jour_fin": "22",
+                                             "numeros_a_rappeler": "1"}, follow_redirects=False)
+    ok(r.status_code == 303, "réglage « numéro des personnes à rappeler » activé")
+    ok("Afficher le numéro des personnes à rappeler" in app.get(f"/h/{hid}/reglages").text, "réglage visible et coché")
+
+    a_resa = appel("resa", 200, entree() + [leg(3, "804", talk=100, ring=8), leg(4, "980", talk=100)])
+    a_perdu = appel("perdu", 120, entree() + [leg(3, "801", "NO ANSWER", 0, 45), leg(4, "1001", "NO ANSWER", 0, 20),
+                                               {**leg(5, "1001", "VOICEMAIL", 22, 0)}], de="+33622222222")
+    a_transf = appel("transf", 90, entree() + [leg(3, "801", talk=40, ring=14), leg(4, "915", talk=40),
+                                                leg(5, "804", talk=70, ring=6), leg(6, "979", talk=70)], de="0633333333")
+    a_interne = appel("interne", 60, [leg(1, "979", talk=54, de="906")], typ="Internal", de="906", vers="979")
+    a_chambre = appel("chambre", 50, [leg(1, "906", talk=20, de="214")], typ="Internal", de="214", vers="906")
+    a_rappele = appel("rappele", 40, entree() + [leg(3, "801", "NO ANSWER", 0, 40)], de="0644444444")
+    appel("rappel_fait", 30, [leg(1, "0644444444", talk=60, de="915")], typ="Outbound", de="915", vers="0644444444")
+
+    with db.proprio() as c:
+        e = {r["vers_numero"]: r for r in c.execute("select * from etapes where appel_id = %s", (a_resa,))}
+        ok(not e["803"]["decroche_humain"] and not e["866"]["decroche_humain"] and e["980"]["decroche_humain"],
+           "menus vocaux : jamais comptés comme décrochés")
+        emp = {r["uid"]: r["origine_empreinte"] for r in c.execute("select uid, origine_empreinte from appels")}
+        ok(emp[U["interne"]] is None and emp[U["chambre"]] is None and emp[U["resa"]], "échange interne : pas de client (aucune empreinte)")
+        nums = {r["appel_id"]: r for r in c.execute("select * from numeros_rappel")}
+        ok(set(nums) == {a_perdu, a_rappele}, "numéros gardés pour les appels manqués seulement (pas d'analyse : rien pour les décrochés)")
+        ok(securite.dechiffrer(nums[a_perdu]["numero_chiffre"]) == "+33622222222" and b"3362222" not in bytes(nums[a_perdu]["numero_chiffre"]),
+           "numéro gardé chiffré")
+        ok(timedelta(days=29) < nums[a_perdu]["expire_le"] - datetime.now().astimezone() < timedelta(days=31), "effacé 30 jours après l'appel")
+        # Appel décroché avec analyse active : gardé 48 h en attendant la synthèse
+        c.execute("update hotels set transcription = true where id = %s", (hid,))
+    a_suivi = appel("suivi", 20, entree() + [leg(3, "804", talk=50), leg(4, "979", talk=50)], de="0655555555")
+    a_rien = appel("rien", 15, entree() + [leg(3, "804", talk=50), leg(4, "979", talk=50)], de="0666666666")
+    with db.proprio() as c:
+        n = {r["appel_id"]: r for r in c.execute("select * from numeros_rappel")}
+        ok(a_suivi in n and n[a_suivi]["expire_le"] - datetime.now().astimezone() < timedelta(hours=49),
+           "appel décroché : numéro gardé 48 h au plus, le temps de la synthèse")
+        base = {"langue": "fr", "langues": ["fr"], "issue": "Renseigné", "sujets": [], "suivi": None, "suivi_service": None,
+                "contexte": None, "ressenti": None}
+        audio.enregistrer(c, {"appel_id": a_suivi, "hotel_id": hid}, {**base, "resume": "Le client attend un devis.",
+                                                                      "a_rappeler": True, "suivi": "Envoyer le devis.",
+                                                                      "suivi_service": "Réservation", "issue": "Rappel nécessaire"})
+        audio.enregistrer(c, {"appel_id": a_rien, "hotel_id": hid}, {**base, "resume": "Horaires du spa.", "a_rappeler": False})
+        n = {r["appel_id"]: r for r in c.execute("select * from numeros_rappel")}
+        ok(a_rien not in n and a_suivi in n and n[a_suivi]["expire_le"] - datetime.now().astimezone() > timedelta(days=29),
+           "après la synthèse : 30 jours s'il faut rappeler, effacé sinon")
+        c.execute("insert into numeros_rappel select %s, hotel_id, numero_chiffre, now() - interval '1 minute' "
+                  "from numeros_rappel where appel_id = %s", (a_resa, a_perdu))
+    audio.purger()
+    with db.proprio() as c:
+        ok(c.execute("select count(*) n from numeros_rappel where appel_id = %s", (a_resa,)).fetchone()["n"] == 0,
+           "numéro arrivé à échéance : effacé")
+
+    # ---------------------------------------------------------------- journal
+    r = app.get(f"/h/{hid}/journal")
+    ok(f'id="appel-{a_interne}"' not in r.text and f'id="appel-{a_resa}"' in r.text, "échanges internes masqués par défaut")
+    ok("06 22 22 22 22" in r.text and "☎ À rappeler · message laissé" in r.text, "appel perdu : numéro affiché, à rappeler")
+    ok("06 44 44 44 44" not in r.text, "client déjà rappelé par l'hôtel : plus de numéro affiché")
+    ok("0699999999" not in r.text and "06 99 99 99 99" not in r.text, "appel d'avant l'activation : pas de numéro")
+    ok('class="etape auto">Menu vocal 1212</span>' in r.text, "menu vocal affiché sans « pas décroché »")
+    r = app.get(f"/h/{hid}/journal?filtre=internes")
+    ok(f'id="appel-{a_interne}"' in r.text and "Réception → Réservation" in r.text and "Chambre 214 → Réception" in r.text
+       and f'id="appel-{a_resa}"' not in r.text, "filtre « Échanges internes » : collègues et chambres, nommés")
+    r = app.get(f"/h/{hid}/journal?filtre=rappeler")
+    ok(f'id="appel-{a_perdu}"' in r.text and f'id="appel-{a_suivi}"' in r.text and f'id="appel-{a_rappele}"' not in r.text
+       and f'id="appel-{a_resa}"' not in r.text, "filtre « À rappeler » : manqués et rappels demandés, sans ceux déjà rappelés")
+    ok(app.get(f"/h/{hid}/journal?filtre=transferts").text.count('<article class="appel') == 1, "un seul appel transféré (file → téléphone n'est pas un transfert)")
+    r = app.get(f"/h/{hid}/journal?q=0622222222")
+    ok(f'id="appel-{a_perdu}"' in r.text, "recherche par numéro à rappeler")
+
+    # ---------------------------------------------------------------- parcours en schéma
+    r = app.get(f"/h/{hid}/journal/appel/{a_resa}")
+    t = r.text
+    ok("appelle le 01 85 49 12 12" in t and t.count('class="boite auto"') == 2 and "touche 1" in t and "touche 2" in t,
+       "schéma : numéro appelé, deux menus vocaux, touches choisies")
+    ok('<span class="m oui" title="Réservation">✓ 980</span>' in t and '<span class="m non"' in t, "schéma : file avec le téléphone qui a répondu")
+    ok("Fin de l&#39;appel" in t and 'class="boite fin-ok"' in t, "schéma : fin de l'appel")
+    t = app.get(f"/h/{hid}/journal/appel/{a_perdu}").text
+    ok("débordement" in t and "Messagerie · Réception" in t and "message laissé · 22 s" in t and 'class="boite fin-ko"' in t
+       and "personne ne décroche" in t, "schéma : file sans réponse, débordement, messagerie")
+    ok("☎ À rappeler : <strong>06 22 22 22 22</strong>" in t, "fiche du client : numéro à rappeler")
+    t = app.get(f"/h/{hid}/journal/appel/{a_transf}").text
+    ok("transfert" in t and t.count('class="boite repond"') >= 4, "schéma : transfert de la réception vers la réservation")
+    t = app.get(f"/h/{hid}/journal/appel/{a_interne}").text
+    ok("appelle un collègue" in t and "pas de client, donc pas de fiche" in t and "Fin de l&#39;échange" in t,
+       "échange interne : schéma sans fiche client")
+    ok(app.get(f"/h/{hid}/journal/appel/999999").status_code == 404, "appel inconnu : 404")
+    # Fiche : appels du même numéro, celui affiché repéré ; un autre appel de la fiche s'ouvre à son tour
+    a_bis = appel("bis", 5, entree() + [leg(3, "801", talk=30), leg(4, "906", talk=30)], de="+33622222222")
+    t = app.get(f"/h/{hid}/journal/appel/{a_bis}").text
+    ok(t.count("<li") == 2 and f'data-appel="{a_perdu}"' in t and t.count('aria-current="true"') == 1, "fiche : deux appels, l'affiché repéré")
+    ok("06 22 22 22 22" not in t and "Aucun rappel en attente" in t, "client rappelé et joint : rappel soldé, numéro masqué")
+
+    # ---------------------------------------------------------------- contexte transmis à l'IA
+    with db.proprio() as c:
+        parcours, _, _, appel_ia = audio._contexte(c, a_interne, hid)
+        ok(appel_ia["type"] == "interne" and "Réception" in appel_ia["appelant"], "IA : échange interne et poste appelant connus")
+        parcours, _, _, appel_ia = audio._contexte(c, a_resa, hid)
+        ok(appel_ia["type"] == "entrant" and parcours[0]["genre"].startswith("menu vocal") and parcours[2]["genre"] == "file d'attente",
+           "IA : rôle de chaque étape (menu vocal, file d'attente)")
+
+    # ---------------------------------------------------------------- désactivation
+    app.post(f"/h/{hid}/reglages", data={"objectif_decroche": "90", "jour_debut": "7", "jour_fin": "22"})
+    with db.proprio() as c:
+        ok(c.execute("select count(*) n from numeros_rappel").fetchone()["n"] == 0, "réglage désactivé : numéros effacés tout de suite")
+    ok("06 22 22 22 22" not in app.get(f"/h/{hid}/journal").text, "plus aucun numéro affiché")
+    ok("Si l&#39;organisation l&#39;a activé" in app.get("/mentions").text or "Si l'organisation l'a activé" in app.get("/mentions").text,
+       "mentions : numéro à rappeler expliqué")
+print("Tous les tests sont passés.")

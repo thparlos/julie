@@ -1004,8 +1004,9 @@ def _requete_periode(p) -> str:
 
 @app.get("/h/{hid}/journal", response_class=HTMLResponse)
 def journal(request: Request, hid: str, periode: str = "", du: str = "", au: str = "", filtre: str = "", q: str = "",
-            fil: int | None = None):
+            appel: int | None = None, fil: int | None = None):
     moi, ctx = pilotage(request, hid)
+    appel = appel or fil                         # ?fil= : ancien lien vers la fiche d'un client
     p = periode_demandee(ctx["h"], periode, du, au)
     limite = 200 if p["periode"] == "tout" else 1000
     filtre = filtre if filtre in indicateurs.FILTRES else ""
@@ -1018,18 +1019,21 @@ def journal(request: Request, hid: str, periode: str = "", du: str = "", au: str
     return page(request, "journal.html", moi=moi, **ctx, **etat_connexion(hid), per=p, periodes_liste=PERIODES_LISTE,
                 appels=indicateurs.filtrer(tous, filtre, q), total=len(tous), t=indicateurs.tuiles(tous), limite=limite,
                 filtre=filtre, q=q, filtres=indicateurs.FILTRES, liens={f: lien(f) for f in ["", *indicateurs.FILTRES]},
-                fil=indicateurs.fil_client(moi["id"], hid, fil) if fil else None,
-                requete=requete, menu="journal")
+                detail=indicateurs.detail_appel(moi["id"], hid, appel) if appel else None,
+                fil=indicateurs.fil_client(moi["id"], hid, appel) if appel else None,
+                numeros_affiches=bool(ctx["h"].get("numeros_a_rappeler")), requete=requete, menu="journal")
 
 
-@app.get("/h/{hid}/journal/fil/{appel_id}", response_class=HTMLResponse)
-def journal_fil(request: Request, hid: str, appel_id: int):
-    """Fil d'un client (tous ses appels sur 90 jours), chargé dans le panneau du journal."""
+@app.get("/h/{hid}/journal/appel/{appel_id}", response_class=HTMLResponse)
+def journal_appel(request: Request, hid: str, appel_id: int):
+    """Un appel ouvert depuis le journal : son parcours en schéma et la fiche de son client, côte à côte."""
     moi, ctx = pilotage(request, hid)
-    fil = indicateurs.fil_client(moi["id"], hid, appel_id)
-    if not fil:
-        raise HTTPException(404, "Appel introuvable ou sans numéro appelant.")
-    return tpl.TemplateResponse(request, "partiels/fil_client.html", {"fil": fil, "h": ctx["h"]})
+    detail = indicateurs.detail_appel(moi["id"], hid, appel_id)
+    if not detail:
+        raise HTTPException(404, "Appel introuvable.")
+    return tpl.TemplateResponse(request, "partiels/appel_detail.html",
+                                {"detail": detail, "fil": indicateurs.fil_client(moi["id"], hid, appel_id),
+                                 "h": ctx["h"]})
 
 
 def exiger_export(moi, hid):
@@ -2032,8 +2036,8 @@ def reglages(request: Request, hid: str, enregistre: int = 0, erreur: str = "", 
     ctx = contexte_hotel(moi, hid)
     exiger(moi, hid, "administration")
     with db.proprio() as c:
-        r = c.execute("select objectif_decroche, jour_debut, jour_fin, transcription, transcription_depuis "
-                      "from hotels where id = %s", (hid,)).fetchone()
+        r = c.execute("select objectif_decroche, jour_debut, jour_fin, transcription, transcription_depuis, "
+                      "numeros_a_rappeler from hotels where id = %s", (hid,)).fetchone()
         services_hotel(c, hid)
         services = c.execute("select id, nom, objectif_decroche from services where hotel_id = %s order by nom",
                              (hid,)).fetchall()
@@ -2153,8 +2157,11 @@ async def enregistrer_reglages(request: Request, hid: str):
     with db.proprio() as c:
         c.execute("update hotels set objectif_decroche = %s, jour_debut = %s, jour_fin = %s, "
                   "transcription_depuis = case when %s and not transcription then now() else transcription_depuis end, "
-                  "transcription = %s where id = %s",
-                  (objectif, debut, fin, f.get("transcription") == "1", f.get("transcription") == "1", hid))
+                  "transcription = %s, numeros_a_rappeler = %s where id = %s",
+                  (objectif, debut, fin, f.get("transcription") == "1", f.get("transcription") == "1",
+                   f.get("numeros_a_rappeler") == "1", hid))
+        if f.get("numeros_a_rappeler") != "1":          # désactivé : les numéros gardés sont effacés tout de suite
+            c.execute("delete from numeros_rappel where hotel_id = %s", (hid,))
         for s in c.execute("select id from services where hotel_id = %s", (hid,)).fetchall():
             c.execute("update services set objectif_decroche = %s where id = %s",
                       (nombre(f"service_{s['id']}", 1, 100), s["id"]))
