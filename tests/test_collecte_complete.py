@@ -142,7 +142,17 @@ with db.proprio() as c:
                   (cx["id"], hid, num, nom, tel.service_pour(c, hid, service), num == "1006"))
 
 # ------------------------------------------------------------------ 3. organisation du standard
+with db.proprio() as c:      # numéro court ajouté à tort par une ancienne collecte (code, numéro abrégé)
+    c.execute("insert into postes (connexion_id, hotel_id, numero, detecte_le) values (%s, %s, '34', now())", (cx["id"], hid))
+    ok(collecte._poste(c, cx, hid, "42", None) == (None, None, None), "standard pas encore lu : aucun numéro inconnu ajouté")
 r = structure.synchroniser(db.proprio, cx, FauxClient())
+with db.proprio() as c:
+    ok(r["retires"] == 1 and not c.execute("select 1 from postes where numero = '34'").fetchone(),
+       "numéro absent du standard : retiré des téléphones")
+    ok(collecte._poste(c, cx, hid, "44", None) == (None, None, None), "numéro absent du standard : jamais ajouté")
+    c.execute("delete from postes where numero = '2002' and hotel_id = %s", (hid,))
+    ok(collecte._poste(c, cx, hid, "2002", "Résa Marc")[0] is not None, "nouveau poste du standard : ajouté")
+    c.execute("update postes set yeastar_id = 22 where numero = '2002' and hotel_id = %s", (hid,))
 with db.proprio() as c:
     P = {x["numero"]: x for x in c.execute("select p.*, s.nom service from postes p left join services s on s.id = p.service_id "
                                             "where p.hotel_id = %s", (hid,))}
