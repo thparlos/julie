@@ -68,9 +68,9 @@ with TestClient(main.app) as app:
     with db.proprio() as c:
         ok(c.execute("select count(*) n from numeros_rappel").fetchone()["n"] == 0, "numéro jamais gardé quand le réglage est désactivé")
     r = app.post(f"/h/{hid}/reglages", data={"objectif_decroche": "90", "jour_debut": "7", "jour_fin": "22",
-                                             "numeros_a_rappeler": "1"}, follow_redirects=False)
+                                             "numeros_mode": "rappel"}, follow_redirects=False)
     ok(r.status_code == 303, "réglage « numéro des personnes à rappeler » activé")
-    ok("Afficher le numéro des personnes à rappeler" in app.get(f"/h/{hid}/reglages").text, "réglage visible et coché")
+    ok('value="rappel" checked' in app.get(f"/h/{hid}/reglages").text, "réglage visible et coché")
 
     a_resa = appel("resa", 200, entree() + [leg(3, "804", talk=100, ring=8), leg(4, "980", talk=100)])
     a_perdu = appel("perdu", 120, entree() + [leg(3, "801", "NO ANSWER", 0, 45), leg(4, "1001", "NO ANSWER", 0, 20),
@@ -157,6 +157,28 @@ with TestClient(main.app) as app:
     ok(t.count("<li") == 2 and f'data-appel="{a_perdu}"' in t and t.count('aria-current="true"') == 1, "fiche : deux appels, l'affiché repéré")
     ok("06 22 22 22 22" not in t and "Aucun rappel en attente" in t, "client rappelé et joint : rappel soldé, numéro masqué")
 
+    # Transfert vers un numéro extérieur (le spa) : numéro gardé chiffré et affiché dans le parcours
+    a_spa = appel("spa", 10, entree() + [leg(3, "906", talk=37), leg(4, "0144556677", talk=91, de="906")], de="0677777777")
+    with db.proprio() as c:
+        ne = c.execute("select n.* from numeros_etapes n join etapes e on e.id = n.etape_id where e.appel_id = %s", (a_spa,)).fetchall()
+        ok(len(ne) == 1 and securite.dechiffrer(ne[0]["numero_chiffre"]) == "0144556677", "transfert extérieur : numéro gardé chiffré")
+        ok(c.execute("select count(*) n from etapes where appel_id = %s and vers = '0144556677'", (a_spa,)).fetchone()["n"] == 0,
+           "jamais en clair dans les étapes")
+    t = app.get(f"/h/{hid}/journal/appel/{a_spa}").text
+    ok("Numéro extérieur · 01 44 55 66 77" in t, "schéma : numéro extérieur du transfert affiché")
+    ok("06 77 77 77 77" not in t, "réglage « à rappeler » : numéro du client (décroché, sans rappel) non affiché")
+    # Réglage « tous » : numéro de chaque appel extérieur, entrant et sortant ; couleurs par sens
+    app.post(f"/h/{hid}/reglages", data={"objectif_decroche": "90", "jour_debut": "7", "jour_fin": "22", "numeros_mode": "tous"})
+    a_tous = appel("tous", 8, entree() + [leg(3, "804", talk=50), leg(4, "979", talk=50)], de="0688888888")
+    a_sort = appel("sortant", 7, [leg(1, "0612121212", talk=60, de="906")], typ="Outbound", de="906", vers="0612121212")
+    r = app.get(f"/h/{hid}/journal").text
+    ok("06 88 88 88 88" in r and "06 12 12 12 12" in r, "réglage « tous » : numéros des appels entrants et sortants")
+    ok("sens-entrant" in r and "sens-sortant" in r, "journal : couleur par sens d'appel")
+    ok("sens-interne" in app.get(f"/h/{hid}/journal?filtre=internes").text, "journal : couleur des échanges internes")
+    t = app.get(f"/h/{hid}/journal/appel/{a_tous}").text
+    ok("Client #" in t and "· 06 88 88 88 88" in t and "appelle le 01 85 49 12 12" in t, "schéma : client, son numéro et le numéro appelé")
+    t = app.get(f"/h/{hid}/journal/appel/{a_sort}").text
+    ok("au 06 12 12 12 12" in t and "Numéro extérieur · 06 12 12 12 12" in t, "schéma sortant : numéro composé")
     # ---------------------------------------------------------------- contexte transmis à l'IA
     with db.proprio() as c:
         parcours, _, _, appel_ia = audio._contexte(c, a_interne, hid)
@@ -168,8 +190,10 @@ with TestClient(main.app) as app:
     # ---------------------------------------------------------------- désactivation
     app.post(f"/h/{hid}/reglages", data={"objectif_decroche": "90", "jour_debut": "7", "jour_fin": "22"})
     with db.proprio() as c:
-        ok(c.execute("select count(*) n from numeros_rappel").fetchone()["n"] == 0, "réglage désactivé : numéros effacés tout de suite")
+        ok(c.execute("select count(*) n from numeros_rappel").fetchone()["n"] == 0
+           and c.execute("select count(*) n from numeros_etapes").fetchone()["n"] == 0, "réglage désactivé : numéros effacés tout de suite")
     ok("06 22 22 22 22" not in app.get(f"/h/{hid}/journal").text, "plus aucun numéro affiché")
-    ok("Si l&#39;organisation l&#39;a activé" in app.get("/mentions").text or "Si l'organisation l'a activé" in app.get("/mentions").text,
+    ok("organisation choisit de n'afficher que les personnes à rappeler" in app.get("/mentions").text
+       and "transféré" in app.get("/mentions").text,
        "mentions : numéro à rappeler expliqué")
 print("Tous les tests sont passés.")

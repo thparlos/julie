@@ -505,3 +505,34 @@ summary.btn3::-webkit-details-marker{display:none}
 .exemples-alertes .exemple{font-size:12.5px;background:var(--fond);border:0;border-radius:999px;padding:5px 11px;color:var(--gris);cursor:pointer}
 .reglages-alertes{gap:8px 28px}
 @media (max-width:900px){.regle,.regle.perso{grid-template-columns:44px 1fr}.regle .reg{grid-column:2}}
+
+/* Code couleur du type d'appel : entrant (bleu), sortant (orange), interne (violet). Journal, fiche, schéma, statistiques. */
+:root{--entrant:#1F5FBF;--entrant-fond:#EAF2FD;--entrant-bord:#9DBDEB;
+      --sortant:#A84B0C;--sortant-fond:#FDEFE2;--sortant-bord:#EDB287;
+      --interne:#5B3FA8;--interne-fond:#F0EBFC;--interne-bord:#BBA9EA}
+.appel.sens-entrant{background:var(--entrant-fond);box-shadow:inset 6px 0 0 var(--entrant)}
+.appel.sens-sortant{background:var(--sortant-fond);box-shadow:inset 6px 0 0 var(--sortant)}
+.appel.sens-interne{background:var(--interne-fond);box-shadow:inset 6px 0 0 var(--interne)}
+.appel.sens-entrant:hover{background:#DDEAFB}.appel.sens-sortant:hover{background:#FBE5D1}.appel.sens-interne:hover{background:#E7DFFA}
+.appel.actif{outline:2px solid var(--accent);outline-offset:-2px}
+.appel.interne .appel-client{color:var(--interne)}
+.badge.sens{color:#fff}
+.badge.sens-entrant{background:var(--entrant)}.badge.sens-sortant{background:var(--sortant)}.badge.sens-interne{background:var(--interne)}
+.numero-tel{font-weight:700;font-variant-numeric:tabular-nums;letter-spacing:.02em;background:#fff;border:1px solid var(--bord);border-radius:6px;padding:1px 8px;font-size:13px}
+.numero-tel.a-rappeler{border-color:#E0B565;background:var(--att-fond);color:var(--att)}
+.numero-fiche{margin:6px 0 0;font-size:15px;font-variant-numeric:tabular-nums}
+.volet-schema.sens-entrant{border-top:6px solid var(--entrant)}
+.volet-schema.sens-sortant{border-top:6px solid var(--sortant)}
+.volet-schema.sens-interne{border-top:6px solid var(--interne)}
+.fil li.sens-sortant .d::after{content:" ↗";color:var(--sortant);font-weight:700}
+.fil li.sens-sortant{background:var(--sortant-fond)}
+.fil li.sens-sortant.courant,.fil li.courant{background:var(--accent-doux)}
+.cartes[data-sens="entrant"] .carte{background:var(--entrant-fond);border-top:6px solid var(--entrant)}
+.cartes[data-sens="sortant"] .carte{background:var(--sortant-fond);border-top:6px solid var(--sortant)}
+.cartes[data-sens="interne"] .carte{background:var(--interne-fond);border-top:6px solid var(--interne)}
+.filtres[data-sens="entrant"] select[name=type]{border:2px solid var(--entrant);background:var(--entrant-fond);color:var(--entrant);font-weight:700}
+.filtres[data-sens="sortant"] select[name=type]{border:2px solid var(--sortant);background:var(--sortant-fond);color:var(--sortant);font-weight:700}
+.filtres[data-sens="interne"] select[name=type]{border:2px solid var(--interne);background:var(--interne-fond);color:var(--interne);font-weight:700}
+.legende-sens{display:flex;gap:14px;flex-wrap:wrap;align-items:center;font-size:12.5px;color:var(--gris);margin:8px 0}
+.legende-sens span{display:inline-flex;align-items:center;gap:6px}
+.legende-sens i{display:inline-block;width:14px;height:14px;border-radius:4px}

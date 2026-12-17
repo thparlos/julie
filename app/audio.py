@@ -157,8 +157,12 @@ def enregistrer(c, t: dict, s: dict):
               (t["appel_id"], t["hotel_id"], s["langue"], s["langues"], s["resume"], s["issue"], s.get("ressenti"),
                s.get("a_rappeler"), s.get("suivi"), s.get("suivi_service"), s.get("contexte"),
                f"{config.IA_TRANSCRIPTION_MODELE} + {config.IA_SYNTHESE_MODELE}"[:120]))
-    # Numéro gardé le temps de la synthèse : 30 jours s'il faut rappeler, effacé sinon.
-    if s.get("a_rappeler"):
+    # Réglage « à rappeler » : numéro gardé le temps de la synthèse, 30 jours s'il faut rappeler, effacé sinon.
+    # Réglage « tous » : déjà gardé 30 jours, rien à changer.
+    mode = c.execute("select numeros_mode from hotels where id = %s", (t["hotel_id"],)).fetchone()
+    if mode and mode["numeros_mode"] == "tous":
+        pass
+    elif s.get("a_rappeler"):
         c.execute("update numeros_rappel n set expire_le = (a.debut at time zone h.fuseau) + make_interval(days => %s) "
                   "from appels a join hotels h on h.id = a.hotel_id where n.appel_id = a.id and a.id = %s",
                   (JOURS_NUMERO, t["appel_id"]))
@@ -347,7 +351,9 @@ def purger() -> int:
         c.execute("delete from tampon_audio where cree_le < now() - make_interval(hours => %s)", (config.TAMPON_HEURES,))
         # numéros à rappeler arrivés à échéance, ou dont l'organisation a désactivé l'affichage
         c.execute("delete from numeros_rappel n using hotels h where h.id = n.hotel_id "
-                  "and (n.expire_le < now() or not h.numeros_a_rappeler)")
+                  "and (n.expire_le < now() or h.numeros_mode = 'aucun')")
+        c.execute("delete from numeros_etapes n using hotels h where h.id = n.hotel_id "
+                  "and (n.expire_le < now() or h.numeros_mode = 'aucun')")
     if expires:
         log.warning("%s appel(s) non analysé(s) à temps : audio supprimé du tampon.", expires)
     return expires

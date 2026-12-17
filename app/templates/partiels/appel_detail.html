@@ -1,16 +1,18 @@
 {# Un appel ouvert depuis le journal : le parcours en schéma (au centre) et la fiche du client (à droite).
    Variables : detail (indicateurs.detail_appel), fil (fiche du client, None pour un échange interne), h #}
 {% set d = detail %}
-<section class="volet-schema" aria-label="Parcours de l'appel" data-courant="{{ d.id }}">
+{% set sens = {'Inbound':'entrant','Outbound':'sortant','Internal':'interne'}.get(d.type, 'entrant') %}
+<section class="volet-schema sens-{{ sens }}" aria-label="Parcours de l'appel" data-courant="{{ d.id }}">
   <div class="ligne"><span class="discret pousse">Parcours de l'appel</span><a class="btn3 petit" href="/h/{{ h.id }}/journal" data-fermer-detail>← Revenir au journal complet</a></div>
   <h2>{{ d.debut.strftime('%d/%m/%Y %H:%M') if d.debut else '—' }} · {% if d.interne %}{{ d.interlocuteurs }}{% elif d.appelant %}Client #{{ d.appelant }}{% else %}Appelant inconnu{% endif %}</h2>
   <div class="ligne-badges">
     <span class="badge {{ {'Répondu':'ok','Sans réponse':'ko','Abandonné':'ko'}.get(d.statut, 'att') }}">{{ d.statut }}</span>
-    <span class="badge neutre">{{ {'Inbound':'Entrant','Outbound':'Sortant','Internal':'Échange interne'}.get(d.type, d.type or '—') }} · {{ duree(d.traitement_s or d.duree_s) }}</span>
+    <span class="badge sens sens-{{ sens }}">{{ {'entrant':'↙ Appel entrant','sortant':'↗ Appel sortant','interne':'⇄ Échange interne'}[sens] }}</span>
+    <span class="badge neutre">{{ duree(d.traitement_s or d.duree_s) }}</span>
     {% if d.resume and d.issue %}<span class="badge {{ d.couleur_issue }}">● {{ d.issue }}</span>{% endif %}
     {% if d.ressenti %}<span class="badge {{ d.couleur_ressenti }}">{{ d.ressenti }}</span>{% endif %}
     {% if d.rappel_en_attente %}<span class="badge att">☎ À rappeler{% if d.suivi_service %} · {{ d.suivi_service }}{% endif %}</span>{% endif %}
-    {% if d.numero %}<span class="badge att numero">☎ {{ d.numero }}</span>{% endif %}
+    {% if d.numero %}<span class="numero-tel{{ ' a-rappeler' if d.rappel_en_attente }}">☎ {{ d.numero }}</span>{% endif %}
   </div>
   <div class="schema" role="list">
   {% for b in d.blocs %}{% if b.fleche is defined %}

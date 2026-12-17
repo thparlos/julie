@@ -1021,7 +1021,7 @@ def journal(request: Request, hid: str, periode: str = "", du: str = "", au: str
                 filtre=filtre, q=q, filtres=indicateurs.FILTRES, liens={f: lien(f) for f in ["", *indicateurs.FILTRES]},
                 detail=indicateurs.detail_appel(moi["id"], hid, appel) if appel else None,
                 fil=indicateurs.fil_client(moi["id"], hid, appel) if appel else None,
-                numeros_affiches=bool(ctx["h"].get("numeros_a_rappeler")), requete=requete, menu="journal")
+                numeros_mode=ctx["h"].get("numeros_mode") or "aucun", requete=requete, menu="journal")
 
 
 @app.get("/h/{hid}/journal/appel/{appel_id}", response_class=HTMLResponse)
@@ -2037,7 +2037,7 @@ def reglages(request: Request, hid: str, enregistre: int = 0, erreur: str = "", 
     exiger(moi, hid, "administration")
     with db.proprio() as c:
         r = c.execute("select objectif_decroche, jour_debut, jour_fin, transcription, transcription_depuis, "
-                      "numeros_a_rappeler from hotels where id = %s", (hid,)).fetchone()
+                      "numeros_mode from hotels where id = %s", (hid,)).fetchone()
         services_hotel(c, hid)
         services = c.execute("select id, nom, objectif_decroche from services where hotel_id = %s order by nom",
                              (hid,)).fetchall()
@@ -2152,16 +2152,19 @@ async def enregistrer_reglages(request: Request, hid: str):
 
     objectif = nombre("objectif_decroche", 1, 100, 90)
     debut, fin = nombre("jour_debut", 0, 23, 7), nombre("jour_fin", 1, 24, 22)
+    mode_num = str(f.get("numeros_mode") or "aucun")
+    mode_num = mode_num if mode_num in ("aucun", "rappel", "tous") else "aucun"
     if debut >= fin:
         raise Redirection(f"/h/{hid}/reglages?erreur=" + quote("L'heure de début de journée doit précéder l'heure de fin."))
     with db.proprio() as c:
         c.execute("update hotels set objectif_decroche = %s, jour_debut = %s, jour_fin = %s, "
                   "transcription_depuis = case when %s and not transcription then now() else transcription_depuis end, "
-                  "transcription = %s, numeros_a_rappeler = %s where id = %s",
+                  "transcription = %s, numeros_mode = %s, numeros_a_rappeler = %s where id = %s",
                   (objectif, debut, fin, f.get("transcription") == "1", f.get("transcription") == "1",
-                   f.get("numeros_a_rappeler") == "1", hid))
-        if f.get("numeros_a_rappeler") != "1":          # désactivé : les numéros gardés sont effacés tout de suite
+                   mode_num, mode_num != "aucun", hid))
+        if mode_num == "aucun":                          # désactivé : les numéros gardés sont effacés tout de suite
             c.execute("delete from numeros_rappel where hotel_id = %s", (hid,))
+            c.execute("delete from numeros_etapes where hotel_id = %s", (hid,))
         for s in c.execute("select id from services where hotel_id = %s", (hid,)).fetchall():
             c.execute("update services set objectif_decroche = %s where id = %s",
                       (nombre(f"service_{s['id']}", 1, 100), s["id"]))

@@ -58,6 +58,8 @@ def _lot(i, cx, pages):
     limite = limite_uid(i["jours"], i["demande_le"].replace(tzinfo=None))
     with db.proprio() as conn:
         numeros, postes = collecte._tables(conn, cx)
+        numeros_gardes = conn.execute("select numeros_mode <> 'aucun' n from hotels where id = %s",
+                                      (i["hotel_id"],)).fetchone()["n"]
     page = i["page"]
     for _ in range(pages):
         corps = c.requete("/openapi/v2.0/cdr/list", page=page, page_size=PAGE, sort_by="time", order_by="desc")
@@ -76,6 +78,14 @@ def _lot(i, cx, pages):
             vus += 1
             plus_ancien = row["uid"]
             if row["uid"] in connus:
+                if numeros_gardes:                     # réglage des numéros activé après l'import : on complète
+                    with db.proprio() as conn:
+                        collecte.completer_numero(conn, cx, i["hotel_id"], row)
+                        manque = collecte.etapes_sans_numero(conn, cx, i["hotel_id"], row["uid"])
+                    if manque:                         # transfert vers un numéro extérieur : on le retrouve
+                        detail = c.requete("/openapi/v2.0/cdr/detail", uid=row["uid"]).get("data")
+                        with db.proprio() as conn:
+                            collecte.completer_etapes(conn, cx, i["hotel_id"], row, detail)
                 continue
             h = collecte.hotel_de_l_appel(cx, row, None, numeros, postes)
             detail = None

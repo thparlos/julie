@@ -3,15 +3,18 @@
    Un clic sur une carte ouvre l'appel ; dans le journal, la liste se réduit alors à l'heure, au client et au résultat. #}
 <div class="appels">
 {% for a in appels %}
-  <article class="appel{% if fil_actif and fil_actif == a.id %} actif{% endif %}{% if a.interne %} interne{% endif %}" id="appel-{{ a.id }}" data-appel="{{ a.id }}">
+  {% set sens = {'Inbound':'entrant','Outbound':'sortant','Internal':'interne'}.get(a.type, 'entrant') %}
+  <article class="appel sens-{{ sens }}{% if fil_actif and fil_actif == a.id %} actif{% endif %}{% if a.interne %} interne{% endif %}" id="appel-{{ a.id }}" data-appel="{{ a.id }}">
     <div class="appel-tete">
       <span class="appel-heure">{{ a.debut.strftime('%d/%m %H:%M') if a.debut else '—' }}</span>
       {% if a.interne %}<a class="appel-client interne" href="/h/{{ h.id }}/journal?appel={{ a.id }}" data-appel="{{ a.id }}" title="Voir le parcours de l'échange">{{ a.interlocuteurs }}</a><span class="badge neutre contexte">Échange interne</span>
       {% elif a.appelant %}<a class="appel-client" href="/h/{{ h.id }}/journal?appel={{ a.id }}" data-appel="{{ a.id }}" title="Voir le parcours et la fiche du client">Client #{{ a.appelant }}</a>{% else %}<a class="appel-client" href="/h/{{ h.id }}/journal?appel={{ a.id }}" data-appel="{{ a.id }}">Appelant inconnu</a>{% endif %}
+      {% if a.numero %}<span class="numero-tel{{ ' a-rappeler' if a.rappel_en_attente }}" title="{{ 'Numéro à rappeler' if a.rappel_en_attente else 'Numéro du correspondant' }} (gardé 30 jours au plus)">☎ {{ a.numero }}</span>{% endif %}
       {% for p in a.contexte_appelant %}<span class="badge {{ p.classe }} contexte">{{ p.texte }}</span>{% endfor %}
       <span class="appel-droite">
         <span class="badge {{ {'Répondu':'ok','Sans réponse':'ko','Abandonné':'ko'}.get(a.statut, 'att') }}">{{ a.statut }}</span>
-        <span class="badge neutre type-duree">{{ {'Inbound':'Entrant','Outbound':'Sortant','Internal':'Interne'}.get(a.type, a.type or '—') }} · {{ duree(a.traitement_s or a.duree_s) }}</span>
+        <span class="badge sens sens-{{ sens }}">{{ {'entrant':'↙ Entrant','sortant':'↗ Sortant','interne':'⇄ Interne'}[sens] }}</span>
+        <span class="badge neutre type-duree">{{ duree(a.traitement_s or a.duree_s) }}</span>
       </span>
     </div>
     {% if (a.resume and a.issue) or a.rappel_en_attente %}<div class="appel-mini">{{ a.issue if a.resume and a.issue else '' }}{% if a.resume and a.issue and a.rappel_en_attente %} · {% endif %}{% if a.rappel_en_attente %}☎ à rappeler{% endif %}</div>{% endif %}
@@ -29,9 +32,8 @@
       {% if a.ressenti %}<span class="lbl">Ressenti</span><span class="badge {{ a.couleur_ressenti }}">{{ a.ressenti }}</span>{% endif %}
       {% if a.a_rappeler is not none %}<span class="lbl">Suivi</span>{% if a.a_rappeler %}<span class="badge att"{% if a.suivi %} title="{{ a.suivi }}"{% endif %}>☎ À rappeler{% if a.suivi_service %} · {{ a.suivi_service }}{% endif %}</span>{% if a.suivi %} <span class="discret">{{ a.suivi }}</span>{% endif %}{% else %}<span class="badge neutre">Aucun</span>{% endif %}{% endif %}
     </div>{% endif %}
-    {% if a.rappel_en_attente and (not a.a_rappeler or a.numero) %}<div class="appel-rappel">
-      {% if not a.a_rappeler %}<span class="badge att">☎ À rappeler · {{ 'message laissé' if a.statut == 'Messagerie' else 'appel manqué' }}</span>{% endif %}
-      {% if a.numero %}<span class="badge att numero" title="Numéro visible tant que le rappel est en attente (30 jours au plus)">☎ {{ a.numero }}</span>{% endif %}
+    {% if a.rappel_en_attente and not a.a_rappeler %}<div class="appel-rappel">
+      <span class="badge att">☎ À rappeler · {{ 'message laissé' if a.statut == 'Messagerie' else 'appel manqué' }}</span>
     </div>{% endif %}
   </article>
 {% else %}

@@ -292,6 +292,9 @@
     var p = params();
     if (!p) { etat.textContent = "Choisissez la date et l'heure de début et de fin."; return; }
     var q = new URLSearchParams(p); q.delete("onglet");
+    // Code couleur du type d'appel (entrants, sortants, internes, tous), comme dans le journal
+    var sens = { "": "entrant", "sortants": "sortant", "internes": "interne", "tous": "tous" }[p.get("type") || ""] || "entrant";
+    zone.dataset.sens = sens; form.dataset.sens = sens;
     history.replaceState(null, "", "?" + p.toString());
     document.querySelectorAll(".onglets a").forEach(function (a) { var t = new URLSearchParams(p); t.set("onglet", a.dataset.onglet); a.href = "?" + t.toString(); });
     // La période choisie suit la personne d'une page de pilotage à l'autre (menu latéral)

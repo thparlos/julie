@@ -250,7 +250,7 @@ with TestClient(main.app) as app:
        and "Rappelle après un appel manqué" in r.text, "fiche du client : ses 5 appels et le résumé")
     ok(r.text.count('aria-current="true"') == 1 and "● affiché" in r.text, "fiche du client : l'appel affiché est repéré")
     ok('class="boite depart"' in r.text and 'class="boite repond"' in r.text and "Fin de l&#39;appel" in r.text
-       and 'class="volet-schema"' in r.text, "parcours de l'appel en schéma")
+       and 'volet-schema' in r.text, "parcours de l'appel en schéma")
     r = app.get(f"/h/{hid}/journal?appel={id_deux}")
     ok('id="volet-detail">' in r.text and "Fiche du client" in r.text and "avec-detail" in r.text,
        "appel ouvert directement par l'adresse")

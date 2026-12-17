@@ -25,6 +25,7 @@
   <label class="recherche"><span class="sr">Rechercher dans le journal</span><input type="search" name="q" value="{{ q }}" placeholder="Rechercher : parking, facture, #4a41, réservation…"></label>
   <button class="btn2 petit">Rechercher</button>{% if q %}<a class="btn3 petit" href="{{ liens[filtre or ''] }}">Effacer</a>{% endif %}
 </form>
+<div class="legende-sens" aria-hidden="true"><span><i style="background:var(--entrant)"></i>Appel entrant (de l'extérieur)</span><span><i style="background:var(--sortant)"></i>Appel sortant (vers l'extérieur)</span><span><i style="background:var(--interne)"></i>Échange interne (entre postes)</span></div>
 <div class="journal-grille{{ ' avec-detail' if detail }}" data-hotel="{{ h.id }}">
   <div class="carte plat">
     <div class="ligne" style="padding:16px 20px"><h2 class="pousse">{% if filtre or q %}{{ appels|length }} appel(s) sur {{ total }}{% elif per.periode == 'tout' %}{{ appels|length }} appel(s) les plus récents{% else %}{{ appels|length }}{% if appels|length >= limite %}+{% endif %} appel(s) · {{ per.libelle }}{% endif %}</h2>
@@ -34,6 +35,6 @@
   <div class="volet-detail" id="volet-detail"{% if not detail %} hidden{% endif %}>{% if detail %}{% include "partiels/appel_detail.html" %}{% endif %}</div>
 </div>
 <script src="/static/journal.js?v={{ V }}"></script>
-<p class="discret">{% if per.periode == 'tout' %}Les 200 derniers appels sont affichés ; l'export CSV contient tout le journal.{% else %}L'export CSV contient tous les appels de la période choisie.{% endif %} « Client #a1f3 » est une empreinte du numéro qui permet de relier les appels d'un même client sur 90 jours. {% if numeros_affiches %}Le numéro n'est affiché que pour les personnes à rappeler, 30 jours au plus.{% else %}Les numéros des appelants ne sont pas conservés.{% endif %} Cliquez sur un appel pour voir son parcours et la fiche du client.</p>
+<p class="discret">{% if per.periode == 'tout' %}Les 200 derniers appels sont affichés ; l'export CSV contient tout le journal.{% else %}L'export CSV contient tous les appels de la période choisie.{% endif %} « Client #a1f3 » est une empreinte du numéro qui permet de relier les appels d'un même client sur 90 jours. {% if numeros_mode == 'tous' %}Les numéros sont affichés 30 jours au plus après l'appel.{% elif numeros_mode == 'rappel' %}Le numéro n'est affiché que pour les personnes à rappeler, 30 jours au plus.{% else %}Les numéros des appelants ne sont pas conservés.{% endif %} Cliquez sur un appel pour voir son parcours et la fiche du client.</p>
 {% endif %}
 {% endblock %}
