@@ -208,6 +208,50 @@ def _externe(row):
     return numero(row.get("call_from"), row.get("call_from_number"))
 
 
+def _national(n) -> str:
+    """0185491212, +33185491212, 0033185491212 et 33185491212 : la même forme, pour comparer."""
+    n = re.sub(r"[^\d]", "", str(n or ""))
+    if n.startswith("0033"):
+        n = "0" + n[4:]
+    elif n.startswith("33") and len(n) == 11:
+        n = "0" + n[2:]
+    return n
+
+
+def numeros_de_l_hotel(conn, hotel_id) -> set[str]:
+    return {_national(r["numero"]) for r in conn.execute("select numero from numeros where hotel_id = %s", (hotel_id,))
+            if len(_national(r["numero"])) >= 6}
+
+
+def _renvoi(conn, hotel_id, row) -> bool:
+    """Le correspondant « extérieur » est un numéro de l'organisation elle-même (appel renvoyé vers l'hôtel avec le
+    numéro de l'hôtel, ou poste qui appelle le numéro principal) : ce n'est pas un client."""
+    if _interne(row):
+        return False
+    n = _national(_externe(row))
+    return len(n) >= 6 and n in numeros_de_l_hotel(conn, hotel_id)
+
+
+def marquer_renvois(conn, hotel_id) -> int:
+    """Appels déjà importés dont l'appelant est un numéro de l'organisation : empreinte retirée, marqués « renvoyé »."""
+    empreintes = set()
+    for n in numeros_de_l_hotel(conn, hotel_id):
+        if n.startswith("0") and len(n) == 10:
+            empreintes |= {securite.empreinte_numero(v) for v in (n, "+33" + n[1:], "33" + n[1:], "0033" + n[1:])}
+        else:
+            empreintes.add(securite.empreinte_numero(n))
+    empreintes.discard(None)
+    if not empreintes:
+        return 0
+    ids = [r["id"] for r in conn.execute(
+        "update appels set renvoye = true, origine_empreinte = null where hotel_id = %s and origine_empreinte = any(%s) "
+        "returning id", (hotel_id, list(empreintes)))]
+    if ids:
+        conn.execute("delete from numeros_rappel where appel_id = any(%s)", (ids,))
+        conn.execute("delete from stats_cache where hotel_id = %s", (hotel_id,))
+    return len(ids)
+
+
 def _interne(row, basic=None) -> bool:
     return str(row.get("call_type") or (basic or {}).get("call_type") or "").lower() == "internal"
 
@@ -224,7 +268,7 @@ def garder_numero(conn, hotel_id, appel_id, row, decroche: bool):
     - « aucun » : rien. Jamais pour un appel interne."""
     h = conn.execute("select numeros_mode, transcription, fuseau from hotels where id = %s", (hotel_id,)).fetchone()
     mode = (h or {}).get("numeros_mode") or "aucun"
-    if mode == "aucun" or _interne(row) or (mode == "rappel" and _sortant(row)):
+    if mode == "aucun" or _interne(row) or (mode == "rappel" and _sortant(row)) or _renvoi(conn, hotel_id, row):
         return
     num = re.sub(r"[^\d+]", "", str(_externe(row) or ""))
     if not re.fullmatch(r"\+?\d{6,}", num):
@@ -309,24 +353,25 @@ def enregistrer_appel(conn, cx, hotel_id, row, detail):
     uid = row["uid"]
     basic = (detail or {}).get("basic") or {}
     debut = debut_depuis_uid(uid)
+    renvoye = _renvoi(conn, hotel_id, row)
     appel_id = conn.execute(
         """insert into appels (hotel_id, connexion_id, uid, debut, heure_yeastar, type, origine_empreinte,
                                destination, did, statut_final, nb_etapes, duree_s, attente_s, traitement_s,
-                               menu_s, raccroche_par)
-           values (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
+                               menu_s, raccroche_par, renvoye)
+           values (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
            on conflict (connexion_id, uid) do update set statut_final = excluded.statut_final,
              nb_etapes = excluded.nb_etapes, duree_s = excluded.duree_s, attente_s = excluded.attente_s,
              traitement_s = excluded.traitement_s, menu_s = excluded.menu_s, raccroche_par = excluded.raccroche_par
            returning id""",
         (hotel_id, cx["id"], uid, debut, row.get("time"), row.get("call_type") or basic.get("call_type"),
-         None if _interne(row, basic) else securite.empreinte_numero(_externe(row)),
+         None if _interne(row, basic) or renvoye else securite.empreinte_numero(_externe(row)),
          None if _sortant(row, basic) else numero(row.get("call_to"), row.get("call_to_number")), yeastar.did(row),
          row.get("last_status") or basic.get("last_status"),
          entier(row.get("segments")) or len((detail or {}).get("timeline") or []) or None,
          entier(row.get("call_duration")), entier(row.get("routing_duration")),
          entier(row.get("handling_duration")),
          entier(basic.get("ivr_duration") if basic.get("ivr_duration") is not None else row.get("ivr_duration")),
-         basic.get("disconnected_by") or row.get("disconnected_by"))).fetchone()["id"]
+         basic.get("disconnected_by") or row.get("disconnected_by"), renvoye)).fetchone()["id"]
     timeline = sorted((detail or {}).get("timeline") or [], key=lambda l: entier(l.get("leg")) or 0)
     decroche = False
     sorties = []
@@ -443,6 +488,9 @@ def collecter(cx: dict) -> dict:
 
 def tour():
     with db.proprio() as conn:
+        for h in conn.execute("select distinct hotel_id from numeros").fetchall():
+            if marquer_renvois(conn, h["hotel_id"]):
+                log.info("Organisation %s : appels renvoyés avec son propre numéro repérés.", h["hotel_id"])
         connexions = conn.execute("select * from pbx_connexions where connecte_le is not null "
                                   "and secret_chiffre is not null and archive_le is null").fetchall()
     for cx in connexions:

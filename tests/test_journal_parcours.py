@@ -167,6 +167,22 @@ with TestClient(main.app) as app:
     t = app.get(f"/h/{hid}/journal/appel/{a_spa}").text
     ok("Numéro extérieur · 01 44 55 66 77" in t, "schéma : numéro extérieur du transfert affiché")
     ok("06 77 77 77 77" not in t, "réglage « à rappeler » : numéro du client (décroché, sans rappel) non affiché")
+    # Appel renvoyé vers l'hôtel avec le numéro principal de l'hôtel : pas un client
+    with db.proprio() as c:
+        c.execute("insert into numeros (connexion_id, hotel_id, numero) values (%s, %s, '0185491212'), (%s, %s, '0185490095')",
+                  (cx["id"], hid, cx["id"], hid))
+    a_renv = appel("renvoi", 9, [leg(1, "906", talk=41, de="+33185491212")], de="+33185491212", vers="0185490095")
+    with db.proprio() as c:
+        r_ = c.execute("select renvoye, origine_empreinte from appels where id = %s", (a_renv,)).fetchone()
+        ok(r_["renvoye"] and r_["origine_empreinte"] is None, "renvoi avec le numéro de l'hôtel : marqué, sans empreinte")
+        # appel déjà importé avant la correction : repéré après coup
+        c.execute("update appels set renvoye = false, origine_empreinte = %s where id = %s",
+                  (securite.empreinte_numero("0185491212"), a_renv))
+        ok(collecte.marquer_renvois(c, hid) == 1 and c.execute("select renvoye from appels where id = %s", (a_renv,)).fetchone()["renvoye"],
+           "appels déjà importés : renvois repérés")
+    t = app.get(f"/h/{hid}/journal/appel/{a_renv}").text
+    ok("Appel renvoyé · numéro du client masqué" in t and "appelle le 01 85 49 00 95" in t and "fil-client" not in t,
+       "schéma : appel renvoyé, sans fiche client")
     # Réglage « tous » : numéro de chaque appel extérieur, entrant et sortant ; couleurs par sens
     app.post(f"/h/{hid}/reglages", data={"objectif_decroche": "90", "jour_debut": "7", "jour_fin": "22", "numeros_mode": "tous"})
     a_tous = appel("tous", 8, entree() + [leg(3, "804", talk=50), leg(4, "979", talk=50)], de="0688888888")
