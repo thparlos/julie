@@ -4,7 +4,7 @@
 {% set sens = {'Inbound':'entrant','Outbound':'sortant','Internal':'interne'}.get(d.type, 'entrant') %}
 <section class="volet-schema sens-{{ sens }}" aria-label="Parcours de l'appel" data-courant="{{ d.id }}">
   <div class="ligne"><span class="discret pousse">Parcours de l'appel</span><a class="btn3 petit" href="/h/{{ h.id }}/journal" data-fermer-detail>← Revenir au journal complet</a></div>
-  <h2>{{ d.debut.strftime('%d/%m/%Y %H:%M') if d.debut else '—' }} · {% if d.interne %}{{ d.interlocuteurs }}{% elif d.appelant %}Client #{{ d.appelant }}{% else %}Appelant inconnu{% endif %}</h2>
+  <h2>{{ d.debut.strftime('%d/%m/%Y %H:%M') if d.debut else '—' }} · {% if d.interne %}{{ d.interlocuteurs }}{% elif d.appelant %}Client #{{ d.appelant }}{% elif d.renvoye %}Appel renvoyé{% else %}Appelant inconnu{% endif %}</h2>
   <div class="ligne-badges">
     <span class="badge {{ {'Répondu':'ok','Sans réponse':'ko','Abandonné':'ko'}.get(d.statut, 'att') }}">{{ d.statut }}</span>
     <span class="badge sens sens-{{ sens }}">{{ {'entrant':'↙ Appel entrant','sortant':'↗ Appel sortant','interne':'⇄ Échange interne'}[sens] }}</span>
@@ -30,7 +30,7 @@
 <aside class="volet-fiche" aria-label="Fiche du client">
   {% if fil %}{% include "partiels/fil_client.html" %}
   {% else %}<span class="discret">{{ 'Échange interne' if d.interne else 'Fiche du client' }}</span>
-  <h2>{{ d.interlocuteurs if d.interne else 'Appelant inconnu' }}</h2>
-  <p class="discret">{% if d.interne %}Appel entre deux téléphones de l'organisation : il n'y a pas de client, donc pas de fiche. Il n'est pas compté dans les appels des clients.{% else %}Le numéro de l'appelant n'a pas été transmis par le standard : impossible de relier cet appel à d'autres.{% endif %}</p>
+  <h2>{{ d.interlocuteurs if d.interne else ('Appel renvoyé' if d.renvoye else 'Appelant inconnu') }}</h2>
+  <p class="discret">{% if d.renvoye %}Le numéro présenté comme appelant est un numéro de l'organisation : l'appel a été renvoyé vers l'hôtel (par exemple par un accueil automatique) sans transmettre le numéro du client. Impossible de le relier à d'autres appels ; il n'est pas compté comme « client qui rappelle ».{% elif d.interne %}Appel entre deux téléphones de l'organisation : il n'y a pas de client, donc pas de fiche. Il n'est pas compté dans les appels des clients.{% else %}Le numéro de l'appelant n'a pas été transmis par le standard : impossible de relier cet appel à d'autres.{% endif %}</p>
   {% endif %}
 </aside>

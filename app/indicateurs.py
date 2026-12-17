@@ -24,7 +24,7 @@ def _groupe(e) -> str | None:
 
 
 def _lire(c, hotel_id, where: str, args: tuple, limite: int | None = None):
-    appels = c.execute(f"""select a.id, a.debut, a.type, a.statut_final, a.duree_s, a.traitement_s, a.attente_s, a.did,
+    appels = c.execute(f"""select a.id, a.debut, a.type, a.statut_final, a.duree_s, a.traitement_s, a.attente_s, a.did, a.renvoye,
                                   a.origine_empreinte, y.resume, y.langue, y.issue, y.ressenti, y.a_rappeler, y.suivi,
                                   y.suivi_service, y.contexte,
                                   (select statut from traitements_audio t where t.appel_id = a.id) analyse
@@ -411,10 +411,12 @@ def blocs_parcours(a, legs, noms) -> list[dict]:
     if a["type"] == "Internal":
         blocs = [{"t": poste, "s": f"appelle un collègue · {heure}", "cls": "depart"}]
     elif a["type"] == "Outbound":
-        blocs = [{"t": poste, "s": (f"appelle Client #{a['appelant']}" if a["appelant"] else "appelle un numéro extérieur")
+        blocs = [{"t": poste, "s": (f"appelle Client #{a['appelant']}" if a["appelant"] else
+                                    "appelle un numéro de l'organisation" if a.get("renvoye") else "appelle un numéro extérieur")
                   + (f" au {a['numero']}" if a.get("numero") else "") + f" · {heure}", "cls": "depart"}]
     else:
-        blocs = [{"t": (f"Client #{a['appelant']}" if a["appelant"] else "Appelant inconnu")
+        blocs = [{"t": (f"Client #{a['appelant']}" if a["appelant"] else
+                        "Appel renvoyé · numéro du client masqué" if a.get("renvoye") else "Appelant inconnu")
                   + (f" · {a['numero']}" if a.get("numero") else ""),
                   "s": (f"appelle le {numero_lisible(a['did'])}" if a.get("did") else "appelle") + f" · {heure}", "cls": "depart"}]
     prec = None

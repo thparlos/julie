@@ -8,7 +8,7 @@
     <div class="appel-tete">
       <span class="appel-heure">{{ a.debut.strftime('%d/%m %H:%M') if a.debut else '—' }}</span>
       {% if a.interne %}<a class="appel-client interne" href="/h/{{ h.id }}/journal?appel={{ a.id }}" data-appel="{{ a.id }}" title="Voir le parcours de l'échange">{{ a.interlocuteurs }}</a><span class="badge neutre contexte">Échange interne</span>
-      {% elif a.appelant %}<a class="appel-client" href="/h/{{ h.id }}/journal?appel={{ a.id }}" data-appel="{{ a.id }}" title="Voir le parcours et la fiche du client">Client #{{ a.appelant }}</a>{% else %}<a class="appel-client" href="/h/{{ h.id }}/journal?appel={{ a.id }}" data-appel="{{ a.id }}">Appelant inconnu</a>{% endif %}
+      {% elif a.appelant %}<a class="appel-client" href="/h/{{ h.id }}/journal?appel={{ a.id }}" data-appel="{{ a.id }}" title="Voir le parcours et la fiche du client">Client #{{ a.appelant }}</a>{% elif a.renvoye %}<a class="appel-client" href="/h/{{ h.id }}/journal?appel={{ a.id }}" data-appel="{{ a.id }}" title="Le numéro présenté est celui de l'organisation : le vrai numéro du client n'a pas été transmis">Appel renvoyé</a><span class="badge neutre contexte">numéro du client masqué</span>{% else %}<a class="appel-client" href="/h/{{ h.id }}/journal?appel={{ a.id }}" data-appel="{{ a.id }}">Appelant inconnu</a>{% endif %}
       {% if a.numero %}<span class="numero-tel{{ ' a-rappeler' if a.rappel_en_attente }}" title="{{ 'Numéro à rappeler' if a.rappel_en_attente else 'Numéro du correspondant' }} (gardé 30 jours au plus)">☎ {{ a.numero }}</span>{% endif %}
       {% for p in a.contexte_appelant %}<span class="badge {{ p.classe }} contexte">{{ p.texte }}</span>{% endfor %}
       <span class="appel-droite">
