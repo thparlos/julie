@@ -85,7 +85,8 @@
     <h3>Postes, files d'attente, groupes d'appel et menus vocaux</h3>
     {% if erreurs_config %}<div class="alerte att">Une partie de l'organisation du standard n'a pas pu être lue : {{ erreurs_config|join(' · ') }}</div>{% endif %}
     <p class="discret">Cochez « Ne pas importer » pour un téléphone de test : il reste dans la liste, mais les appels qui ne passent que par lui sont ignorés. Une file ou un groupe prend tout seul le nom de ses membres quand ils portent tous le même.</p>
-    <div class="tableau"><table><thead><tr>{% if mutualise %}<th>Inclure</th>{% endif %}<th>Numéro</th><th>Type</th><th>Nom dans le standard</th><th>Nom affiché dans CallPlot</th><th>Ne pas importer</th></tr></thead><tbody>
+    {% if postes|length > 8 %}{% with cible='liste-postes' %}{% include "partiels/recherche_lignes.html" %}{% endwith %}{% endif %}
+    <div class="tableau"><table id="liste-postes"><thead><tr>{% if mutualise %}<th>Inclure</th>{% endif %}<th>Numéro</th><th>Type</th><th>Nom dans le standard</th><th>Nom affiché dans CallPlot</th><th>Ne pas importer</th></tr></thead><tbody>
       {% for p in postes %}
       <tr class="{{ 'pris' if p.pris }}">
         {% if mutualise %}<td><input type="checkbox" name="poste_{{ p.numero }}" aria-label="Inclure {{ p.numero }}" {{ 'checked' if p.coche }} {{ 'disabled' if p.pris }}></td>

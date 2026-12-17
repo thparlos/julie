@@ -17,7 +17,9 @@ import httpx
 
 import config
 
-ISSUES = ["Renseigné", "Réservation prise", "Demande transmise", "Rappel nécessaire", "Non résolu", "Autre"]
+ISSUES = ["Renseigné", "Réservation prise", "Réservation probable", "Problème résolu", "Demande transmise",
+          "Rappel nécessaire", "Non résolu", "Autre"]
+RESSENTIS = ["Satisfait", "Neutre", "Impatient", "Mécontent"]
 
 LANGUES = {
     "fr": "Français", "en": "Anglais", "es": "Espagnol", "de": "Allemand", "it": "Italien", "pt": "Portugais",
@@ -145,10 +147,17 @@ def transcrire(audio: bytes, mime: str, http: httpx.Client | None = None) -> dic
 SCHEMA = {
     "type": "object",
     "additionalProperties": False,
-    "required": ["resume", "issue", "langue", "langues", "sujets"],
+    "required": ["resume", "issue", "ressenti", "a_rappeler", "suivi", "suivi_service", "contexte", "langue", "langues",
+                 "sujets"],
     "properties": {
         "resume": {"type": "string", "description": "2 ou 3 phrases, anonymisées"},
         "issue": {"type": "string", "enum": ISSUES},
+        "ressenti": {"type": ["string", "null"], "enum": [*RESSENTIS, None]},
+        "a_rappeler": {"type": "boolean", "description": "quelqu'un de l'organisation doit-il recontacter le client"},
+        "suivi": {"type": ["string", "null"], "description": "ce qu'il reste à faire, une phrase courte, anonymisée"},
+        "suivi_service": {"type": ["string", "null"], "description": "service qui doit s'en charger, si on le sait"},
+        "contexte": {"type": ["string", "null"],
+                     "description": "lien avec les appels précédents du même client, une phrase, anonymisée"},
         "langue": {"type": "string", "description": "langue principale du client, code ISO 639-1"},
         "langues": {"type": "array", "items": {"type": "string"}, "description": "toutes les langues parlées, codes ISO"},
         "sujets": {"type": "array", "items": {
@@ -170,7 +179,17 @@ La transcription peut contenir des erreurs de reconnaissance : interprète avec 
 
 Tu produis un objet JSON :
 - resume : 2 ou 3 phrases en français qui disent ce que voulait le client et ce qui a été fait.
-- issue : l'issue de l'appel, une valeur de la liste imposée.
+- issue : le résultat de l'appel, une valeur de la liste imposée. « Réservation prise » : la réservation est
+  faite pendant l'appel. « Réservation probable » : le client annonce qu'il va réserver ou se montre décidé.
+  « Problème résolu » : une réclamation ou une difficulté a été réglée pendant l'appel.
+- ressenti : l'humeur du client à la fin de l'appel (Satisfait, Neutre, Impatient, Mécontent), d'après ses
+  mots et son ton tels que la transcription les laisse voir ; null si on ne peut pas en juger.
+- a_rappeler : true si quelqu'un de l'organisation doit recontacter le client (promesse de rappel, réponse
+  attendue, demande non traitée). suivi : ce qu'il reste à faire, en une phrase courte (null sinon).
+  suivi_service : le service qui doit s'en charger s'il est nommé ou évident (null sinon).
+- contexte : si « appels_precedents » n'est pas vide, une phrase qui relie cet appel aux précédents du même
+  client (« Relance de sa demande de facture du 12/12, toujours en attente. », « Rappelle après un appel
+  manqué ce matin. ») ; null s'il n'y a pas de lien utile ou pas d'appel précédent. Les dates sont autorisées.
 - langue : la langue principale parlée par le client (code ISO 639-1 : fr, en, es, de, it…).
 - langues : toutes les langues parlées pendant l'appel, par le client ou le personnel (codes ISO).
 - sujets : chaque question ou demande distincte du client (au plus 5). Pour chacune : le code du
@@ -179,13 +198,13 @@ Tu produis un objet JSON :
   le service qui a traité la question d'après le parcours (null si inconnu) ; une reformulation
   courte et anonymisée de la question ; repondu = true si le client a obtenu une réponse.
 
-Anonymisation obligatoire, dans resume et reformulation : n'écris jamais de nom de personne, de
+Anonymisation obligatoire, dans resume, reformulation, suivi et contexte : n'écris jamais de nom de personne, de
 numéro de téléphone, d'e-mail, d'adresse postale, de numéro de chambre, de réservation, de carte
 bancaire, de dossier ou de document. Écris « le client », « la cliente », « un membre du personnel », « une
 réservation ». Les dates, horaires, prix et nombres de nuits ou de personnes sont autorisés.
 
 N'invente rien. Si la transcription est vide ou inintelligible, resume = « Conversation inaudible
-ou trop courte. », issue = « Autre », sujets = []. Ne relève pas les formules de politesse."""
+ou trop courte. », issue = « Autre », ressenti = null, a_rappeler = false, sujets = []. Ne relève pas les formules de politesse."""
 
 
 def _extraire_json(texte: str) -> dict:
@@ -211,6 +230,10 @@ def valider(brut: dict, transcription_langue: str | None = None) -> dict:
     if not resume:
         raise ErreurIA("Synthèse vide.")
     issue = brut.get("issue") if brut.get("issue") in ISSUES else "Autre"
+    ressenti = brut.get("ressenti") if brut.get("ressenti") in RESSENTIS else None
+    a_rappeler = brut.get("a_rappeler") is True or issue == "Rappel nécessaire"
+    court = lambda k, n: (re.sub(r"\s+", " ", anonymiser(str(brut.get(k) or ""))).strip()[:n] or None)
+    suivi, suivi_service, contexte = court("suivi", 200), court("suivi_service", 80), court("contexte", 300)
     langue = code_langue(brut.get("langue")) or transcription_langue
     langues = []
     for l in [langue, *(brut.get("langues") or [])]:
@@ -233,16 +256,20 @@ def valider(brut: dict, transcription_langue: str | None = None) -> dict:
         sujets.append({"code": code, "libelle": libelle, "service": str(service)[:80] if service else None,
                        "reformulation": anonymiser(str(s.get("reformulation") or "")).strip()[:300],
                        "repondu": s.get("repondu") if isinstance(s.get("repondu"), bool) else None})
-    return {"resume": resume, "issue": issue, "langue": langue, "langues": langues, "sujets": sujets}
+    return {"resume": resume, "issue": issue, "ressenti": ressenti, "a_rappeler": a_rappeler,
+            "suivi": suivi if a_rappeler else None, "suivi_service": suivi_service if a_rappeler else None,
+            "contexte": contexte, "langue": langue, "langues": langues, "sujets": sujets}
 
 
 def synthetiser(transcription: str, parcours: list[dict], catalogue: list[dict],
-                langue_detectee: str | None = None, http: httpx.Client | None = None) -> dict:
-    """Transcription + parcours de l'appel + catalogue de sujets → synthèse validée et anonymisée,
-    avec les jetons consommés (clés `jetons_entree`, `jetons_sortie`)."""
+                langue_detectee: str | None = None, http: httpx.Client | None = None,
+                precedents: list[dict] | None = None) -> dict:
+    """Transcription + parcours de l'appel + catalogue de sujets + appels précédents du même client
+    → synthèse validée et anonymisée, avec les jetons consommés (clés `jetons_entree`, `jetons_sortie`)."""
     contenu = json.dumps({
         "catalogue": [{"code": c["code"], "libelle": c["libelle"]} for c in catalogue[:120]],
         "parcours": parcours,
+        "appels_precedents": (precedents or [])[:5],
         "langue_detectee": langue_detectee,
         "transcription": transcription[:30000],
     }, ensure_ascii=False)

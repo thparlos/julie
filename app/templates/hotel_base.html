@@ -8,7 +8,7 @@
 {% set consult = 'consultation' in roles %}
 <div class="cadre">
 <nav class="menu" aria-label="Menu de l'organisation">
-  {% if retour_presta %}<a href="/p/{{ retour_presta }}" class="retour-presta">← Mes clients</a><div class="titre">{{ h.nom }}</div>{% endif %}
+  {% if retour_presta %}<a href="/p/{{ retour_presta }}" class="retour-presta">← Mes clients</a><div class="titre nom">{{ h.nom }}</div>{% endif %}
   {% if bloque %}
     <div class="titre">Accès suspendu</div>
     {% if admin %}{{ lien(base ~ '/abonnement', 'abonnement', 'Paiement et abonnement') }}{% endif %}
@@ -52,4 +52,8 @@
 {% block contenu %}{% endblock %}
 </div></main>
 </div>
+{% if not bloque and consult %}{# prestataire ou membre en Intégration seule : pas d'assistant #}
+<div id="assistant" class="asst-racine" data-hid="{{ h.id }}" data-suggestions="Recevoir un compte rendu par e-mail chaque lundi|Combien d'appels manqués cette semaine ?|Quels sont les motifs d'appel les plus fréquents ?|{% if admin %}Inviter un collègue|{% endif %}{% if admin or 'integration' in roles %}Connecter mon standard{% else %}Contacter le support{% endif %}"></div>
+<script src="/static/assistant.js?v={{ V }}" defer></script>
+{% endif %}
 {% endblock %}

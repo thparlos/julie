@@ -1,4 +1,4 @@
--- 0024 : récupération des enregistrements découplée de l'analyse.
+-- 0026 : récupération des enregistrements découplée de l'analyse.
 -- Le standard Yeastar garde un nombre limité de minutes d'enregistrement ; plein, il efface les plus anciens.
 -- CallPlot récupère donc chaque enregistrement dans les minutes qui suivent l'appel et le garde, chiffré, dans
 -- un tampon privé le temps de l'analyser (plafond journalier compris). Au plus JULIE_TAMPON_HEURES (48 h par

@@ -1,6 +1,6 @@
 """Tampon des enregistrements : récupération sans plafond, chiffrement, analyse différée, suppression (analysé,
 abandonné après JULIE_TAMPON_HEURES, analyse désactivée), fichier tronqué, tampon plein, remplissage du standard
-et alerte. Base de test : PostgreSQL local sur le port 5499, sur une base neuve (schéma 0001 à 0024)."""
+et alerte. Base de test : PostgreSQL local sur le port 5499, sur une base neuve (schéma 0001 à 0026)."""
 import json, os, re, sys
 from datetime import datetime, timedelta
 from cryptography.fernet import Fernet

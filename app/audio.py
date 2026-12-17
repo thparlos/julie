@@ -102,16 +102,38 @@ def _contexte(c, appel_id, hotel_id):
                                    "where e.appel_id = %s order by e.numero", (appel_id,))]
     catalogue = c.execute("select id, code, libelle from sujets_catalogue where hotel_id = %s "
                           "order by (statut = 'valide') desc, id limit 120", (hotel_id,)).fetchall()
-    return parcours, catalogue
+    return parcours, catalogue, precedents(c, appel_id)
+
+
+LIEN_JOURS = 90          # au-delà, les appels d'un même numéro ne sont plus reliés entre eux
+
+
+def precedents(c, appel_id) -> list[dict]:
+    """Les 5 derniers appels du même numéro (même empreinte), sur 90 jours, avec leur synthèse s'il y en a une."""
+    rows = c.execute(f"""select p.debut, p.type, p.duree_s, y.resume, y.issue, y.suivi,
+                               exists (select 1 from etapes e where e.appel_id = p.id and e.decroche_humain) decroche
+                        from appels a join appels p on p.hotel_id = a.hotel_id and p.origine_empreinte = a.origine_empreinte
+                          and p.id <> a.id and p.debut < a.debut and p.debut >= a.debut - interval '{LIEN_JOURS} days'
+                        left join syntheses y on y.appel_id = p.id
+                        where a.id = %s and a.origine_empreinte is not null
+                        order by p.debut desc limit 5""", (appel_id,)).fetchall()
+    return [{"date": r["debut"].strftime("%d/%m/%Y %H:%M"),
+             "sens": {"Outbound": "l'organisation a appelé le client"}.get(r["type"], "le client a appelé"),
+             "decroche": r["decroche"], "resume": r["resume"], "issue": r["issue"], "suivi": r["suivi"]}
+            for r in rows]
 
 
 def enregistrer(c, t: dict, s: dict):
     """Écrit la synthèse et les sujets d'un appel (remplace une analyse précédente)."""
-    c.execute("""insert into syntheses (appel_id, hotel_id, langue, langues, resume, issue, moteur)
-                 values (%s, %s, %s, %s, %s, %s, %s)
+    c.execute("""insert into syntheses (appel_id, hotel_id, langue, langues, resume, issue, ressenti, a_rappeler, suivi,
+                                        suivi_service, contexte, moteur)
+                 values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                  on conflict (appel_id) do update set langue = excluded.langue, langues = excluded.langues,
-                   resume = excluded.resume, issue = excluded.issue, moteur = excluded.moteur, cree_le = now()""",
-              (t["appel_id"], t["hotel_id"], s["langue"], s["langues"], s["resume"], s["issue"],
+                   resume = excluded.resume, issue = excluded.issue, ressenti = excluded.ressenti,
+                   a_rappeler = excluded.a_rappeler, suivi = excluded.suivi, suivi_service = excluded.suivi_service,
+                   contexte = excluded.contexte, moteur = excluded.moteur, cree_le = now()""",
+              (t["appel_id"], t["hotel_id"], s["langue"], s["langues"], s["resume"], s["issue"], s.get("ressenti"),
+               s.get("a_rappeler"), s.get("suivi"), s.get("suivi_service"), s.get("contexte"),
                f"{config.IA_TRANSCRIPTION_MODELE} + {config.IA_SYNTHESE_MODELE}"[:120]))
     c.execute("delete from sujets where appel_id = %s", (t["appel_id"],))
     catalogue = {r["code"]: r["id"] for r in c.execute(
@@ -178,12 +200,13 @@ def analyser(client: yeastar.Client, t: dict, enregistrements: list[dict], http:
     texte = "\n\n".join(f"[Partie {i}]\n{x}" if len(textes) > 1 else x for i, x in enumerate(textes, 1))
     langue = max(set(langues), key=langues.count) if langues else None
     if len(texte.strip()) < 15:
-        s = {"resume": "Conversation inaudible ou trop courte.", "issue": "Autre", "langue": langue,
+        s = {"resume": "Conversation inaudible ou trop courte.", "issue": "Autre", "ressenti": None, "a_rappeler": False,
+             "suivi": None, "suivi_service": None, "contexte": None, "langue": langue,
              "langues": [langue] if langue else [], "sujets": [], "jetons_entree": 0, "jetons_sortie": 0}
     else:
         with db.proprio() as c:
-            parcours, catalogue = _contexte(c, t["appel_id"], t["hotel_id"])
-        s = ia.synthetiser(texte, parcours, catalogue, langue, http)
+            parcours, catalogue, avant = _contexte(c, t["appel_id"], t["hotel_id"])
+        s = ia.synthetiser(texte, parcours, catalogue, langue, http, avant)
     del texte, textes
     s["secondes"], s["fichiers"] = secondes, len(enregistrements)
     return s
@@ -396,7 +419,9 @@ def analyser_tampon(res: dict):
     if not attente:
         return
     with httpx.Client(timeout=300, transport=_transport) as http:
-        for t in attente:
+        # les plus récents sont choisis d'abord, mais traités du plus ancien au plus récent : la synthèse d'un
+        # appel peut ainsi s'appuyer sur celles des appels précédents du même client
+        for t in sorted(attente, key=lambda t: t["uid"]):
             if minutes_du_jour() >= config.IA_MAX_MINUTES_JOUR:
                 if _plafond_signale != date.today().isoformat():
                     log.warning("Plafond de %s minutes d'audio atteint aujourd'hui : analyse suspendue jusqu'à minuit "
