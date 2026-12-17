@@ -179,12 +179,13 @@ def hotel_de_l_appel(cx, row, detail, numeros, postes):
 
 
 def _poste(conn, cx, hotel_id, num, nom):
+    """(id du poste, id du service, genre : poste | file | groupe | menu) du numéro interne `num`."""
     if not num:
-        return None, None
-    r = conn.execute("select id, service_id from postes where connexion_id = %s and hotel_id = %s "
+        return None, None, None
+    r = conn.execute("select id, service_id, genre from postes where connexion_id = %s and hotel_id = %s "
                      "and numero = %s and valable_au is null", (cx["id"], hotel_id, num)).fetchone()
     if r:
-        return r["id"], r["service_id"]
+        return r["id"], r["service_id"], r["genre"]
     # PBX propre : un nouveau poste est ajouté (sans service). PBX mutualisé : jamais.
     if cx["hotel_id"] and re.fullmatch(r"\d{2,6}", num):
         # affiché sous son nom dans le standard, que l'organisation peut changer ensuite
@@ -192,8 +193,8 @@ def _poste(conn, cx, hotel_id, num, nom):
         r = conn.execute("insert into postes (connexion_id, hotel_id, numero, nom_yeastar, service_id, detecte_le) "
                          "values (%s, %s, %s, %s, %s, now()) on conflict do nothing returning id",
                          (cx["id"], hotel_id, num, nom, sid)).fetchone()
-        return (r["id"], sid) if r else (None, None)
-    return None, None
+        return (r["id"], sid, "poste") if r else (None, None, None)
+    return None, None, None
 
 
 def _sortant(row, basic=None) -> bool:
@@ -205,6 +206,36 @@ def _externe(row):
     if _sortant(row):
         return numero(row.get("call_to"), row.get("call_to_number"))
     return numero(row.get("call_from"), row.get("call_from_number"))
+
+
+def _interne(row, basic=None) -> bool:
+    return str(row.get("call_type") or (basic or {}).get("call_type") or "").lower() == "internal"
+
+
+JOURS_NUMERO = 30        # numéro d'une personne à rappeler : effacé au plus tard 30 jours après l'appel
+HEURES_ATTENTE_SYNTHESE = 48
+
+
+def garder_numero(conn, hotel_id, appel_id, row, decroche: bool):
+    """Numéro à rappeler (si l'organisation l'a choisi) : chiffré, 30 jours après un appel manqué ; pour un appel
+    décroché, gardé le temps de la synthèse (48 h) qui dira s'il faut rappeler. Jamais pour un appel interne."""
+    h = conn.execute("select numeros_a_rappeler, transcription, fuseau from hotels where id = %s", (hotel_id,)).fetchone()
+    if not h or not h["numeros_a_rappeler"] or _interne(row) or _sortant(row):
+        return
+    num = re.sub(r"[^\d+]", "", str(_externe(row) or ""))
+    if not re.fullmatch(r"\+?\d{6,}", num):
+        return
+    if decroche and not h["transcription"]:
+        return                                           # pas de synthèse : on ne saura pas s'il faut rappeler
+    expire = conn.execute(
+        "select case when %s then least(now() + make_interval(hours => %s), (a.debut at time zone %s) + make_interval(days => %s)) "
+        "else (a.debut at time zone %s) + make_interval(days => %s) end e from appels a where a.id = %s",
+        (decroche, HEURES_ATTENTE_SYNTHESE, h["fuseau"], JOURS_NUMERO, h["fuseau"], JOURS_NUMERO, appel_id)).fetchone()["e"]
+    if expire is None:
+        return
+    conn.execute("insert into numeros_rappel (appel_id, hotel_id, numero_chiffre, expire_le) "
+                 "select %s, %s, %s, %s where %s > now() on conflict (appel_id) do nothing",
+                 (appel_id, hotel_id, securite.chiffrer(num), expire, expire))
 
 
 def enregistrer_appel(conn, cx, hotel_id, row, detail):
@@ -221,7 +252,7 @@ def enregistrer_appel(conn, cx, hotel_id, row, detail):
              traitement_s = excluded.traitement_s, menu_s = excluded.menu_s, raccroche_par = excluded.raccroche_par
            returning id""",
         (hotel_id, cx["id"], uid, debut, row.get("time"), row.get("call_type") or basic.get("call_type"),
-         securite.empreinte_numero(_externe(row)),
+         None if _interne(row, basic) else securite.empreinte_numero(_externe(row)),
          None if _sortant(row, basic) else numero(row.get("call_to"), row.get("call_to_number")), yeastar.did(row),
          row.get("last_status") or basic.get("last_status"),
          entier(row.get("segments")) or len((detail or {}).get("timeline") or []) or None,
@@ -230,14 +261,17 @@ def enregistrer_appel(conn, cx, hotel_id, row, detail):
          entier(basic.get("ivr_duration") if basic.get("ivr_duration") is not None else row.get("ivr_duration")),
          basic.get("disconnected_by") or row.get("disconnected_by"))).fetchone()["id"]
     timeline = sorted((detail or {}).get("timeline") or [], key=lambda l: entier(l.get("leg")) or 0)
+    decroche = False
     for i, leg in enumerate(timeline, start=1):
         n = entier(leg.get("leg")) or i
         vers_num = numero(leg.get("call_to"), leg.get("call_to_number"))
-        poste_id, service_id = _poste(conn, cx, hotel_id, vers_num, leg.get("call_to"))
+        poste_id, service_id, genre = _poste(conn, cx, hotel_id, vers_num, leg.get("call_to"))
         interne = poste_id is not None
         messagerie = est_messagerie(leg)
         conv = entier(leg.get("talk_duration")) or 0
-        humain = str(leg.get("status", "")).upper() == "ANSWERED" and conv > 0 and not messagerie
+        # Un menu vocal « décroche » (voix automatique) : ce n'est pas une personne.
+        humain = str(leg.get("status", "")).upper() == "ANSWERED" and conv > 0 and not messagerie and genre != "menu"
+        decroche = decroche or humain
         # Les numéros externes ne sont jamais gardés en clair dans les étapes.
         de_num = numero(leg.get("call_from"), leg.get("call_from_number"))
         de = de_num if de_num in (None, "") or re.fullmatch(r"\d{2,6}", de_num) else "externe"
@@ -262,6 +296,7 @@ def enregistrer_appel(conn, cx, hotel_id, row, detail):
                          (etape["id"], k, str(ev.get("event_time") if ev.get("event_time") is not None else ev.get("event_ts") or "")[:40] or None,
                           str(ev.get("event_type") or "")[:60] or None, _anonyme(ev.get("event_name"))[:120] if ev.get("event_name") else None,
                           (_anonyme(ev.get("event_content")) or "")[:500] or None))
+    garder_numero(conn, hotel_id, appel_id, row, decroche)
     return appel_id
 
 

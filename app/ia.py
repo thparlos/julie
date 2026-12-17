@@ -177,6 +177,13 @@ SYSTEME = """Tu analyses la transcription automatique d'un appel téléphonique 
 (entreprise, hôtel, cabinet, mairie, commerce…).
 La transcription peut contenir des erreurs de reconnaissance : interprète avec bon sens.
 
+« appel » dit qui appelle. Un appel « interne » est un échange entre deux membres du personnel (par exemple la
+réception qui appelle la réservation, ou un téléphone de chambre) : il n'y a pas de client au téléphone, n'écris
+jamais « le client » pour un membre du personnel. Désigne les interlocuteurs par leur service d'après « appelant » et
+« parcours » (« la réception demande à la réservation… »), et parle du client seulement s'il est le sujet de
+l'échange. Pour un échange interne, ressenti = null. Dans « parcours », une étape « menu vocal » est une voix
+automatique : personne n'y parle.
+
 Tu produis un objet JSON :
 - resume : 2 ou 3 phrases en français qui disent ce que voulait le client et ce qui a été fait.
 - issue : le résultat de l'appel, une valeur de la liste imposée. « Réservation prise » : la réservation est
@@ -263,11 +270,12 @@ def valider(brut: dict, transcription_langue: str | None = None) -> dict:
 
 def synthetiser(transcription: str, parcours: list[dict], catalogue: list[dict],
                 langue_detectee: str | None = None, http: httpx.Client | None = None,
-                precedents: list[dict] | None = None) -> dict:
+                precedents: list[dict] | None = None, appel: dict | None = None) -> dict:
     """Transcription + parcours de l'appel + catalogue de sujets + appels précédents du même client
     → synthèse validée et anonymisée, avec les jetons consommés (clés `jetons_entree`, `jetons_sortie`)."""
     contenu = json.dumps({
         "catalogue": [{"code": c["code"], "libelle": c["libelle"]} for c in catalogue[:120]],
+        "appel": appel or {"type": "entrant", "appelant": "client ou correspondant extérieur"},
         "parcours": parcours,
         "appels_precedents": (precedents or [])[:5],
         "langue_detectee": langue_detectee,

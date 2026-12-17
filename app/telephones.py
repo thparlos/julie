@@ -13,6 +13,15 @@ def nom_par_defaut(numero, nom_yeastar) -> str:
     return nom[:60] or f"Poste {numero}"
 
 
+def noms_postes(c, hotel_id) -> dict[str, dict]:
+    """Numéro court → {nom affiché, genre} pour tous les téléphones de l'organisation, exclus compris (chambres,
+    postes non suivis) : le nom choisi par l'organisation, sinon celui du standard, sinon « Poste N »."""
+    return {r["numero"]: {"nom": r["service"] or nom_par_defaut(r["numero"], r["nom_yeastar"]), "genre": r["genre"] or "poste"}
+            for r in c.execute("select p.numero, p.nom_yeastar, p.genre, s.nom service from postes p "
+                               "left join services s on s.id = p.service_id where p.hotel_id = %s and p.valable_au is null "
+                               "order by p.valable_du nulls first", (hotel_id,))}
+
+
 def nom_technique(nom, numero=None) -> bool:
     """Vrai si le nom ne parle pas à un humain : « Poste 1001 », « 1001 », « 1001/SIP », « PJSIP-1001 », « ext 12 »…"""
     n = (nom or "").strip().lower()

@@ -1,31 +1,47 @@
-/* Journal d'appels : le fil d'un client s'ouvre dans le panneau de droite sans recharger la page. */
+/* Journal d'appels : un clic sur un appel ouvre, sans recharger la page, son parcours en schéma et la fiche de
+   son client ; la liste se réduit à gauche. Un clic sur un autre appel de la fiche met le parcours à jour. */
 (function () {
   const grille = document.querySelector(".journal-grille");
-  const panneau = document.getElementById("panneau-fil");
-  if (!grille || !panneau) return;
+  const volet = document.getElementById("volet-detail");
+  if (!grille || !volet) return;
   const hotel = grille.dataset.hotel;
   function marquer(id) {
     document.querySelectorAll(".appel.actif").forEach(e => e.classList.remove("actif"));
     const a = id && document.getElementById("appel-" + id);
     if (a) a.classList.add("actif");
   }
-  function fermer() {
-    panneau.hidden = true; panneau.innerHTML = ""; grille.classList.remove("avec-fil"); marquer(null);
-    const u = new URL(location.href); u.searchParams.delete("fil"); u.hash = ""; history.replaceState(null, "", u);
+  function adresse(id) {
+    const u = new URL(location.href);
+    u.searchParams.delete("fil");
+    if (id) u.searchParams.set("appel", id); else u.searchParams.delete("appel");
+    u.hash = ""; history.replaceState(null, "", u);
   }
-  document.addEventListener("click", async (ev) => {
-    if (ev.target.closest("[data-fermer-fil]")) { ev.preventDefault(); fermer(); return; }
-    const lien = ev.target.closest("a[data-fil]");
-    if (!lien || ev.ctrlKey || ev.metaKey || ev.shiftKey) return;
-    ev.preventDefault();
-    const id = lien.dataset.fil;
+  function fermer() {
+    volet.hidden = true; volet.innerHTML = ""; grille.classList.remove("avec-detail"); marquer(null); adresse(null);
+  }
+  async function ouvrir(id, secours) {
     try {
-      const r = await fetch(`/h/${hotel}/journal/fil/${id}`, {credentials: "same-origin"});
+      const r = await fetch(`/h/${hotel}/journal/appel/${id}`, {credentials: "same-origin"});
       if (!r.ok) throw new Error(r.status);
-      panneau.innerHTML = await r.text();
-    } catch (e) { location.href = lien.href; return; }
-    panneau.hidden = false; grille.classList.add("avec-fil"); marquer(id);
-    const u = new URL(location.href); u.searchParams.set("fil", id); u.hash = ""; history.replaceState(null, "", u);
-    if (window.innerWidth < 980) panneau.scrollIntoView({behavior: "smooth", block: "start"});
+      volet.innerHTML = await r.text();
+    } catch (e) { if (secours) location.href = secours; return; }
+    volet.hidden = false; grille.classList.add("avec-detail"); marquer(id); adresse(id);
+    const carte = document.getElementById("appel-" + id);
+    if (carte) carte.scrollIntoView({block: "nearest"});
+    if (window.innerWidth < 1100) volet.scrollIntoView({behavior: "smooth", block: "start"});
+  }
+  document.addEventListener("click", (ev) => {
+    if (ev.target.closest("[data-fermer-detail]")) { ev.preventDefault(); fermer(); return; }
+    const cible = ev.target.closest("[data-appel]");
+    if (!cible || ev.ctrlKey || ev.metaKey || ev.shiftKey) return;
+    const lien = ev.target.closest("a");
+    if (lien && !lien.hasAttribute("data-appel")) return;        // autre lien dans la carte : on le suit
+    if (window.getSelection && String(window.getSelection())) return;   // texte sélectionné : pas d'ouverture
+    ev.preventDefault();
+    ouvrir(cible.dataset.appel, lien ? lien.href : null);
+  });
+  document.addEventListener("keydown", (ev) => {
+    const li = ev.target.closest && ev.target.closest("li[data-appel]");
+    if (li && (ev.key === "Enter" || ev.key === " ")) { ev.preventDefault(); ouvrir(li.dataset.appel, null); }
   });
 })();

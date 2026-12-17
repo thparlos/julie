@@ -245,11 +245,16 @@ with TestClient(main.app) as app:
     ok("Aucun appel ne correspond" in r.text, "recherche sans résultat")
     with db.proprio() as c:
         id_deux = c.execute("select id from appels where uid = %s", (U["deux"],)).fetchone()["id"]
-    r = app.get(f"/h/{hid}/journal/fil/{id_deux}")
-    ok(r.status_code == 200 and "5 appels" in r.text and r.text.count("<li") == 5 and "Sans réponse" in r.text
-       and "Rappelle après un appel manqué" in r.text, "fil du client : ses 5 appels et le résumé")
-    r = app.get(f"/h/{hid}/journal?fil={id_deux}")
-    ok('id="panneau-fil">' in r.text and "Fil du client" in r.text, "fil du client ouvert directement par l'adresse")
+    r = app.get(f"/h/{hid}/journal/appel/{id_deux}")
+    ok(r.status_code == 200 and "<b>5</b>appels" in r.text and r.text.count("<li") == 5 and "Sans réponse" in r.text
+       and "Rappelle après un appel manqué" in r.text, "fiche du client : ses 5 appels et le résumé")
+    ok(r.text.count('aria-current="true"') == 1 and "● affiché" in r.text, "fiche du client : l'appel affiché est repéré")
+    ok('class="boite depart"' in r.text and 'class="boite repond"' in r.text and "Fin de l&#39;appel" in r.text
+       and 'class="volet-schema"' in r.text, "parcours de l'appel en schéma")
+    r = app.get(f"/h/{hid}/journal?appel={id_deux}")
+    ok('id="volet-detail">' in r.text and "Fiche du client" in r.text and "avec-detail" in r.text,
+       "appel ouvert directement par l'adresse")
+    ok('id="volet-detail">' in app.get(f"/h/{hid}/journal?fil={id_deux}").text, "ancien lien ?fil= : toujours valable")
     r = app.get(f"/h/{hid}/journal.csv")
     ok("Résultat;Ressenti;À rappeler;Suivi" in r.text and "Impatient;oui;Réception" in r.text, "export CSV avec les nouveaux champs")
     r = app.get(f"/h/{hid}")
