@@ -205,7 +205,7 @@ def enregistrer(conn, cx: dict, cfg: dict) -> dict:
     """Met à jour les routes et les téléphones suivis de la connexion. Standard propre à une organisation :
     les files, groupes et menus apparaissent tout seuls (comme les nouveaux postes) ; standard mutualisé : seuls
     ceux qu'une organisation a cochés sont suivis. Renvoie {"ajoutes", "rattaches"}."""
-    res = {"ajoutes": 0, "rattaches": 0}
+    res = {"ajoutes": 0, "rattaches": 0, "retires": 0}
     vus = []
     for r in cfg["routes"]:
         if r.get("yeastar_id") is None:
@@ -234,6 +234,14 @@ def enregistrer(conn, cx: dict, cfg: dict) -> dict:
                          (cx["id"], cx["hotel_id"], o["numero"], o["nom"], sid, o["genre"], o["membres"],
                           Jsonb(o["touches"]), o["numeros_entrants"]))
             res["ajoutes"] += 1
+    if not any(e.startswith("postes") for e in cfg["erreurs"]) and cfg["objets"]:
+        standard = sorted({o["numero"] for o in cfg["objets"]})
+        conn.execute("update pbx_connexions set numeros_standard = %s where id = %s", (standard, cx["id"]))
+        if cx.get("hotel_id"):
+            # numéros courts ajoutés automatiquement mais absents du standard (codes, numéros abrégés…) : retirés
+            res["retires"] = conn.execute(
+                "delete from postes where connexion_id = %s and valable_au is null and genre = 'poste' "
+                "and yeastar_id is null and not (numero = any(%s))", (cx["id"], standard)).rowcount
     hotels = {r["hotel_id"] for r in conn.execute(
         "select distinct hotel_id from postes where connexion_id = %s and valable_au is null", (cx["id"],))}
     for hid in hotels:

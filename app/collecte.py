@@ -178,6 +178,11 @@ def hotel_de_l_appel(cx, row, detail, numeros, postes):
     return None
 
 
+def _standard(conn, cx):
+    r = conn.execute("select numeros_standard from pbx_connexions where id = %s", (cx["id"],)).fetchone()
+    return set(r["numeros_standard"] or []) if r else set()
+
+
 def _poste(conn, cx, hotel_id, num, nom):
     """(id du poste, id du service, genre : poste | file | groupe | menu) du numéro interne `num`."""
     if not num:
@@ -186,8 +191,9 @@ def _poste(conn, cx, hotel_id, num, nom):
                      "and numero = %s and valable_au is null", (cx["id"], hotel_id, num)).fetchone()
     if r:
         return r["id"], r["service_id"], r["genre"]
-    # PBX propre : un nouveau poste est ajouté (sans service). PBX mutualisé : jamais.
-    if cx["hotel_id"] and re.fullmatch(r"\d{2,6}", num):
+    # PBX propre : un nouveau poste du standard est ajouté (sans service). PBX mutualisé : jamais.
+    # Un numéro absent du standard (code, numéro abrégé…) n'est jamais ajouté.
+    if cx["hotel_id"] and re.fullmatch(r"\d{2,6}", num) and num in (_standard(conn, cx) or ()):
         # affiché sous son nom dans le standard, que l'organisation peut changer ensuite
         sid = telephones.service_pour(conn, hotel_id, telephones.nom_par_defaut(num, nom))
         r = conn.execute("insert into postes (connexion_id, hotel_id, numero, nom_yeastar, service_id, detecte_le) "
