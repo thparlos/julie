@@ -130,6 +130,45 @@ def envoyer_suivi(destinataire: str, sujet: str, texte: str, bouton: str | None 
         return f"Échec de l'envoi : {e}"[:200]
 
 
+def muets(adresses, c=None) -> set[str]:
+    """Adresses (en minuscules) des membres d'un prestataire dont les notifications par e-mail sont coupées
+    dans le back office. En cas de souci de base, personne n'est coupé : mieux vaut un e-mail de trop qu'un perdu."""
+    adresses = sorted({a.strip().lower() for a in adresses if a and a.strip()})
+    if not adresses:
+        return set()
+    sql = ("select distinct lower(u.email) e from utilisateurs u join membres_prestataire mp on mp.user_id = u.id "
+           "join prestataires p on p.id = mp.prestataire_id where not p.notifications_email and lower(u.email) = any(%s)")
+    try:
+        if c is not None:
+            return {r["e"] for r in c.execute(sql, (adresses,))}
+        import db
+        with db.proprio() as cx:
+            return {r["e"] for r in cx.execute(sql, (adresses,))}
+    except Exception:                                    # noqa: BLE001
+        log.exception("Notifications des prestataires : vérification impossible, e-mails envoyés quand même")
+        return set()
+
+
+def notifier(destinataire: str, sujet: str, texte: str, bouton: str | None = None, pieces=None, c=None) -> bool:
+    """Comme envoyer(), pour une notification (alerte, compte rendu, surveillance, fin d'import…) : rien ne part
+    si la personne est membre d'un prestataire dont les e-mails sont coupés. Renvoie True si l'e-mail part.
+    Les e-mails qui répondent à une action de la personne (codes, mot de passe, invitations, support) passent
+    toujours par envoyer()."""
+    if destinataire and destinataire.strip().lower() in muets([destinataire], c):
+        log.info("Notification non envoyée à %s (e-mails du prestataire coupés) — %s", destinataire, sujet)
+        return False
+    envoyer(destinataire, sujet, texte, bouton, pieces)
+    return True
+
+
+def notifier_suivi(destinataire: str, sujet: str, texte: str, bouton: str | None = None, pieces=None, c=None) -> str | None:
+    """Comme envoyer_suivi(), avec la même règle que notifier()."""
+    if destinataire and destinataire.strip().lower() in muets([destinataire], c):
+        log.info("Notification non envoyée à %s (e-mails du prestataire coupés) — %s", destinataire, sujet)
+        return "E-mails coupés pour ce prestataire (back office) : e-mail non envoyé."
+    return envoyer_suivi(destinataire, sujet, texte, bouton, pieces)
+
+
 if __name__ == "__main__":
     # python emails.py adresse@exemple.fr : envoi d'essai immédiat, erreurs affichées
     logging.basicConfig(level=logging.INFO, format="%(message)s")

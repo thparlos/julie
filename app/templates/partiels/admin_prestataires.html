@@ -1,9 +1,17 @@
 <div class="entete"><div class="t"><h1>Prestataires</h1><p class="question">{{ ps|length }} entreprise(s) prestataire(s) et leurs clients.</p></div></div>
+{% if info %}<div class="alerte ok">{{ info }}</div>{% endif %}
+<p class="discret petit-txt">E-mails de notification : alertes, comptes rendus, surveillance des enregistrements, fin d'import, standard connecté.
+Quand ils sont coupés, les membres du prestataire ne reçoivent plus ces e-mails (ils restent dans la cloche de CallPlot).
+Les codes de connexion, mots de passe, invitations et réponses du support partent toujours.</p>
 <div class="carte" style="padding:0"><div class="tableau"><table class="stack">
-  <thead><tr><th>Entreprise</th><th>Membres</th><th>Standards mutualisés</th><th>Clients</th></tr></thead><tbody>
+  <thead><tr><th>Entreprise</th><th>Membres</th><th>Standards mutualisés</th><th>Clients</th><th>E-mails de notification</th></tr></thead><tbody>
   {% for p in ps %}<tr>
     <td><strong>{{ p.nom }}</strong><br><span class="discret petit-txt">{{ p.cree_par_email or '' }} · depuis le {{ p.cree_le.strftime('%d/%m/%Y') }}</span></td>
     <td class="discret">{{ p.membres }}</td><td class="discret">{{ p.standards }}</td>
-    <td>{% for c in p.clients %}<a href="/admin/organisations/{{ c.id }}">{{ c.nom }}</a>{% if c.statut != 'actif' %} <span class="badge att">En attente</span>{% endif %}{{ ', ' if not loop.last }}{% else %}<span class="discret">Aucun client</span>{% endfor %}</td></tr>
-  {% else %}<tr><td colspan="4" class="discret" style="padding:16px 20px">Aucun prestataire.</td></tr>{% endfor %}
+    <td>{% for c in p.clients %}<a href="/admin/organisations/{{ c.id }}">{{ c.nom }}</a>{% if c.statut != 'actif' %} <span class="badge att">En attente</span>{% endif %}{{ ', ' if not loop.last }}{% else %}<span class="discret">Aucun client</span>{% endfor %}</td>
+    <td><form method="post" action="/admin/prestataires/{{ p.id }}/emails">
+      {% if p.notifications_email %}<span class="badge ok">Envoyés</span> <input type="hidden" name="actif" value="non"><button class="btn3 petit">Couper</button>
+      {% else %}<span class="badge ko">Coupés</span> <input type="hidden" name="actif" value="oui"><button class="btn3 petit">Réactiver</button>{% endif %}
+    </form></td></tr>
+  {% else %}<tr><td colspan="5" class="discret" style="padding:16px 20px">Aucun prestataire.</td></tr>{% endfor %}
 </tbody></table></div></div>

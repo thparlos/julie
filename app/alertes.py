@@ -672,13 +672,12 @@ def envoyer_emails(c, h, regle, ev, reg) -> int:
     n = 0
     for d in destinataires(c, hid):
         if d["par_email"] and _concerne(d, ev):
-            emails.envoyer(d["email"], f"Alerte CallPlot · {ev['titre']}",
-                           f"Bonjour,\n\n{ev['titre']}\n\n{ev['texte']}\n\n"
-                           + (f"À retenir : {contenu['a_retenir']}\n\n" if contenu.get("a_retenir") else "")
-                           + f"Le détail est joint en PDF. Vous pouvez aussi le voir dans CallPlot :\n{config.URL}{lien(hid, ev['id'])}\n\n"
-                           "Nous vous écrirons quand la situation sera revenue à la normale.\n",
-                           bouton="Voir l'alerte", pieces=piece)
-            n += 1
+            n += emails.notifier(d["email"], f"Alerte CallPlot · {ev['titre']}",
+                                 f"Bonjour,\n\n{ev['titre']}\n\n{ev['texte']}\n\n"
+                                 + (f"À retenir : {contenu['a_retenir']}\n\n" if contenu.get("a_retenir") else "")
+                                 + f"Le détail est joint en PDF. Vous pouvez aussi le voir dans CallPlot :\n{config.URL}{lien(hid, ev['id'])}\n\n"
+                                 "Nous vous écrirons quand la situation sera revenue à la normale.\n",
+                                 bouton="Voir l'alerte", pieces=piece, c=c)
     if n:
         c.execute("update alertes_evenements set email_le = now() where id = %s", (ev["id"],))
     return n
@@ -694,8 +693,8 @@ def retour(c, h, ev, m) -> None:
         if d["utilisateur_id"] and d["cloche"]:
             notif.creer(c, d["utilisateur_id"], titre, texte, lien(hid, ev["id"]), hid, f"alerte-fin-{ev['id']}")
         if d["par_email"] and ev["email_le"]:
-            emails.envoyer(d["email"], f"CallPlot · {titre}", f"Bonjour,\n\n{texte}\n\n{config.URL}{lien(hid, ev['id'])}\n",
-                           bouton="Voir dans CallPlot")
+            emails.notifier(d["email"], f"CallPlot · {titre}", f"Bonjour,\n\n{texte}\n\n{config.URL}{lien(hid, ev['id'])}\n",
+                            bouton="Voir dans CallPlot", c=c)
 
 
 def passage(force: bool = False) -> dict:

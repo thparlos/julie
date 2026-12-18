@@ -51,9 +51,9 @@ def rappel(c, h, jours: int, quand: datetime) -> None:
     notif.pour_organisation(c, hid, titre, texte, f"/h/{hid}/abonnement", cle=f"suppression-j{jours}-{hid}-{date}",
                             roles=("administration",))
     for a in _admins(c, hid):
-        emails.envoyer(a, titre, f"Bonjour,\n\n{texte}\n\nExporter vos données (CSV) :\n{config.URL}/h/{hid}/export\n\n"
-                                 f"Souscrire une formule :\n{config.URL}/h/{hid}/abonnement?vue=formules\n\n"
-                                 f"Les factures restent conservées.\n", bouton="Exporter mes données")
+        emails.notifier(a, titre, f"Bonjour,\n\n{texte}\n\nExporter vos données (CSV) :\n{config.URL}/h/{hid}/export\n\n"
+                                  f"Souscrire une formule :\n{config.URL}/h/{hid}/abonnement?vue=formules\n\n"
+                                  f"Les factures restent conservées.\n", bouton="Exporter mes données")
     c.execute(f"update hotels set rappel_j{jours}_le = now() where id = %s", (hid,))
 
 
@@ -73,10 +73,10 @@ def supprimer(c, h, simulation: bool = False) -> dict:
               "values (%s, %s, %s, %s, %s)", (hid, h["nom"], fin_abonnement(h), simulation, json.dumps(details)))
     if not simulation:
         for a in admins:
-            emails.envoyer(a, f"Les données de {h['nom']} ont été supprimées",
-                           f"Bonjour,\n\nComme annoncé, {J} jours après la fin de l'abonnement, les données de "
-                           f"{h['nom']} ont été supprimées de CallPlot. Les factures restent conservées.\n\n"
-                           f"Vous pouvez recréer un espace à tout moment :\n{config.URL}\n")
+            emails.notifier(a, f"Les données de {h['nom']} ont été supprimées",
+                            f"Bonjour,\n\nComme annoncé, {J} jours après la fin de l'abonnement, les données de "
+                            f"{h['nom']} ont été supprimées de CallPlot. Les factures restent conservées.\n\n"
+                            f"Vous pouvez recréer un espace à tout moment :\n{config.URL}\n")
         log.info("Données de %s supprimées : %s", h["nom"], details)
     return details
 

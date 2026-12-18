@@ -2043,11 +2043,30 @@ def admin_renvoyer_verification(request: Request, uid: str, retour: str = Form("
 
 
 @app.get("/admin/prestataires", response_class=HTMLResponse)
-def admin_prestataires(request: Request):
+def admin_prestataires(request: Request, info: str = ""):
     moi = exiger_admin_callplot(request)
     with db.proprio() as c:
         ps = admin.prestataires(c)
-    return page_admin(request, moi, "partiels/admin_prestataires.html", "Prestataires · back office", "prestataires", ps=ps)
+    return page_admin(request, moi, "partiels/admin_prestataires.html", "Prestataires · back office", "prestataires",
+                      ps=ps, info=info)
+
+
+@app.post("/admin/prestataires/{pid}/emails")
+def admin_emails_prestataire(request: Request, pid: str, actif: str = Form("")):
+    """Active ou coupe les e-mails de notification envoyés aux membres d'un prestataire (alertes, comptes rendus,
+    surveillance, fin d'import…). La cloche dans CallPlot n'est pas concernée."""
+    moi = exiger_admin_callplot(request)
+    actif_ = actif == "oui"
+    with db.proprio() as c:
+        p = c.execute("update prestataires set notifications_email = %s where id = %s returning id, nom",
+                      (actif_, pid if re.fullmatch(r"[0-9a-f-]{36}", pid) else None)).fetchone()
+        if not p:
+            raise HTTPException(404, "Prestataire introuvable.")
+        admin.journaliser(c, moi, "emails_prestataire", "prestataire", p["id"], p["nom"],
+                          etat="activés" if actif_ else "coupés")
+    info = (f"Les membres de {p['nom']} reçoivent de nouveau les e-mails de notification." if actif_ else
+            f"Les membres de {p['nom']} ne reçoivent plus les e-mails de notification.")
+    raise Redirection("/admin/prestataires?info=" + quote(info))
 
 
 @app.get("/admin/standards", response_class=HTMLResponse)
@@ -2745,16 +2764,16 @@ async def enregistrer_postes(request: Request, hid: str):
         a_revoir = sum(tel.nom_technique(t["nom"], t["numero"]) for t in tels)
         for adresse in emails_admins(hid):
             if adresse != moi["email"]:
-                emails.envoyer(adresse, f"Le standard de {h['nom']} est connecté à CallPlot",
-                               f"Bonjour,\n\n{moi['nom'] or moi['email']} a terminé la connexion de votre standard. "
-                               f"Voici sous quel nom chaque téléphone apparaîtra dans vos statistiques et comptes rendus :\n\n"
-                               f"{liste}\n\n"
-                               + (f"{a_revoir} téléphone(s) ont encore un nom technique (marqués « à renommer ») : "
-                                  f"donnez-leur un nom parlant, comme « Réception ».\n" if a_revoir else
-                                  "Si un nom ne vous convient pas, vous pouvez le changer à tout moment.\n")
-                               + f"{config.URL}/h/{hid}/telephones\n\n"
-                               f"Vos appels apparaissent ensuite dans CallPlot au fil de l'eau.",
-                               bouton="Vérifier les noms des téléphones")
+                emails.notifier(adresse, f"Le standard de {h['nom']} est connecté à CallPlot",
+                                f"Bonjour,\n\n{moi['nom'] or moi['email']} a terminé la connexion de votre standard. "
+                                f"Voici sous quel nom chaque téléphone apparaîtra dans vos statistiques et comptes rendus :\n\n"
+                                f"{liste}\n\n"
+                                + (f"{a_revoir} téléphone(s) ont encore un nom technique (marqués « à renommer ») : "
+                                   f"donnez-leur un nom parlant, comme « Réception ».\n" if a_revoir else
+                                   "Si un nom ne vous convient pas, vous pouvez le changer à tout moment.\n")
+                                + f"{config.URL}/h/{hid}/telephones\n\n"
+                                f"Vos appels apparaissent ensuite dans CallPlot au fil de l'eau.",
+                                bouton="Vérifier les noms des téléphones")
     raise Redirection(f"/h/{hid}/integration?etape=5&cx={cx['id']}" + ("&change=1" if changement else ""))
 
 
