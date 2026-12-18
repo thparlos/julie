@@ -1161,8 +1161,17 @@ def _ecran_demandes(request: Request, hid: str, did: int | None, info: str):
             numero = suivi.numero_a_rappeler(c, did) if f["ouverte"] and choisie else None
             fil = recit.fil(c, did)
             contact = suivi.contexte_contact(c, hid, did)
+            notes = c.execute("""select n.texte, n.cree_le, coalesce(u.nom, split_part(u.email, '@', 1)) auteur
+                                   from notes_demandes n left join utilisateurs u on u.id = n.auteur
+                                  where n.demande_id = %s order by n.cree_le""", (did,)).fetchall()
+    fiche_client = None
+    if f and f["d"]["appel_origine_id"]:
+        fiche_client = indicateurs.fil_client(moi["id"], hid, f["d"]["appel_origine_id"])
+        if fiche_client and not numero:      # le numéro ne s'affiche que sur une fiche ouverte exprès
+            fiche_client["numero"] = fiche_client["numero_a_rappeler"] = None
     return page(request, "demandes.html", moi=moi, **ctx, menu="demandes", info=info, listes=listes,
                 etats=suivi.ETATS, f=f, numero=numero, fil=fil, contact=contact, choisie=did,
+                fiche_client=fiche_client, notes=notes if f else [],
                 issues=suivi.ISSUES, corrections=suivi.CORRECTIONS, suites=suivi.SUITES, priorites=suivi.PRIORITES)
 
 
@@ -1212,6 +1221,21 @@ async def repondre_demande(request: Request, hid: str, did: int):
             raise HTTPException(400, "Réponse inconnue.")
         suivi.recalculer(c, did, suivi.maintenant_local(c, hid))
     raise Redirection(f"/h/{hid}/demandes/{did}?info=" + quote(info))
+
+
+@app.post("/h/{hid}/demandes/{did}/note")
+async def note_demande(request: Request, hid: str, did: int):
+    """Une note libre de l'équipe sur la demande."""
+    moi, ctx = pilotage(request, hid)
+    f = await formulaire(request)
+    texte = str(f.get("texte") or "").strip()[:2000]
+    with db.proprio() as c:
+        if not c.execute("select 1 from demandes where id = %s and hotel_id = %s", (did, hid)).fetchone():
+            raise HTTPException(404, "Demande introuvable.")
+        if texte:
+            c.execute("insert into notes_demandes (demande_id, auteur, texte) values (%s, %s, %s)", (did, moi["id"], texte))
+    raise Redirection(f"/h/{hid}/demandes/{did}?info=" + quote("Note enregistrée." if texte else "Note vide, rien n'est enregistré.")
+                      + "#notes")
 
 
 @app.post("/h/{hid}/demandes/{did}/retour")

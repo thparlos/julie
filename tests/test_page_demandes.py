@@ -121,7 +121,8 @@ with TestClient(main.app):
     # Fiche à 10 h 15 (R1)
     r = cons.get(f"/h/{hid}/demandes/{dA}")
     t = r.text
-    ok(r.status_code == 200 and "Rappeler le client : Réservation hébergement, 2 chambres" in t, "fiche : action et demande")
+    ok(r.status_code == 200 and "Réservation hébergement, 2 chambres" in t and "Action proposée : rappeler le client." in t,
+       "fiche : demande et action proposée")
     ok("Proposer un rappel lorsqu&#39;une demande de réservation explicite est interrompue" in t and "R1, version 1" in t,
        "fiche : phrase de la règle et sa version")
     ok("Réception décroche, puis transfert vers Réservation sans réponse (25 s), puis fin de l&#39;appel sans reprise" in t,
@@ -130,8 +131,15 @@ with TestClient(main.app):
        and "Une réservation en ligne reste possible." in t, "fiche : provenance et limite de chaque critère")
     ok("Voir le numéro" in t and "06 11 00 01 01" in t, "fiche ouverte : numéro à rappeler disponible")
     ok("Le client voudrait deux chambres pour samedi." in t, "fiche : ce que voulait le client (reformulation)")
-    ok("Réservé pendant le rappel" in t and "Déjà traité" in t and "Client joint" in t,
-       "R1 : réponses adaptées au rappel, en un clic")
+    ok("Prochaine étape attendue" in t and "L&#39;hôtel appelle ce numéro" in t and "Ce numéro rappelle l&#39;hôtel" in t,
+       "fiche : prochaine étape attendue des deux côtés")
+    ok('class="frise"' in t and "Voir l'appel" in t and 'data-appel=' in t, "frise des appels, chacun ouvrable")
+    ok("Clore la fiche" in t and "Réservé pendant le rappel" not in t, "boutons remplacés par les notes et « Clore la fiche »")
+    r = cons.post(f"/h/{hid}/demandes/{dA}/note", data={"texte": "Cliente vue sur Booking."}, follow_redirects=False)
+    ok(r.status_code in (302, 303) and "Cliente vue sur Booking." in cons.get(f"/h/{hid}/demandes/{dA}").text,
+       "note libre enregistrée et affichée sur la fiche")
+    ok(cons.post(f"/h/{hid}/demandes/{dV}/note", data={"texte": "x"}, follow_redirects=False).status_code == 404,
+       "note sur la demande d'une autre organisation : refusée")
     r = cons.post(f"/h/{hid}/demandes/{dA}/repondre", data={"choix": "tentative"}, follow_redirects=False)
     with db.proprio() as c:
         ret = c.execute("select * from retours where demande_id = %s order by id desc limit 1", (dA,)).fetchone()
@@ -176,10 +184,10 @@ with TestClient(main.app):
     # R3 : « Oui, envoyé ».
     t = cons.get(f"/h/{hid}/demandes/{dB}").text
     ok("Oui, envoyé" in t and "Pas encore" in t and "Sans objet" in t, "R3 : trois réponses en un clic")
-    ok("Le fil de la demande" in t and "fil-case" in t and "Synthèse IA" in t, "fiche : le fil de la demande, ses cases et la source")
+    ok("Où en est cette demande" in t and "mini-parcours" in t and "Synthèse IA" in t, "fiche : la frise de la demande, ses cases et la source")
     ok('class="dem-liste"' in t and 'class="dem-centre"' in t and 'class="dem-contact"' in t,
        "écran en trois colonnes : liste, fiche, contact")
-    ok("Ses appels" in t and "/journal/appel/" in t, "contact : ses appels, avec un lien vers le journal")
+    ok("Fiche du client" in t and "dem-fil-client" in t and "lié à cette demande" in t, "fiche du client : ses appels, ceux de la demande repérés")
     with db.proprio() as c:
         act = c.execute("select id from actions where demande_id = %s", (dB,)).fetchone()["id"]
     r = cons.post(f"/h/{hid}/demandes/{dB}/repondre", data={"choix": "pas_encore", "action_id": act}, follow_redirects=False)

@@ -112,6 +112,13 @@ ok("Le 16 déc., le client reprend sa demande. Le service Réservations s'engage
    "paragraphe : qui s'est engagé, à quoi, pour quand")
 ok(f["situation"] == "2 jours depuis le dernier échange · sam. 18 déc. 9 h 30. Aucun nouvel appel visible dans Yeastar. "
                      "Action proposée : rappeler le client.", "situation à la date d'observation")
+print(f["bref"]); print(f["attendu"]); print(f["constat"])
+ok(f["bref"][0] == "Le client a appelé 3 fois." and any("s'est engagé à rappeler le client avant 18 h" in p for p in f["bref"])
+   and "ni l'hôtel ni le client n'ont rappelé" in f["bref"][-2] and f["bref"][-1] == "L'arrivée est prévue demain.", "résumé en phrases : appels, engagement, arrivée")
+ok([(x["texte"], x["etat"]) for x in f["attendu"]] == [("L'hôtel appelle ce numéro", "pas_encore"),
+                                                         ("Ce numéro rappelle l'hôtel", "pas_encore")]
+   and f["constat"].startswith("Ni l'un ni l'autre ne s'est passé") and f["constat"].endswith("rappeler le client."),
+   "prochaine étape attendue : ni l'hôtel ni le client depuis le dernier échange")
 e = f["etapes"]
 ok([x["titre"] for x in e] == ["Demande du client", "Le client rappelle sans réponse", "Nouvel échange sur la demande"],
    "trois appels dans l'ordre")
