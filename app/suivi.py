@@ -814,7 +814,8 @@ ACTION_SUGGEREE = {"R1": "Rappeler le client", "R2": "Rappeler le client", "R8":
                    "R10": "Rappeler le client"}
 CORRECTIONS = {"mauvais_motif": "Mauvais motif", "deja_traitee": "Demande déjà traitée",
                "transfert_repris": "Transfert en réalité repris", "mauvais_rapprochement": "Mauvais rapprochement",
-               "client_devait_rappeler": "C'est le client qui devait rappeler", "autre": "Autre"}
+               "client_devait_rappeler": "C'est le client qui devait rappeler", "doublon": "Doublon d'une autre fiche",
+               "autre": "Autre"}
 SUITES = {"tentative": "Tentative sans réponse", "client_joint": "Client joint", "reservee": "Réservation confirmée",
           "abandonnee": "Demande abandonnée", "reservee_ailleurs": "Déjà réservé par un autre canal avant la fiche",
           "reservee_par_le_client": "Le client a réservé de lui-même", "autre": "Autre"}
@@ -918,6 +919,60 @@ def fiche(c, hotel_id, demande_id) -> dict | None:
         "lignes": h["lignes"], "attribution": h["attribution"], "retours": retours,
         "ouverte": courante["etat_apres"] in ("a_traiter", "a_verifier"),
     }
+
+
+def masquer(numero) -> str | None:
+    """« 06 12 34 56 78 » → « 06 •• •• •• 78 » : assez pour reconnaître, pas pour composer."""
+    if not numero:
+        return None
+    morceaux = numero.split(" ")
+    if len(morceaux) == 5:
+        return " ".join([morceaux[0], "••", "••", "••", morceaux[-1]])
+    return numero[:2] + " … " + numero[-2:]
+
+
+def contexte_contact(c, hotel_id, demande_id, jours: int = 90) -> dict:
+    """La colonne de droite : le contact (code court, numéro masqué), ses appels récents et ses autres demandes,
+    chacune avec son propre état : deux demandes du même numéro évoluent indépendamment."""
+    d = c.execute("select * from demandes where id = %s and hotel_id = %s", (demande_id, hotel_id)).fetchone()
+    if not d or not d["contact_empreinte"]:
+        return {"code": None, "numero": None, "appels": [], "demandes": []}
+    lies = {r["appel_id"] for r in c.execute("select appel_id from demande_appels where demande_id = %s", (demande_id,))}
+    appels = c.execute("""select a.id, a.debut, a.type, coalesce(a.duree_s, 0) duree_s,
+                                 exists (select 1 from etapes e where e.appel_id = a.id and e.decroche_humain) dec
+                            from appels a where a.hotel_id = %s and a.origine_empreinte = %s and not a.renvoye
+                             and a.debut >= (select max(debut) from appels where hotel_id = %s and origine_empreinte = %s)
+                                            - make_interval(days => %s)
+                           order by a.debut desc limit 20""",
+                       (hotel_id, d["contact_empreinte"], hotel_id, d["contact_empreinte"], jours)).fetchall()
+    autres = c.execute("""select d.*, v.etat, v.priorite, v.priorite_libelle from demandes d
+                            join v_demandes_suivi v on v.demande_id = d.id
+                           where d.hotel_id = %s and d.contact_empreinte = %s and d.id <> %s
+                           order by d.ouverte_le desc limit 10""",
+                       (hotel_id, d["contact_empreinte"], demande_id)).fetchall()
+    return {
+        "code": d["contact_empreinte"][:4].upper(),
+        "numero": masquer(numero_a_rappeler(c, demande_id)),
+        "appels": [{"id": a["id"], "le": quand(a["debut"]), "sens": "Entrant" if a["type"] == "Inbound" else
+                    "Sortant" if a["type"] == "Outbound" else "Interne", "decroche": a["dec"],
+                    "duree": a["duree_s"], "lie": a["id"] in lies} for a in appels],
+        "demandes": [{"id": x["id"], "titre": resume_demande(x), "etat_txt": ETATS[x["etat"]], "etat": x["etat"],
+                      "priorite": x["priorite"] or "courant", "libelle": x["priorite_libelle"]} for x in autres],
+    }
+
+
+def decision_source(c, demande_id):
+    """La décision qui a mis la fiche dans la liste : le retour de l'équipe s'y rattache."""
+    return c.execute("""select * from decisions where demande_id = %s
+                        order by (etat_apres in ('a_traiter', 'a_verifier')) desc, id limit 1""", (demande_id,)).fetchone()
+
+
+def premiere(listes) -> int | None:
+    """La fiche ouverte par défaut : la première à traiter, sinon à vérifier."""
+    for k in ("a_traiter", "a_verifier", "en_attente_client"):
+        if listes.get(k):
+            return listes[k][0]["id"]
+    return None
 
 
 # ------------------------------------------------------------------ écran de suivi : cinq décomptes bruts

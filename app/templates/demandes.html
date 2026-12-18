@@ -1,34 +1,161 @@
 {% extends "hotel_base.html" %}
-{% block titre %}Demandes à suivre · {{ h.nom }}{% endblock %}
-{% macro carte(r) %}
-<a class="dem-ligne" href="/h/{{ h.id }}/demandes/{{ r.id }}">
-  <div class="pousse">{% if r.priorite != 'courant' %}<span class="badge prio-{{ r.priorite }}">{{ r.priorite_txt }}</span> {% endif %}<strong>{{ r.titre }}</strong>
-    {% if r.priorite_libelle %}<span class="prio-libelle">{{ r.priorite_libelle }}</span>{% endif %}
-    <span class="discret">{% if r.action %}{{ r.action }} · {% endif %}{% if r.question %}{{ r.question }} · {% endif %}Appel : {{ r.appel_le }}</span></div>
-  {% if r.echeance_txt %}<span class="badge {{ 'ko' if r.en_retard else 'att' if r.aujourdhui else 'neutre' }}">{{ 'En retard' if r.en_retard else "Aujourd'hui" if r.aujourdhui else 'Pour le' }} {{ r.echeance_txt if not r.aujourdhui }}</span>{% endif %}
+{% block titre %}{% if f %}{{ f.titre }} · {% endif %}Demandes à suivre · {{ h.nom }}{% endblock %}
+{% macro ligne(r) %}
+<a class="dem-item prio-{{ r.priorite }}{{ ' choisie' if r.id == choisie }}" href="/h/{{ h.id }}/demandes/{{ r.id }}"{% if r.id == choisie %} aria-current="true"{% endif %}>
+  <span class="dem-item-tete">{% if r.priorite != 'courant' %}<span class="badge prio-{{ r.priorite }}">{{ r.priorite_txt }}</span>{% endif %}
+    {% if r.echeance_txt %}<span class="badge {{ 'ko' if r.en_retard else 'att' if r.aujourdhui else 'neutre' }}">{{ 'En retard' if r.en_retard else "Aujourd'hui" if r.aujourdhui else 'Pour le' }} {{ r.echeance_txt if not r.aujourdhui }}</span>{% endif %}</span>
+  <strong>{{ r.titre }}</strong>
+  {% if r.priorite_libelle %}<span class="prio-libelle">{{ r.priorite_libelle }}</span>{% endif %}
+  <span class="discret">{% if r.action %}{{ r.action }} · {% endif %}{% if r.question %}{{ r.question }} · {% endif %}{% if r.service %}{{ r.service }} · {% endif %}Appel : {{ r.appel_le }}</span>
 </a>
 {% endmacro %}
+{% macro tableau(criteres) %}<div class="tableau"><table class="dem-criteres">
+    <thead><tr><th>Critère</th><th>Valeur au moment de la décision</th><th>Source et limite</th><th>Rôle</th></tr></thead>
+    <tbody>{% for x in criteres %}<tr class="{{ '' if x.rempli or x.role == 'contexte' else 'non-rempli' }}"><td>{{ x.critere }}</td><td>{{ x.valeur }}</td>
+      <td>{{ x.provenance_txt }}{% if x.limite %}<br><span class="discret">{{ x.limite }}</span>{% endif %}</td><td>{{ x.role }}</td></tr>{% endfor %}</tbody>
+  </table></div>{% endmacro %}
+
 {% block contenu %}
 <div class="entete"><div class="t"><h1>Demandes à suivre</h1>
   <p class="question">Les demandes de vos clients qui attendent encore quelque chose de l'hôtel, repérées dans les conversations et le parcours des appels. Chaque fiche dit pourquoi elle est là, et ce qu'il faut corriger si elle se trompe.</p></div>
   <a class="btn2 petit" href="/h/{{ h.id }}/suivi-demandes">Suivi de la qualité</a></div>
 {% if info %}<div class="alerte ok">{{ info }}</div>{% endif %}
 
-<div class="carte" id="a-traiter"><h2>À traiter <span class="discret">({{ listes.a_traiter|length }})</span></h2>
-  {% for r in listes.a_traiter %}{{ carte(r) }}{% else %}<p class="discret">Rien à traiter pour l'instant. Une journée sans fiche est un résultat normal.</p>{% endfor %}
-</div>
-
-<div class="carte" id="a-verifier"><h2>À vérifier <span class="discret">({{ listes.a_verifier|length }})</span></h2>
+<div class="dem-ecran">
+<nav class="dem-liste" aria-label="Liste des demandes">
+  <h2 id="a-traiter">À traiter <span class="discret">({{ listes.a_traiter|length }})</span></h2>
+  {% for r in listes.a_traiter %}{{ ligne(r) }}{% else %}<p class="discret">Rien à traiter pour l'instant. Une journée sans fiche est un résultat normal.</p>{% endfor %}
+  <h2 id="a-verifier">À vérifier <span class="discret">({{ listes.a_verifier|length }})</span></h2>
   <p class="discret">CallPlot ne peut pas trancher seul : un e-mail qu'il ne voit pas, un appel qui peut concerner plusieurs demandes, un échange dont le contenu manque. Une réponse en un clic suffit.</p>
-  {% for r in listes.a_verifier %}{{ carte(r) }}{% else %}<p class="discret">Aucune question en attente.</p>{% endfor %}
+  {% for r in listes.a_verifier %}{{ ligne(r) }}{% else %}<p class="discret">Aucune question en attente.</p>{% endfor %}
+  <details{% if f and f.etat == 'en_attente_client' %} open{% endif %}><summary><strong>En attente du client</strong> <span class="discret">({{ listes.en_attente_client|length }})</span></summary>
+    <p class="discret">L'hôtel a fait ce qu'il avait promis, ou c'est au client d'agir. Ces demandes reviennent dans la liste si rien ne se passe pendant 30 jours.</p>
+    {% for r in listes.en_attente_client %}{{ ligne(r) }}{% endfor %}</details>
+  <details{% if f and f.etat in ('close_reservee', 'close_sans_suite') %} open{% endif %}><summary><strong>Closes ces 7 derniers jours</strong> <span class="discret">({{ listes.close_reservee|length + listes.close_sans_suite|length }})</span></summary>
+    {% for r in listes.close_reservee + listes.close_sans_suite %}<a class="dem-item{{ ' choisie' if r.id == choisie }}" href="/h/{{ h.id }}/demandes/{{ r.id }}"><span class="badge {{ 'ok' if r.etat == 'close_reservee' else 'neutre' }}">{{ etats[r.etat] }}</span><strong>{{ r.titre }}</strong><span class="discret">Appel : {{ r.appel_le }}</span></a>{% endfor %}</details>
+</nav>
+
+{% if f %}
+<main class="dem-centre">
+  <div class="dem-bloc dem-action prio-{{ f.courante.priorite or 'courant' }}">
+    <div class="ligne-badges"><span class="badge {{ {'a_traiter': 'att', 'a_verifier': 'info', 'close_reservee': 'ok'}.get(f.etat, 'neutre') }}">{{ f.etat_txt }}</span>
+      {% if f.courante.priorite in ('haute', 'suivre') %}<span class="badge prio-{{ f.courante.priorite }}">{{ priorites[f.courante.priorite] }}</span>{% endif %}</div>
+    <h2 class="dem-titre">{% if f.action %}{{ f.action }} : {% endif %}{{ f.titre }}</h2>
+    {% if f.courante.priorite_libelle %}<p class="prio-raison">{{ f.courante.priorite_libelle }}</p>{% endif %}
+    {% if f.ouverte and numero %}<details><summary class="btn2 petit">Voir le numéro</summary><p class="numero-fiche">☎ <strong>{{ numero }}</strong></p></details>{% endif %}
+  </div>
+
+{% if f.question or f.ouverte %}
+<div class="dem-bloc" id="question"><h2>{{ f.question or "Où en est cette demande ?" }}</h2>
+  <div class="dem-reponses">
+  {% if f.propose %}
+    {% for p in f.propose %}<form method="post" action="/h/{{ h.id }}/demandes/{{ f.d.id }}/repondre" class="ligne"><input type="hidden" name="appel_id" value="{{ p.appel_id }}">
+      <span class="pousse">Appel du {{ p.le }}{% if p.raison %} <span class="discret">({{ p.raison }})</span>{% endif %}</span>
+      <button class="btn petit" name="choix" value="lien_oui">Oui, c'est cette demande</button>
+      <button class="btn2 petit" name="choix" value="lien_non">Non</button></form>{% endfor %}
+  {% elif f.courante.regle == 'R3' %}
+    {% for a in f.actions_ouvertes if a.qui == 'hotel' and a.canal in ('email', 'sms') %}<form method="post" action="/h/{{ h.id }}/demandes/{{ f.d.id }}/repondre" class="ligne"><input type="hidden" name="action_id" value="{{ a.id }}">
+      <button class="btn petit" name="choix" value="fait">Oui, envoyé</button>
+      <button class="btn2 petit" name="choix" value="pas_encore">Pas encore</button>
+      <button class="btn2 petit" name="choix" value="sans_objet">Sans objet</button></form>{% endfor %}
+  {% elif f.courante.regle in ('R1', 'R2', 'R10') %}
+    <form method="post" action="/h/{{ h.id }}/demandes/{{ f.d.id }}/repondre" class="ligne">
+      <button class="btn petit" name="choix" value="reserve_au_rappel">Réservé pendant le rappel</button>
+      <button class="btn2 petit" name="choix" value="deja_traitee">Déjà traité</button>
+      <span class="discret">Rappel fait depuis un portable :</span>
+      <button class="btn3 petit" name="choix" value="client_joint">Client joint</button>
+      <button class="btn3 petit" name="choix" value="tentative">Sans réponse</button></form>
+  {% else %}
+    {% for a in f.actions_ouvertes if a.qui == 'hotel' %}<form method="post" action="/h/{{ h.id }}/demandes/{{ f.d.id }}/repondre" class="ligne"><input type="hidden" name="action_id" value="{{ a.id }}">
+      <button class="btn2 petit" name="choix" value="fait">C'est fait</button></form>{% endfor %}
+  {% endif %}
+  <form method="post" action="/h/{{ h.id }}/demandes/{{ f.d.id }}/repondre" class="ligne">
+    <span class="pousse discret">Issue connue :</span>
+    <label class="mini">Montant (facultatif) <input name="montant" inputmode="decimal" size="8"></label>
+    {% for k, v in issues.items() %}<button class="btn2 petit" name="choix" value="{{ k }}">{{ v }}</button>{% endfor %}</form>
+  </div>
+</div>
+{% endif %}
+
+{% if fil and fil.etapes %}
+<div class="dem-bloc dem-fil" id="fil"><h2>Le fil de la demande <span class="discret">({{ fil.etapes|length }} appel{{ 's' if fil.etapes|length > 1 }})</span></h2>
+  <p class="fil-recit">{{ fil.paragraphe }}</p>
+  <ol class="fil-etapes">{% for e in fil.etapes %}
+    <li class="fil-etape ton-{{ e.ton }}"><span class="fil-num" aria-hidden="true">{{ loop.index }}</span>
+      <div class="fil-corps"><div class="fil-tete"><strong>{{ e.le }}</strong> · {{ 'Sortant' if e.sens == 'sortant' else 'Entrant' }} · <span>{{ e.titre }}</span></div>
+        <div class="fil-cases" aria-label="Parcours de l'appel">{% for x in e.cases %}{% if not loop.first %}<span class="fil-fleche" aria-hidden="true">→</span>{% endif %}<span class="fil-case case-{{ x.ton }}">{{ '✓ ' if x.ton == 'ok' else '× ' if x.ton == 'manque' else '' }}{{ x.texte }}</span>{% endfor %}</div>
+        <p class="fil-texte"><span class="fil-source">{{ e.source }}</span> · {{ e.texte }}</p></div></li>{% endfor %}
+  </ol>
+  {% if fil.situation %}<p class="fil-situation">{{ fil.situation }}</p>{% endif %}
+</div>
+{% endif %}
+
+
+  <details class="dem-bloc" id="detail-appel"><summary><strong>Ce que voulait le client, et le parcours d'origine</strong></summary>
+    {% if f.d.justification %}<p><strong>Ce que voulait le client</strong> <span class="discret">(reformulation)</span> : {{ f.d.justification }}</p>{% endif %}
+    {% if f.parcours %}<p><strong>Ce qui s'est passé</strong> : {{ f.parcours }}.</p>{% endif %}
+    <p>{% for a in f.appels %}<a class="btn3 petit" href="/h/{{ h.id }}/journal/appel/{{ a.id }}">Appel du {{ a.le }} dans le journal</a> {% endfor %}</p>
+  </details>
+
+  <details class="dem-bloc"><summary><strong>Pourquoi cette fiche</strong></summary>
+<div id="pourquoi"><h2>Pourquoi CallPlot {{ 'propose cette fiche' if f.meme else 'a proposé cette fiche' }}</h2>
+  <p class="discret">Décision du {{ f.source.decide_le.strftime('%d/%m à %H h %M') }}, figée : ce que CallPlot savait à ce moment-là.</p>
+  <p>Règle appliquée ({{ f.regle_source }}) : « {{ f.source.phrase }} »</p>
+  {{ tableau(f.criteres_source) }}
+</div>
+{% if not f.meme %}
+<div id="maintenant"><h2>Où en est la demande : {{ f.etat_txt|lower }}</h2>
+  <p>Règle appliquée ({{ f.regle }}) : « {{ f.phrase }} »</p>
+  {{ tableau(f.criteres) }}
+  {% if f.attribution %}<p><strong>{{ f.attribution }}</strong></p>{% endif %}
+</div>
+{% endif %}
+
+
+    {% if f.courante.priorite_faits %}<p class="discret">Priorité figée avec la décision du {{ f.courante.decide_le.strftime('%d/%m à %H h %M') }} :
+      {% for x in f.courante.priorite_faits %}{{ x.fait }} ({{ {'extraction': 'synthèse IA', 'yeastar': 'journal Yeastar'}.get(x.provenance, x.provenance) }}, {{ 'urgence' if x.role == 'urgence' else 'contexte' }}){{ ', ' if not loop.last else '.' }}{% endfor %}
+      Moteur {{ f.courante.moteur_version }}{% if f.courante.schema_version %}, extraction {{ f.courante.schema_version }}{% endif %}.</p>{% endif %}
+  </details>
+
+  <details class="dem-bloc"><summary><strong>Historique de la demande</strong></summary><div id="historique">
+  <ul>{% for l in f.lignes %}<li>{{ l }}</li>{% endfor %}</ul>
+  <ul class="discret">{% for a in f.appels %}<li>Appel {{ 'entrant' if a.type == 'Inbound' else 'sortant' if a.type == 'Outbound' else '' }} du {{ a.le }} : {{ {'origine': "appel d'origine", 'suite': 'suite', 'confirmation': 'confirmation'}[a.role] }}{% if a.certitude == 'propose' %}, rattachement à vérifier{% elif a.certitude == 'refuse' %}, rattachement écarté{% endif %}{% if a.justification %} ({{ a.justification }}){% endif %}</li>{% endfor %}</ul>
 </div>
 
-<details class="carte"><summary><strong>En attente du client</strong> <span class="discret">({{ listes.en_attente_client|length }})</span></summary>
-  <p class="discret">L'hôtel a fait ce qu'il avait promis, ou c'est au client d'agir. Ces demandes reviennent dans la liste si rien ne se passe pendant 30 jours.</p>
-  {% for r in listes.en_attente_client %}{{ carte(r) }}{% endfor %}
 </details>
 
-<details class="carte"><summary><strong>Closes ces 7 derniers jours</strong> <span class="discret">({{ listes.close_reservee|length + listes.close_sans_suite|length }})</span></summary>
-  {% for r in listes.close_reservee + listes.close_sans_suite %}<a class="dem-ligne" href="/h/{{ h.id }}/demandes/{{ r.id }}"><div class="pousse"><strong>{{ r.titre }}</strong><span class="discret">Appel : {{ r.appel_le }}</span></div><span class="badge {{ 'ok' if r.etat == 'close_reservee' else 'neutre' }}">{{ etats[r.etat] }}</span></a>{% endfor %}
+  <details class="dem-bloc"><summary><strong>Votre retour sur cette fiche</strong></summary><div id="retour">
+  <p class="discret">Deux questions indépendantes : un rappel peut être très pertinent même si le client a réservé de lui-même ensuite. Votre retour porte sur la fiche telle qu'elle était le {{ f.source.decide_le.strftime('%d/%m à %H h %M') }}.</p>
+  {% for r in f.retours %}<p class="discret">Retour enregistré : pertinence « {{ r.pertinence or '—' }} »{% if r.critere %}, en cause : {{ r.critere }}{% endif %}{% if r.suite %}, suite : {{ suites[r.suite] }}{% endif %}.</p>{% endfor %}
+  <form method="post" action="/h/{{ h.id }}/demandes/{{ f.d.id }}/retour" class="dem-retour">
+    <fieldset><legend>Au moment où cette fiche a été créée, était-elle pertinente ?</legend>
+      <label class="puce"><input type="radio" name="pertinence" value="oui"><span>Oui</span></label>
+      <label class="puce"><input type="radio" name="pertinence" value="non"><span>Non</span></label>
+      <label class="puce"><input type="radio" name="pertinence" value="impossible"><span>Impossible à dire</span></label></fieldset>
+    <fieldset><legend>Si non : quelle ligne du tableau est fausse, et pourquoi ?</legend>
+      <select name="critere"><option value="">—</option>{% for x in f.criteres_source %}<option>{{ x.critere }}</option>{% endfor %}</select>
+      <select name="correction"><option value="">—</option>{% for k, v in corrections.items() %}<option value="{{ k }}">{{ v }}</option>{% endfor %}</select></fieldset>
+    <fieldset><legend>Quelle a été la suite ?</legend>
+      <select name="suite"><option value="">—</option>{% for k, v in suites.items() %}<option value="{{ k }}">{{ v }}</option>{% endfor %}</select>
+      <label class="mini">Montant si réservé <input name="montant" inputmode="decimal" size="8"></label></fieldset>
+    <label>Commentaire (facultatif) <input name="commentaire" maxlength="500"></label>
+    <div><button class="btn petit">Enregistrer mon retour</button></div>
+  </form>
+</div>
 </details>
+</main>
+
+<aside class="dem-contact" aria-label="Contexte du contact">
+  <h2>Contact{% if contact.code %} <span class="discret">· {{ contact.code }}</span>{% endif %}</h2>
+  <p>{% if contact.numero and numero %}☎ {{ contact.numero }}{% elif contact.code %}<span class="discret">Numéro {{ 'masqué, visible sur la fiche ouverte' if f.ouverte else 'non affiché pour une demande close' }}.</span>{% else %}<span class="discret">Appelant sans numéro exploitable.</span>{% endif %}</p>
+  {% if contact.demandes %}<h3>Ses autres demandes</h3>
+    <p class="discret">Chacune évolue de son côté.</p>
+    {% for x in contact.demandes %}<a class="dem-item prio-{{ x.priorite }}" href="/h/{{ h.id }}/demandes/{{ x.id }}"><strong>{{ x.titre }}</strong><span class="discret">{{ x.etat_txt }}{% if x.libelle %} · {{ x.libelle }}{% endif %}</span></a>{% endfor %}{% endif %}
+  {% if contact.appels %}<h3>Ses appels</h3>
+    <ul class="dem-appels">{% for a in contact.appels %}<li class="{{ 'lie' if a.lie }}"><a href="/h/{{ h.id }}/journal/appel/{{ a.id }}">{{ a.le }}</a> · {{ a.sens }} · {{ 'décroché' if a.decroche else 'sans réponse' }}{% if a.lie %} · <span class="discret">lié à cette demande</span>{% endif %}</li>{% endfor %}</ul>{% endif %}
+</aside>
+{% else %}
+<main class="dem-centre"><div class="dem-bloc"><p class="discret">Aucune demande à afficher.</p></div></main>
+{% endif %}
+</div>
 {% endblock %}

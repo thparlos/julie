@@ -1,4 +1,4 @@
-"""Page « Demandes à suivre » et fiche (app/templates/demandes.html, demande.html) : liste par état, fiche expliquée
+"""Page « Demandes à suivre » et fiche (app/templates/demandes.html, en trois colonnes) : liste par état, fiche expliquée
 (critères figés, historique, attribution), numéro seulement tant que la fiche est ouverte, réponses de l'équipe,
 retour en deux champs, droits. Base de test : PostgreSQL local sur le port 5499, toutes les migrations."""
 import os, sys
@@ -108,7 +108,7 @@ with TestClient(main.app):
     r = cons.get(f"/h/{hid}/demandes")
     ok(r.status_code == 200 and "Demandes à suivre" in r.text, "page « Demandes à suivre »")
     ok(f'href="/h/{hid}/demandes"' in r.text, "entrée dans le menu")
-    t = r.text
+    t = r.text[r.text.index("<body"):]          # le titre de l'onglet porte la fiche ouverte par défaut
     ok(t.index('id="a-traiter"') < t.index("Réservation hébergement, 2 chambres") < t.index('id="a-verifier"')
        < t.index("Devis séminaire, 40 personnes"), "à traiter puis à vérifier, chaque demande dans son bloc")
     ok("Rappeler le client" in t and "Le devis promis par e-mail pour le" in t and "En retard" in t,
@@ -130,6 +130,17 @@ with TestClient(main.app):
        and "Une réservation en ligne reste possible." in t, "fiche : provenance et limite de chaque critère")
     ok("Voir le numéro" in t and "06 11 00 01 01" in t, "fiche ouverte : numéro à rappeler disponible")
     ok("Le client voudrait deux chambres pour samedi." in t, "fiche : ce que voulait le client (reformulation)")
+    ok("Réservé pendant le rappel" in t and "Déjà traité" in t and "Client joint" in t,
+       "R1 : réponses adaptées au rappel, en un clic")
+    r = cons.post(f"/h/{hid}/demandes/{dA}/repondre", data={"choix": "tentative"}, follow_redirects=False)
+    with db.proprio() as c:
+        ret = c.execute("select * from retours where demande_id = %s order by id desc limit 1", (dA,)).fetchone()
+    ok(r.status_code in (302, 303) and ret["suite"] == "tentative" and etat(dA)["regle"] == "R1",
+       "« Sans réponse » : la suite est notée, la fiche reste à traiter")
+    with db.proprio() as c:
+        c.execute("delete from retours where demande_id = %s", (dA,))
+    t0 = cons.get(f"/h/{hid}/demandes").text
+    ok("Voir le numéro" not in t0, "page de liste : la fiche ouverte par défaut n'affiche pas le numéro")
 
     # 11 h : le client rappelle et réserve.
     with db.proprio() as c:
@@ -166,6 +177,9 @@ with TestClient(main.app):
     t = cons.get(f"/h/{hid}/demandes/{dB}").text
     ok("Oui, envoyé" in t and "Pas encore" in t and "Sans objet" in t, "R3 : trois réponses en un clic")
     ok("Le fil de la demande" in t and "fil-case" in t and "Synthèse IA" in t, "fiche : le fil de la demande, ses cases et la source")
+    ok('class="dem-liste"' in t and 'class="dem-centre"' in t and 'class="dem-contact"' in t,
+       "écran en trois colonnes : liste, fiche, contact")
+    ok("Ses appels" in t and "/journal/appel/" in t, "contact : ses appels, avec un lien vers le journal")
     with db.proprio() as c:
         act = c.execute("select id from actions where demande_id = %s", (dB,)).fetchone()["id"]
     r = cons.post(f"/h/{hid}/demandes/{dB}/repondre", data={"choix": "pas_encore", "action_id": act}, follow_redirects=False)
@@ -206,6 +220,12 @@ with TestClient(main.app):
        "l'équipe tranche : la bonne demande est close, l'autre reprend son cours")
     ok(cons.post(f"/h/{hid}/demandes/{d1}/repondre", data={"choix": "lien_oui", "appel_id": A}).status_code == 400,
        "appel sans lien avec la demande : refusé")
+
+    cons.post(f"/h/{hid}/demandes/{d2}/repondre", data={"choix": "deja_traitee"})
+    with db.proprio() as c:
+        ret = c.execute("select * from retours where demande_id = %s order by id desc limit 1", (d2,)).fetchone()
+    ok(etat(d2)["etat"] == "close_sans_suite" and ret["correction"] == "deja_traitee" and ret["pertinence"] == "non",
+       "« Déjà traité » : fiche close, correction notée dans le retour")
 
     r = cons.get(f"/h/{hid}/demandes")
     ok("Closes ces 7 derniers jours" in r.text and "Close, réservée" in r.text, "demandes closes : repliées en bas de page")
