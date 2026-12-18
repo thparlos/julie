@@ -20,6 +20,7 @@
   {% else %}
   {% if consult %}
     {{ lien(base, 'ensemble', "Vue d'ensemble") }}
+    {{ lien(base ~ '/demandes', 'demandes', 'Demandes à suivre') }}
     {{ lien_notifs() }}
     <div class="titre">Tableau de bord</div>
     {{ lien(base ~ '/tableau/telephonie', 'telephonie', 'Téléphonie', True) }}

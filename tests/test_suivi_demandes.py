@@ -118,7 +118,7 @@ ok(e["etat"] == "a_traiter" and e["regle"] == "R1", f"10 h 15 : rappel proposé 
 with db.proprio() as c:
     d1015 = c.execute("select * from decisions where demande_id = %s order by id", (dA,)).fetchall()[-1]
 crit = {x["critere"]: x for x in d1015["criteres"]}
-ok(crit["Demande du client"]["valeur"].startswith("Réservation hebergement, 2 chambres, 16 janv."),
+ok(crit["Demande du client"]["valeur"].startswith("Réservation hébergement, 2 chambres, 16 janv."),
    f"critère « demande » : {crit['Demande du client']['valeur']}")
 ok("transfert vers Réservation sans réponse" in crit["Parcours"]["valeur"] and crit["Parcours"]["role"] == "déclencheur"
    and crit["Parcours"]["provenance"] == "yeastar", "critère « parcours » : observé dans Yeastar, déclencheur")

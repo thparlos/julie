@@ -1,0 +1,81 @@
+{% extends "hotel_base.html" %}
+{% block titre %}{{ f.titre }} · Demandes à suivre · {{ h.nom }}{% endblock %}
+{% block contenu %}
+<p><a class="btn3 petit" href="/h/{{ h.id }}/demandes">← Demandes à suivre</a></p>
+<div class="entete"><div class="t"><h1>{% if f.action %}{{ f.action }} : {% endif %}{{ f.titre }}</h1>
+  <p class="question"><span class="badge {{ {'a_traiter': 'att', 'a_verifier': 'info', 'close_reservee': 'ok'}.get(f.etat, 'neutre') }}">{{ f.etat_txt }}</span></p></div></div>
+{% if info %}<div class="alerte ok">{{ info }}</div>{% endif %}
+
+<div class="carte">
+  {% if f.d.justification %}<p><strong>Ce que voulait le client</strong> <span class="discret">(reformulation)</span> : {{ f.d.justification }}</p>{% endif %}
+  {% if f.parcours %}<p><strong>Ce qui s'est passé</strong> : {{ f.parcours }}.</p>{% endif %}
+  {% if f.ouverte and numero %}<details><summary class="btn2 petit">Voir le numéro</summary><p class="numero-fiche">☎ <strong>{{ numero }}</strong></p></details>{% endif %}
+</div>
+
+{% macro tableau(criteres) %}<div class="tableau"><table class="dem-criteres">
+    <thead><tr><th>Critère</th><th>Valeur au moment de la décision</th><th>Source et limite</th><th>Rôle</th></tr></thead>
+    <tbody>{% for x in criteres %}<tr class="{{ '' if x.rempli or x.role == 'contexte' else 'non-rempli' }}"><td>{{ x.critere }}</td><td>{{ x.valeur }}</td>
+      <td>{{ x.provenance_txt }}{% if x.limite %}<br><span class="discret">{{ x.limite }}</span>{% endif %}</td><td>{{ x.role }}</td></tr>{% endfor %}</tbody>
+  </table></div>{% endmacro %}
+<div class="carte" id="pourquoi"><h2>Pourquoi CallPlot {{ 'propose cette fiche' if f.meme else 'a proposé cette fiche' }}</h2>
+  <p class="discret">Décision du {{ f.source.decide_le.strftime('%d/%m à %H h %M') }}, figée : ce que CallPlot savait à ce moment-là.</p>
+  <p>Règle appliquée ({{ f.regle_source }}) : « {{ f.source.phrase }} »</p>
+  {{ tableau(f.criteres_source) }}
+</div>
+{% if not f.meme %}
+<div class="carte" id="maintenant"><h2>Où en est la demande : {{ f.etat_txt|lower }}</h2>
+  <p>Règle appliquée ({{ f.regle }}) : « {{ f.phrase }} »</p>
+  {{ tableau(f.criteres) }}
+  {% if f.attribution %}<p><strong>{{ f.attribution }}</strong></p>{% endif %}
+</div>
+{% endif %}
+
+{% if f.question or f.ouverte %}
+<div class="carte" id="question"><h2>{{ f.question or "Où en est cette demande ?" }}</h2>
+  <div class="dem-reponses">
+  {% if f.propose %}
+    {% for p in f.propose %}<form method="post" action="/h/{{ h.id }}/demandes/{{ f.d.id }}/repondre" class="ligne"><input type="hidden" name="appel_id" value="{{ p.appel_id }}">
+      <span class="pousse">Appel du {{ p.le }}{% if p.raison %} <span class="discret">({{ p.raison }})</span>{% endif %}</span>
+      <button class="btn petit" name="choix" value="lien_oui">Oui, c'est cette demande</button>
+      <button class="btn2 petit" name="choix" value="lien_non">Non</button></form>{% endfor %}
+  {% elif f.courante.regle == 'R3' %}
+    {% for a in f.actions_ouvertes if a.qui == 'hotel' and a.canal in ('email', 'sms') %}<form method="post" action="/h/{{ h.id }}/demandes/{{ f.d.id }}/repondre" class="ligne"><input type="hidden" name="action_id" value="{{ a.id }}">
+      <button class="btn petit" name="choix" value="fait">Oui, envoyé</button>
+      <button class="btn2 petit" name="choix" value="pas_encore">Pas encore</button>
+      <button class="btn2 petit" name="choix" value="sans_objet">Sans objet</button></form>{% endfor %}
+  {% else %}
+    {% for a in f.actions_ouvertes if a.qui == 'hotel' %}<form method="post" action="/h/{{ h.id }}/demandes/{{ f.d.id }}/repondre" class="ligne"><input type="hidden" name="action_id" value="{{ a.id }}">
+      <button class="btn2 petit" name="choix" value="fait">C'est fait</button></form>{% endfor %}
+  {% endif %}
+  <form method="post" action="/h/{{ h.id }}/demandes/{{ f.d.id }}/repondre" class="ligne">
+    <span class="pousse discret">Issue connue :</span>
+    <label class="mini">Montant (facultatif) <input name="montant" inputmode="decimal" size="8"></label>
+    {% for k, v in issues.items() %}<button class="btn2 petit" name="choix" value="{{ k }}">{{ v }}</button>{% endfor %}</form>
+  </div>
+</div>
+{% endif %}
+
+<div class="carte" id="historique"><h2>Historique de la demande</h2>
+  <ul>{% for l in f.lignes %}<li>{{ l }}</li>{% endfor %}</ul>
+  <ul class="discret">{% for a in f.appels %}<li>Appel {{ 'entrant' if a.type == 'Inbound' else 'sortant' if a.type == 'Outbound' else '' }} du {{ a.le }} : {{ {'origine': "appel d'origine", 'suite': 'suite', 'confirmation': 'confirmation'}[a.role] }}{% if a.certitude == 'propose' %}, rattachement à vérifier{% elif a.certitude == 'refuse' %}, rattachement écarté{% endif %}{% if a.justification %} ({{ a.justification }}){% endif %}</li>{% endfor %}</ul>
+</div>
+
+<div class="carte" id="retour"><h2>Votre retour sur cette fiche</h2>
+  <p class="discret">Deux questions indépendantes : un rappel peut être très pertinent même si le client a réservé de lui-même ensuite. Votre retour porte sur la fiche telle qu'elle était le {{ f.source.decide_le.strftime('%d/%m à %H h %M') }}.</p>
+  {% for r in f.retours %}<p class="discret">Retour enregistré : pertinence « {{ r.pertinence or '—' }} »{% if r.critere %}, en cause : {{ r.critere }}{% endif %}{% if r.suite %}, suite : {{ suites[r.suite] }}{% endif %}.</p>{% endfor %}
+  <form method="post" action="/h/{{ h.id }}/demandes/{{ f.d.id }}/retour" class="dem-retour">
+    <fieldset><legend>Au moment où cette fiche a été créée, était-elle pertinente ?</legend>
+      <label class="puce"><input type="radio" name="pertinence" value="oui"><span>Oui</span></label>
+      <label class="puce"><input type="radio" name="pertinence" value="non"><span>Non</span></label>
+      <label class="puce"><input type="radio" name="pertinence" value="impossible"><span>Impossible à dire</span></label></fieldset>
+    <fieldset><legend>Si non : quelle ligne du tableau est fausse, et pourquoi ?</legend>
+      <select name="critere"><option value="">—</option>{% for x in f.criteres_source %}<option>{{ x.critere }}</option>{% endfor %}</select>
+      <select name="correction"><option value="">—</option>{% for k, v in corrections.items() %}<option value="{{ k }}">{{ v }}</option>{% endfor %}</select></fieldset>
+    <fieldset><legend>Quelle a été la suite ?</legend>
+      <select name="suite"><option value="">—</option>{% for k, v in suites.items() %}<option value="{{ k }}">{{ v }}</option>{% endfor %}</select>
+      <label class="mini">Montant si réservé <input name="montant" inputmode="decimal" size="8"></label></fieldset>
+    <label>Commentaire (facultatif) <input name="commentaire" maxlength="500"></label>
+    <div><button class="btn petit">Enregistrer mon retour</button></div>
+  </form>
+</div>
+{% endblock %}

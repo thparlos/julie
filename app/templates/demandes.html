@@ -1,0 +1,32 @@
+{% extends "hotel_base.html" %}
+{% block titre %}Demandes à suivre · {{ h.nom }}{% endblock %}
+{% macro carte(r) %}
+<a class="dem-ligne" href="/h/{{ h.id }}/demandes/{{ r.id }}">
+  <div class="pousse"><strong>{{ r.titre }}</strong>
+    <span class="discret">{% if r.action %}{{ r.action }} · {% endif %}{% if r.question %}{{ r.question }} · {% endif %}Appel : {{ r.appel_le }}</span></div>
+  {% if r.echeance_txt %}<span class="badge {{ 'ko' if r.en_retard else 'att' if r.aujourdhui else 'neutre' }}">{{ 'En retard' if r.en_retard else "Aujourd'hui" if r.aujourdhui else 'Pour le' }} {{ r.echeance_txt if not r.aujourdhui }}</span>{% endif %}
+</a>
+{% endmacro %}
+{% block contenu %}
+<div class="entete"><div class="t"><h1>Demandes à suivre</h1>
+  <p class="question">Les demandes de vos clients qui attendent encore quelque chose de l'hôtel, repérées dans les conversations et le parcours des appels. Chaque fiche dit pourquoi elle est là, et ce qu'il faut corriger si elle se trompe.</p></div></div>
+{% if info %}<div class="alerte ok">{{ info }}</div>{% endif %}
+
+<div class="carte" id="a-traiter"><h2>À traiter <span class="discret">({{ listes.a_traiter|length }})</span></h2>
+  {% for r in listes.a_traiter %}{{ carte(r) }}{% else %}<p class="discret">Rien à traiter pour l'instant. Une journée sans fiche est un résultat normal.</p>{% endfor %}
+</div>
+
+<div class="carte" id="a-verifier"><h2>À vérifier <span class="discret">({{ listes.a_verifier|length }})</span></h2>
+  <p class="discret">CallPlot ne peut pas trancher seul : un e-mail qu'il ne voit pas, un appel qui peut concerner plusieurs demandes, un échange dont le contenu manque. Une réponse en un clic suffit.</p>
+  {% for r in listes.a_verifier %}{{ carte(r) }}{% else %}<p class="discret">Aucune question en attente.</p>{% endfor %}
+</div>
+
+<details class="carte"><summary><strong>En attente du client</strong> <span class="discret">({{ listes.en_attente_client|length }})</span></summary>
+  <p class="discret">L'hôtel a fait ce qu'il avait promis, ou c'est au client d'agir. Ces demandes reviennent dans la liste si rien ne se passe pendant 30 jours.</p>
+  {% for r in listes.en_attente_client %}{{ carte(r) }}{% endfor %}
+</details>
+
+<details class="carte"><summary><strong>Closes ces 7 derniers jours</strong> <span class="discret">({{ listes.close_reservee|length + listes.close_sans_suite|length }})</span></summary>
+  {% for r in listes.close_reservee + listes.close_sans_suite %}<a class="dem-ligne" href="/h/{{ h.id }}/demandes/{{ r.id }}"><div class="pousse"><strong>{{ r.titre }}</strong><span class="discret">Appel : {{ r.appel_le }}</span></div><span class="badge {{ 'ok' if r.etat == 'close_reservee' else 'neutre' }}">{{ etats[r.etat] }}</span></a>{% endfor %}
+</details>
+{% endblock %}
