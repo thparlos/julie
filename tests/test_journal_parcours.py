@@ -197,9 +197,9 @@ with TestClient(main.app) as app:
     ok("au 06 12 12 12 12" in t and "Numéro extérieur · 06 12 12 12 12" in t, "schéma sortant : numéro composé")
     # ---------------------------------------------------------------- contexte transmis à l'IA
     with db.proprio() as c:
-        parcours, _, _, appel_ia = audio._contexte(c, a_interne, hid)
+        parcours, _, _, appel_ia, _ = audio._contexte(c, a_interne, hid)
         ok(appel_ia["type"] == "interne" and "Réception" in appel_ia["appelant"], "IA : échange interne et poste appelant connus")
-        parcours, _, _, appel_ia = audio._contexte(c, a_resa, hid)
+        parcours, _, _, appel_ia, _ = audio._contexte(c, a_resa, hid)
         ok(appel_ia["type"] == "entrant" and parcours[0]["genre"].startswith("menu vocal") and parcours[2]["genre"] == "file d'attente",
            "IA : rôle de chaque étape (menu vocal, file d'attente)")
 

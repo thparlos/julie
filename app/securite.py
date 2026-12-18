@@ -105,6 +105,15 @@ def empreinte_numero(numero: str | None) -> str | None:
     return hmac.new(config.HMAC.encode(), n.encode(), hashlib.sha256).hexdigest()[:32]
 
 
+def empreinte_reference(hotel_id, reference: str | None) -> str | None:
+    """HMAC d'un numéro de devis ou de réservation cité dans un appel, propre à l'organisation : sert à relier deux
+    appels qui citent la même référence, sans jamais garder la référence elle-même."""
+    r = "".join(ch for ch in str(reference or "").upper() if ch.isalnum())
+    if not r:
+        return None
+    return hmac.new(config.HMAC.encode(), f"ref|{hotel_id}|{r}".encode(), hashlib.sha256).hexdigest()[:32]
+
+
 class Limiteur:
     """Limite simple en mémoire : n tentatives par fenêtre glissante."""
 

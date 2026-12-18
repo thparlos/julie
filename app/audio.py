@@ -113,7 +113,7 @@ def _contexte(c, appel_id, hotel_id):
                 for e in etapes]
     catalogue = c.execute("select id, code, libelle from sujets_catalogue where hotel_id = %s "
                           "order by (statut = 'valide') desc, id limit 120", (hotel_id,)).fetchall()
-    a = c.execute("select type from appels where id = %s", (appel_id,)).fetchone()
+    a = c.execute("select type, debut from appels where id = %s", (appel_id,)).fetchone()
     depuis = etapes[0]["de"] if etapes else None
     poste = (noms.get(depuis) or {}).get("nom") or (f"Poste {depuis}" if depuis and depuis != "externe" else None)
     if a and a["type"] == "Internal":
@@ -123,9 +123,12 @@ def _contexte(c, appel_id, hotel_id):
         appel = {"type": "sortant", "appelant": f"l'organisation ({poste or 'un poste'}) appelle un client"}
     else:
         appel = {"type": "entrant", "appelant": "client ou correspondant extérieur"}
-    return parcours, catalogue, precedents(c, appel_id), appel
+    if a and a["debut"]:          # pour situer « samedi », « mercredi prochain »… (heure locale du standard)
+        appel["date"] = f"{a['debut']:%Y-%m-%d %H:%M} ({JOURS_SEMAINE[a['debut'].weekday()]})"
+    return parcours, catalogue, precedents(c, appel_id), appel, demandes_precedentes(c, appel_id)
 
 
+JOURS_SEMAINE = ["lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi", "dimanche"]
 JOURS_NUMERO = 30        # même durée que collecte.JOURS_NUMERO (numéro d'une personne à rappeler)
 LIEN_JOURS = 90          # au-delà, les appels d'un même numéro ne sont plus reliés entre eux
 
@@ -143,6 +146,61 @@ def precedents(c, appel_id) -> list[dict]:
              "sens": {"Outbound": "l'organisation a appelé le client"}.get(r["type"], "le client a appelé"),
              "decroche": r["decroche"], "resume": r["resume"], "issue": r["issue"], "suivi": r["suivi"]}
             for r in rows]
+
+
+DEMANDES_JOURS = 30      # demandes d'un même contact proposées au modèle pour un rapprochement
+
+
+def demandes_precedentes(c, appel_id) -> list[dict]:
+    """Les demandes déjà extraites des appels précédents du même contact (même empreinte exploitable, 30 jours),
+    candidates à un rapprochement. Sans empreinte exploitable (numéro masqué, appel renvoyé avec le numéro de
+    l'organisation, appel interne) : aucune, donc aucun rapprochement possible."""
+    rows = c.execute(f"""select d.id, p.debut, d.objet, d.prestation, d.service, d.date_arrivee, d.date_depart,
+                               d.chambres, d.nuits, d.participants, d.conclusion, d.justification,
+                               (select string_agg(concat_ws(' ', x.qui, x.quoi, x.canal, x.echeance::text), ' ; ')
+                                  from actions_extraites x where x.demande_extraite_id = d.id) actions
+                        from appels a join appels p on p.hotel_id = a.hotel_id and p.origine_empreinte = a.origine_empreinte
+                          and p.id <> a.id and p.debut < a.debut and p.debut >= a.debut - interval '{DEMANDES_JOURS} days'
+                          and not p.renvoye and p.type <> 'Internal'
+                        join demandes_extraites d on d.appel_id = p.id and d.schema_version = %s
+                        where a.id = %s and a.origine_empreinte is not null and not a.renvoye and a.type <> 'Internal'
+                        order by p.debut desc, d.rang limit 10""", (ia.SCHEMA_DEMANDES, appel_id)).fetchall()
+    jour = lambda d: d.isoformat() if d else None
+    return [{"id": r["id"], "appel_du": r["debut"].strftime("%Y-%m-%d %H:%M"), "objet": r["objet"],
+             "prestation": r["prestation"], "service": r["service"], "date_arrivee": jour(r["date_arrivee"]),
+             "date_depart": jour(r["date_depart"]), "chambres": r["chambres"], "nuits": r["nuits"],
+             "participants": r["participants"], "conclusion": r["conclusion"], "actions": r["actions"],
+             "justification": r["justification"]} for r in rows]
+
+
+def enregistrer_demandes(c, t: dict, s: dict):
+    """Écrit l'extraction de l'appel (statut, demandes, actions) ; remplace une extraction précédente de même version.
+    La référence citée n'est gardée que sous forme d'empreinte."""
+    demandes = s.get("demandes") or []
+    statut = s.get("statut_extraction") or ("demandes_extraites" if demandes else "synthese_sans_demande")
+    c.execute("delete from demandes_extraites where appel_id = %s and schema_version = %s", (t["appel_id"], ia.SCHEMA_DEMANDES))
+    c.execute("""insert into extractions (appel_id, hotel_id, schema_version, moteur, statut) values (%s, %s, %s, %s, %s)
+                 on conflict (appel_id, schema_version) do update set moteur = excluded.moteur, statut = excluded.statut,
+                   cree_le = now()""",
+              (t["appel_id"], t["hotel_id"], ia.SCHEMA_DEMANDES, config.IA_SYNTHESE_MODELE[:120], statut))
+    for rang, d in enumerate(demandes, 1):
+        did = c.execute("""insert into demandes_extraites (appel_id, hotel_id, schema_version, rang, lien_type, lien_demande_id,
+                               lien_raison, objet, prestation, service, date_arrivee, date_depart, chambres, nuits,
+                               participants, montant_annonce, montant_unite, reference_empreinte, conclusion,
+                               client_relance, justification, etape)
+                           values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                           returning id""",
+                        (t["appel_id"], t["hotel_id"], ia.SCHEMA_DEMANDES, rang, d["lien"], d["lien_demande_id"],
+                         d["lien_raison"], d["objet"], d["prestation"], d["service"], d["date_arrivee"], d["date_depart"],
+                         d["chambres"], d["nuits"], d["participants"], d["montant_annonce"], d["montant_unite"],
+                         securite.empreinte_reference(t["hotel_id"], d.get("reference")), d["conclusion"],
+                         d["client_relance"], d["justification"], d["etape"])).fetchone()["id"]
+        for x in d["actions"]:
+            c.execute("""insert into actions_extraites (demande_extraite_id, qui, quoi, canal, echeance, echeance_heure,
+                                                       echeance_texte, service)
+                         values (%s, %s, %s, %s, %s, %s, %s, %s)""",
+                      (did, x["qui"], x["quoi"], x["canal"], x["echeance"], x["echeance_heure"], x["echeance_texte"],
+                       x["service"]))
 
 
 def enregistrer(c, t: dict, s: dict):
@@ -189,6 +247,7 @@ def enregistrer(c, t: dict, s: dict):
         c.execute("""insert into sujets (appel_id, sujet_id, service_id, extrait, repondu) values (%s, %s, %s, %s, %s)
                      on conflict (appel_id, sujet_id) do update set extrait = excluded.extrait, repondu = excluded.repondu""",
                   (t["appel_id"], sujet_id, services.get((sj["service"] or "").lower()), sj["reformulation"], sj["repondu"]))
+    enregistrer_demandes(c, t, s)
 
 
 AUDIO_MIN_S = 1.0
@@ -235,11 +294,12 @@ def analyser(client: yeastar.Client, t: dict, enregistrements: list[dict], http:
     if len(texte.strip()) < 15:
         s = {"resume": "Conversation inaudible ou trop courte.", "issue": "Autre", "ressenti": None, "a_rappeler": False,
              "suivi": None, "suivi_service": None, "contexte": None, "langue": langue,
-             "langues": [langue] if langue else [], "sujets": [], "jetons_entree": 0, "jetons_sortie": 0}
+             "langues": [langue] if langue else [], "sujets": [], "demandes": [], "statut_extraction": "pas_de_conversation",
+             "jetons_entree": 0, "jetons_sortie": 0}
     else:
         with db.proprio() as c:
-            parcours, catalogue, avant, appel = _contexte(c, t["appel_id"], t["hotel_id"])
-        s = ia.synthetiser(texte, parcours, catalogue, langue, http, avant, appel)
+            parcours, catalogue, avant, appel, demandes_avant = _contexte(c, t["appel_id"], t["hotel_id"])
+        s = ia.synthetiser(texte, parcours, catalogue, langue, http, avant, appel, demandes_avant)
     del texte, textes
     s["secondes"], s["fichiers"] = secondes, len(enregistrements)
     return s
