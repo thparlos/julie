@@ -165,6 +165,7 @@ with TestClient(main.app):
     # R3 : « Oui, envoyé ».
     t = cons.get(f"/h/{hid}/demandes/{dB}").text
     ok("Oui, envoyé" in t and "Pas encore" in t and "Sans objet" in t, "R3 : trois réponses en un clic")
+    ok("Le fil de la demande" in t and "fil-case" in t and "Synthèse IA" in t, "fiche : le fil de la demande, ses cases et la source")
     with db.proprio() as c:
         act = c.execute("select id from actions where demande_id = %s", (dB,)).fetchone()["id"]
     r = cons.post(f"/h/{hid}/demandes/{dB}/repondre", data={"choix": "pas_encore", "action_id": act}, follow_redirects=False)

@@ -44,6 +44,7 @@ import indicateurs
 import notifications as notif
 import securite
 import stats
+import recit
 import suivi
 import telephones as tel
 import yeastar
@@ -1150,7 +1151,8 @@ def fiche_demande(request: Request, hid: str, did: int, info: str = ""):
         if not f:
             raise HTTPException(404, "Demande introuvable.")
         numero = suivi.numero_a_rappeler(c, did) if f["ouverte"] else None
-    return page(request, "demande.html", moi=moi, **ctx, menu="demandes", info=info, f=f, numero=numero,
+        fil = recit.fil(c, did)
+    return page(request, "demande.html", moi=moi, **ctx, menu="demandes", info=info, f=f, numero=numero, fil=fil,
                 issues=suivi.ISSUES, corrections=suivi.CORRECTIONS, suites=suivi.SUITES)
 
 

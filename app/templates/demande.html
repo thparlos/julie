@@ -6,6 +6,19 @@
   <p class="question"><span class="badge {{ {'a_traiter': 'att', 'a_verifier': 'info', 'close_reservee': 'ok'}.get(f.etat, 'neutre') }}">{{ f.etat_txt }}</span></p></div></div>
 {% if info %}<div class="alerte ok">{{ info }}</div>{% endif %}
 
+{% if fil and fil.etapes %}
+<div class="carte fil" id="fil"><h2>Le fil de la demande <span class="discret">({{ fil.etapes|length }} appel{{ 's' if fil.etapes|length > 1 }})</span></h2>
+  <p class="fil-recit">{{ fil.paragraphe }}</p>
+  <ol class="fil-etapes">{% for e in fil.etapes %}
+    <li class="fil-etape ton-{{ e.ton }}"><span class="fil-num" aria-hidden="true">{{ loop.index }}</span>
+      <div class="fil-corps"><div class="fil-tete"><strong>{{ e.le }}</strong> · {{ 'Sortant' if e.sens == 'sortant' else 'Entrant' }} · <span>{{ e.titre }}</span></div>
+        <div class="fil-cases" aria-label="Parcours de l'appel">{% for x in e.cases %}{% if not loop.first %}<span class="fil-fleche" aria-hidden="true">→</span>{% endif %}<span class="fil-case case-{{ x.ton }}">{{ '✓ ' if x.ton == 'ok' else '× ' if x.ton == 'manque' else '' }}{{ x.texte }}</span>{% endfor %}</div>
+        <p class="fil-texte"><span class="fil-source">{{ e.source }}</span> · {{ e.texte }}</p></div></li>{% endfor %}
+  </ol>
+  {% if fil.situation %}<p class="fil-situation">{{ fil.situation }}</p>{% endif %}
+</div>
+{% endif %}
+
 <div class="carte">
   {% if f.d.justification %}<p><strong>Ce que voulait le client</strong> <span class="discret">(reformulation)</span> : {{ f.d.justification }}</p>{% endif %}
   {% if f.parcours %}<p><strong>Ce qui s'est passé</strong> : {{ f.parcours }}.</p>{% endif %}
