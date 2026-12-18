@@ -47,7 +47,9 @@ def bornes(periode: str, fuseau: str, du: str = "", au: str = ""):
 
 
 def charger(c, hotel_id, debut, fin, types, service=None, poste=None, did=None):
-    appels = c.execute("""select id, debut, type, did, statut_final, duree_s, attente_s, traitement_s, origine_empreinte
+    # un numéro classé (chambres, équipe, partenaire, relais) n'est pas un client identifiable
+    appels = c.execute("""select id, debut, type, did, statut_final, duree_s, attente_s, traitement_s,
+                                 case when categorie is null then origine_empreinte end origine_empreinte, categorie
                           from appels where hotel_id = %s and debut >= %s and debut < %s and type = any(%s)
                           order by debut""", (hotel_id, debut, fin, types)).fetchall()
     etapes = defaultdict(list)

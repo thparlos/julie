@@ -650,3 +650,9 @@ body.fenetre-ouverte{overflow:hidden}
 .journal-grille>.carte{position:sticky;top:12px;display:flex;flex-direction:column;max-height:calc(100vh - 24px)}
 .journal-grille>.carte>.appels{overflow:auto;flex:1 1 auto}
 .journal-grille .volet-fiche{max-height:calc(100vh - 24px)}
+/* Numéros fréquents */
+.numeros-liste{display:grid;grid-template-columns:repeat(auto-fill,minmax(520px,1fr));gap:12px}
+.numero-freq{display:flex;flex-direction:column;gap:8px}.numero-freq.suspect{border-left:5px solid #e08a1e}
+.numero-code{font-size:17px}.numero-freq .fiche-chiffres{grid-template-columns:repeat(3,1fr)}
+.numero-exemples{margin:0;padding-left:18px;font-size:13.5px;color:#24302D}
+.numero-freq form.ligne{display:flex;flex-wrap:wrap;gap:6px;align-items:center}

@@ -406,6 +406,10 @@ def enregistrer_appel(conn, cx, hotel_id, row, detail):
          entier(row.get("handling_duration")),
          entier(basic.get("ivr_duration") if basic.get("ivr_duration") is not None else row.get("ivr_duration")),
          basic.get("disconnected_by") or row.get("disconnected_by"), renvoye)).fetchone()["id"]
+    # Numéro classé par l'équipe (chambres, équipe, partenaire, relais) : la catégorie suit chaque nouvel appel.
+    conn.execute("""update appels a set categorie = k.categorie from correspondants k
+                     where a.id = %s and k.hotel_id = a.hotel_id and k.empreinte = a.origine_empreinte
+                       and k.categorie <> 'client'""", (appel_id,))
     timeline = sorted((detail or {}).get("timeline") or [], key=lambda l: entier(l.get("leg")) or 0)
     decroche = False
     sorties = []

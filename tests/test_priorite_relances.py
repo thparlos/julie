@@ -120,7 +120,7 @@ ok(x["priorite_libelle"] == "4 chambres · arrivée demain · rappel promis en r
 ok({f["fait"]: f["role"] for f in x["priorite_faits"]} == {"4 chambres": "contexte", "arrivée demain": "urgence",
                                                             "rappel promis en retard": "urgence"},
    "faits de la priorité figés avec leur rôle")
-ok(x["moteur_version"] == "suivi-2", "version du moteur figée")
+ok(x["moteur_version"] == suivi.MOTEUR, "version du moteur figée")
 with db.proprio() as c:
     vl = c.execute("select * from v_demandes_suivi where demande_id = %s", (d1,)).fetchone()
     vo = c.execute("select * from v_demandes_etat where demande_id = %s", (d1,)).fetchone()
@@ -162,7 +162,7 @@ ok(derniere(d3)["regle"] == "A1", "un appel décroché sans contenu ne rend pas 
 passage(DEC15.replace(hour=18))
 ok(len(evs(d3, "relance_client")) == 1, "un second passage n'ajoute rien")
 
-# ------------------------------------------------------------------ 5. le spa : avant 11 h orange, après 11 h rouge
+# ------------------------------------------------------------------ 5. le spa : vente annexe, jamais devant une réservation
 c4 = securite.empreinte_numero("0611000104")
 with db.proprio() as c:
     a = appel(c, DEC18.replace(hour=8, minute=43), c4, service="Spa")
@@ -173,15 +173,22 @@ with db.proprio() as c:
 passage(DEC18.replace(hour=9))
 d4 = demande_de(a)
 x = derniere(d4)
-ok(x["priorite"] == "suivre" and x["priorite_libelle"] == "2 personnes · arrivée après-demain · Rappel promis avant 11 h",
-   f"9 h : à suivre de près, « {x['priorite_libelle']} »")
+ok(suivi.type_vente({"prestation": "spa", "objet": "nouvelle_reservation"}) == "annexe", "un soin au spa : vente annexe")
+ok(x["priorite"] == "courant" and x["priorite_libelle"] == "Vente annexe · arrivée après-demain · Rappel promis avant 11 h",
+   f"9 h : vente annexe, en gris, « {x['priorite_libelle']} »")
 passage(DEC18.replace(hour=11, minute=15))
 x = derniere(d4)
-ok(x["priorite"] == "haute" and "rappel promis en retard" in x["priorite_libelle"],
-   f"11 h 15 : priorité haute sans autre fait nouveau, « {x['priorite_libelle']} »")
+ok(x["priorite"] == "courant" and x["priorite_libelle"].startswith("Vente annexe"),
+   f"11 h 15 : reste une vente annexe, « {x['priorite_libelle']} »")
 with db.proprio() as c:
-    n = c.execute("select count(*) n from decisions where demande_id = %s", (d4,)).fetchone()["n"]
-ok(n == 2, "la montée de priorité est une décision figée de plus")
+    L = suivi.liste(c, hid, DEC18.replace(hour=11, minute=15))
+ok(any(r["id"] == d4 for r in L["annexe"]) and not any(r["id"] == d4 for r in L["a_traiter"]),
+   "le spa est rangé dans « Ventes annexes », pas dans « À traiter »")
+ok(suivi.type_vente({"a_vendre": "hebergement", "prestation": "spa"}) == "vente"
+   and suivi.type_vente({"a_vendre": "rien"}) == "service"
+   and suivi.type_vente({"sejour_reserve": "oui", "prestation": "restaurant"}) == "annexe"
+   and suivi.type_vente({"objet": "reclamation"}) == "service",
+   "type de vente : « ce qui reste à vendre » d'abord, sinon déduit")
 
 # ------------------------------------------------------------------ 6. devis par e-mail : vérifier, puis « reste à faire »
 c5 = securite.empreinte_numero("0611000105")

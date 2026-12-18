@@ -1,0 +1,31 @@
+{% extends "hotel_base.html" %}
+{% block titre %}Numéros fréquents · {{ h.nom }}{% endblock %}
+{% block contenu %}
+<div class="entete"><div class="t"><h1>Numéros fréquents</h1>
+  <p class="question">Les numéros qui ont au moins {{ seuil }} appels sur {{ jours }} jours. Certains ne sont pas des clients : téléphones des chambres branchés par une passerelle, portable de l'équipe, taxi ou fournisseur, relais qui transfère de vrais clients sans leur numéro. Classez-les une fois : CallPlot n'en fera plus de fiches et ne les comptera plus comme « clients qui rappellent ».</p></div>
+  <a class="btn2 petit" href="/h/{{ h.id }}/demandes">← Demandes à suivre</a></div>
+{% if info %}<div class="alerte ok">{{ info }}</div>{% endif %}
+<details class="dem-bloc"><summary><strong>Que change chaque catégorie ?</strong></summary>
+  <ul>{% for k, v in categories.items() %}<li><strong>{{ v }}</strong> : {{ explications[k] }}</li>{% endfor %}</ul></details>
+{% if not liste %}<div class="dem-bloc"><p class="discret">Aucun numéro n'atteint {{ seuil }} appels sur {{ jours }} jours.</p></div>{% endif %}
+<div class="numeros-liste">
+{% for r in liste %}
+  <section class="dem-bloc numero-freq{{ ' suspect' if r.suspect }}">
+    <div class="ligne-badges"><strong class="numero-code">#{{ r.code }}</strong>
+      {% if r.categorie %}<span class="badge {{ 'ok' if r.categorie == 'client' else 'neutre' }}">{{ categories[r.categorie] }}</span>
+      {% elif r.suspect %}<span class="badge att">Ne ressemble pas à un client</span>{% else %}<span class="badge neutre">Non classé</span>{% endif %}</div>
+    <div class="fiche-chiffres">
+      <div><b>{{ r.n }}</b>appels</div><div><b>{{ r.jours }}</b>jours différents</div>
+      <div><b>{{ r.entrants }} / {{ r.sortants }}</b>entrants / sortants</div>
+      <div><b>{{ r.lignes }}</b>ligne{{ 's' if r.lignes > 1 }} de l'hôtel appelée{{ 's' if r.lignes > 1 }}</div>
+      <div><b>{{ r.nuit }}</b>le soir et la nuit</div>
+      <div><b>{{ r.premier.strftime('%d/%m') }} → {{ r.dernier.strftime('%d/%m') }}</b>période</div></div>
+    {% if r.raisons %}<p class="discret">Pourquoi il est signalé : {{ r.raisons|join(', ') }}.</p>{% endif %}
+    {% if r.exemples %}<ul class="numero-exemples">{% for x in r.exemples %}<li>{{ x }}</li>{% endfor %}</ul>{% endif %}
+    <form method="post" action="/h/{{ h.id }}/numeros-frequents" class="ligne"><input type="hidden" name="code" value="{{ r.code }}">
+      <span class="discret">C'est :</span>
+      {% for k, v in categories.items() %}<button class="{{ 'btn' if r.categorie == k else 'btn2' }} petit" name="categorie" value="{{ k }}"{% if r.categorie == k %} aria-pressed="true"{% endif %}>{{ v }}</button>{% endfor %}</form>
+  </section>
+{% endfor %}
+</div>
+{% endblock %}

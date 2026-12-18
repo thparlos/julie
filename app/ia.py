@@ -34,6 +34,7 @@ QUI = ["hotel", "client", "tiers"]
 QUOI = ["rappeler", "envoyer_devis", "envoyer_information", "verifier_disponibilite", "transmettre", "autre"]
 CANAUX = ["telephone", "email", "sms"]
 UNITES = ["total", "par_nuit", "par_chambre_nuit", "par_personne"]
+A_VENDRE = ["hebergement", "seminaire", "groupe", "evenement", "restaurant", "spa", "autre", "rien"]
 MAX_DEMANDES = 5
 
 LANGUES = {
@@ -82,10 +83,14 @@ _CODE = re.compile(r"\b(?=[A-Z0-9-]*\d)(?=[A-Z0-9-]*[A-Z])[A-Z0-9-]{6,}\b")
 _URL = re.compile(r"https?://\S+")
 
 
+_CHAMBRE = re.compile(r"\b(chambres?|room|suite)\s*(?:n[°o]\.?|num[ée]ro)?\s*\d{1,4}\b", re.I)
+
+
 def anonymiser(texte: str) -> str:
     """Filet de sécurité après le modèle : e-mails, adresses web, numéros (téléphone, carte, chambre,
     réservation) et codes alphanumériques sont masqués. Les années et les petits nombres restent."""
     t = _EMAIL.sub("[masqué]", texte or "")
+    t = _CHAMBRE.sub(lambda m: m.group(1) + " [masqué]", t)
     t = _URL.sub("[masqué]", t)
 
     def chiffres(m):
@@ -163,7 +168,7 @@ SCHEMA = {
     "type": "object",
     "additionalProperties": False,
     "required": ["resume", "issue", "ressenti", "a_rappeler", "suivi", "suivi_service", "contexte", "langue", "langues",
-                 "sujets"],
+                 "sujets", "chambre"],
     "properties": {
         "resume": {"type": "string", "description": "2 ou 3 phrases, anonymisées"},
         "issue": {"type": "string", "enum": ISSUES},
@@ -174,6 +179,7 @@ SCHEMA = {
         "contexte": {"type": ["string", "null"],
                      "description": "lien avec les appels précédents du même client, une phrase, anonymisée"},
         "langue": {"type": "string", "description": "langue principale du client, code ISO 639-1"},
+        "chambre": {"type": ["string", "null"], "description": "numéro de chambre cité, appel d'une chambre seulement"},
         "langues": {"type": "array", "items": {"type": "string"}, "description": "toutes les langues parlées, codes ISO"},
         "sujets": {"type": "array", "items": {
             "type": "object", "additionalProperties": False,
@@ -189,7 +195,8 @@ SCHEMA = {
             "type": "object", "additionalProperties": False,
             "required": ["lien", "lien_demande_id", "lien_raison", "objet", "prestation", "service", "date_arrivee",
                          "date_depart", "chambres", "nuits", "participants", "montant_annonce", "montant_unite",
-                         "reference", "conclusion", "client_relance", "actions", "justification", "etape"],
+                         "reference", "conclusion", "client_relance", "actions", "justification", "etape",
+                         "sejour_reserve", "a_vendre"],
             "properties": {
                 "lien": {"type": "string", "enum": LIENS},
                 "lien_demande_id": {"type": ["integer", "null"], "description": "id pris dans demandes_precedentes si suite_de"},
@@ -221,6 +228,10 @@ SCHEMA = {
                     }}},
                 "justification": {"type": "string", "description": "reformulation fidèle et anonymisée, 200 caractères"},
                 "etape": {"type": ["integer", "null"]},
+                "sejour_reserve": {"type": ["string", "null"], "enum": ["oui", "non", None],
+                                   "description": "le client a-t-il déjà une réservation d'hébergement pour ce séjour"},
+                "a_vendre": {"type": ["string", "null"], "enum": [*A_VENDRE, None],
+                             "description": "ce que l'organisation peut encore vendre grâce à cette demande"},
             }}},
     },
 }
@@ -256,9 +267,14 @@ Tu produis un objet JSON :
   d'autres appels (« Horaires du restaurant », pas « Le client veut savoir si le restaurant ouvre lundi ») ;
   le service qui a traité la question d'après le parcours (null si inconnu) ; une reformulation
   courte et anonymisée de la question ; repondu = true si le client a obtenu une réponse.
-- demandes : chaque besoin identifiable du client (au plus 5), même si l'appel s'est bien passé : une
-  réservation, une modification, une annulation, un devis, une information, une réclamation. Un appel peut en
-  contenir plusieurs ; [] pour un échange interne ou une conversation sans besoin. Pour chacune, des faits
+- chambre : seulement si « appel.type » vaut « chambre » (un client déjà à l'hôtel appelle depuis sa chambre) et
+  que le numéro de sa chambre est dit : ce numéro, tel quel. null dans tous les autres cas. Il n'apparaît jamais
+  dans les autres champs.
+- demandes : les besoins du client (au plus 5), même si l'appel s'est bien passé : une réservation, une
+  modification, une annulation, un devis, une information, une réclamation. Une seule demande par séjour :
+  les questions sur un même séjour (navette, petit déjeuner, spa, restaurant pendant ce séjour) forment UNE
+  demande, sauf si le client veut acheter quelque chose de distinct (un séminaire, un événement, un autre
+  séjour). [] pour un échange interne, un appel d'une chambre, ou une conversation sans besoin. Pour chacune, des faits
   simples, et null pour tout ce qui n'a pas été dit (ne devine jamais) :
   - objet ; prestation (hebergement, seminaire, groupe, evenement, restaurant, spa, autre) ; service concerné.
   - date_arrivee, date_depart (AAAA-MM-JJ, calculées à partir de « appel.date » quand le client dit « samedi »
@@ -281,10 +297,18 @@ Tu produis un objet JSON :
     exemple « c'est réservé » sans précision alors que plusieurs demandes sont possibles.
   - justification : une phrase fidèle à ce qui a été dit, anonymisée (au plus 200 caractères).
   - etape : l'étape du parcours où la demande a été exprimée, si on le sait.
+  - sejour_reserve : « oui » si le client dit avoir déjà réservé son hébergement pour ce séjour (il appelle
+    pour une question sur sa réservation, il est déjà client), « non » s'il cherche à réserver ou se renseigne
+    avant de réserver, null si on ne peut pas le savoir.
+  - a_vendre : ce que l'organisation peut encore vendre grâce à cette demande : hebergement (une réservation de
+    chambres pas encore faite), seminaire, groupe, evenement, restaurant, spa, autre ; « rien » si c'est une
+    question pratique, une réclamation ou un service sans vente possible. Un client déjà réservé qui veut un
+    soin ou une table : spa ou restaurant, jamais hebergement.
 
 Anonymisation obligatoire, dans resume, reformulation, suivi, contexte, justification, lien_raison et
 echeance_texte : n'écris jamais de nom de personne, de
-numéro de téléphone, d'e-mail, d'adresse postale, de numéro de chambre, de réservation, de carte
+numéro de téléphone, d'e-mail, d'adresse postale, de numéro de chambre (seul le champ « chambre » le porte), de
+réservation, de carte
 bancaire, de dossier ou de document. Écris « le client », « la cliente », « un membre du personnel », « une
 réservation ». Les dates, horaires, prix et nombres de nuits ou de personnes sont autorisés.
 
@@ -386,7 +410,8 @@ def valider_demandes(brut, candidats: set[int] = frozenset()) -> list[dict]:
             "montant_annonce": montant, "montant_unite": _parmi(d.get("montant_unite"), UNITES) if montant else None,
             "reference": reference if 4 <= len(reference) <= 40 else None,   # gardé en mémoire, puis haché (audio.py)
             "conclusion": conclusion, "client_relance": d.get("client_relance") is True, "actions": actions,
-            "justification": justification, "etape": _entier(d.get("etape"), 100)})
+            "justification": justification, "etape": _entier(d.get("etape"), 100),
+            "sejour_reserve": _parmi(d.get("sejour_reserve"), ("oui", "non")), "a_vendre": _parmi(d.get("a_vendre"), A_VENDRE)})
     return res
 
 
@@ -427,6 +452,7 @@ def valider(brut: dict, transcription_langue: str | None = None, candidats: set[
     return {"resume": resume, "issue": issue, "ressenti": ressenti, "a_rappeler": a_rappeler,
             "suivi": suivi if a_rappeler else None, "suivi_service": suivi_service if a_rappeler else None,
             "contexte": contexte, "langue": langue, "langues": langues, "sujets": sujets,
+            "chambre": (re.sub(r"[^0-9A-Za-z-]", "", str(brut.get("chambre") or ""))[:8] or None),
             "demandes": valider_demandes(brut.get("demandes"), candidats)}
 
 

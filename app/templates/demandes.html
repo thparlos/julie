@@ -18,16 +18,25 @@
 {% block contenu %}
 <div class="entete"><div class="t"><h1>Demandes à suivre</h1>
   <p class="question">Les demandes de vos clients qui attendent encore quelque chose de l'hôtel, repérées dans les conversations et le parcours des appels. Chaque fiche dit pourquoi elle est là, et ce qu'il faut corriger si elle se trompe.</p></div>
-  <a class="btn2 petit" href="/h/{{ h.id }}/suivi-demandes">Suivi de la qualité</a></div>
+  <div class="ligne"><a class="btn2 petit" href="/h/{{ h.id }}/numeros-frequents">Numéros fréquents</a>
+  <a class="btn2 petit" href="/h/{{ h.id }}/suivi-demandes">Suivi de la qualité</a></div></div>
+{% if a_classer %}<div class="alerte att"><span><strong>{{ a_classer }} numéro{{ 's' if a_classer > 1 }} fréquent{{ 's' if a_classer > 1 }} ne ressemble{{ 'nt' if a_classer > 1 }} pas à un client</strong> (téléphones des chambres, équipe, fournisseur…). <a href="/h/{{ h.id }}/numeros-frequents">Les classer</a> évite de fausses fiches.</span></div>{% endif %}
 {% if info %}<div class="alerte ok">{{ info }}</div>{% endif %}
 
 <div class="dem-ecran">
 <nav class="dem-liste" aria-label="Liste des demandes">
   <h2 id="a-traiter">À traiter <span class="discret">({{ listes.a_traiter|length }})</span></h2>
+  <p class="discret">Réservations d'hébergement, séminaires et groupes encore à concrétiser.</p>
   {% for r in listes.a_traiter %}{{ ligne(r) }}{% else %}<p class="discret">Rien à traiter pour l'instant. Une journée sans fiche est un résultat normal.</p>{% endfor %}
   <h2 id="a-verifier">À vérifier <span class="discret">({{ listes.a_verifier|length }})</span></h2>
   <p class="discret">CallPlot ne peut pas trancher seul : un e-mail qu'il ne voit pas, un appel qui peut concerner plusieurs demandes, un échange dont le contenu manque. Une réponse en un clic suffit.</p>
   {% for r in listes.a_verifier %}{{ ligne(r) }}{% else %}<p class="discret">Aucune question en attente.</p>{% endfor %}
+  <details id="annexes"{% if f and f.d.id in listes.annexe|map(attribute='id')|list %} open{% endif %}><summary><strong>Ventes annexes</strong> <span class="discret">({{ listes.annexe|length }})</span></summary>
+    <p class="discret">Spa, restaurant… souvent pour un client qui a déjà réservé. Secondaire face à une réservation d'hébergement.</p>
+    {% for r in listes.annexe %}{{ ligne(r) }}{% endfor %}</details>
+  <details id="service"{% if f and f.d.id in listes.service|map(attribute='id')|list %} open{% endif %}><summary><strong>Suivi de service</strong> <span class="discret">({{ listes.service|length }})</span></summary>
+    <p class="discret">Rien à vendre : une information promise, une question pratique, une réclamation.</p>
+    {% for r in listes.service %}{{ ligne(r) }}{% endfor %}</details>
   <details{% if f and f.etat == 'en_attente_client' %} open{% endif %}><summary><strong>En attente du client</strong> <span class="discret">({{ listes.en_attente_client|length }})</span></summary>
     <p class="discret">L'hôtel a fait ce qu'il avait promis, ou c'est au client d'agir. Ces demandes reviennent dans la liste si rien ne se passe pendant 30 jours.</p>
     {% for r in listes.en_attente_client %}{{ ligne(r) }}{% endfor %}</details>

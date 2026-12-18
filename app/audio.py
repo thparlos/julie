@@ -99,6 +99,19 @@ GENRE_IA = {"menu": "menu vocal (voix automatique, personne ne parle)", "file": 
             "poste": "téléphone"}
 
 
+# Numéros classés par l'équipe (table correspondants) : ce que le modèle doit savoir de l'appelant.
+APPELANTS_CLASSES = {
+    "chambres": {"type": "chambre", "appelant": "un client déjà à l'hôtel appelle depuis le téléphone de sa chambre",
+                 "note": "client sur place : pas de demande commerciale, demandes = []"},
+    "equipe": {"appelant": "un membre de l'équipe de l'organisation, depuis un téléphone extérieur",
+               "note": "échange entre collègues, aucun client au téléphone, demandes = []"},
+    "partenaire": {"appelant": "un partenaire ou fournisseur de l'organisation (taxi, prestataire…)",
+                   "note": "pas un client, demandes = []"},
+    "relais": {"appelant": "un client transféré par un relais : son vrai numéro n'est pas connu",
+               "note": "les appels précédents de ce numéro sont ceux d'autres clients"},
+}
+
+
 def _contexte(c, appel_id, hotel_id):
     """Ce que le modèle sait de l'appel en plus de la transcription : le parcours (avec le rôle de chaque étape),
     qui appelle (un client ou un poste de l'organisation), le catalogue de sujets et les appels précédents."""
@@ -113,7 +126,7 @@ def _contexte(c, appel_id, hotel_id):
                 for e in etapes]
     catalogue = c.execute("select id, code, libelle from sujets_catalogue where hotel_id = %s "
                           "order by (statut = 'valide') desc, id limit 120", (hotel_id,)).fetchall()
-    a = c.execute("select type, debut from appels where id = %s", (appel_id,)).fetchone()
+    a = c.execute("select type, debut, categorie from appels where id = %s", (appel_id,)).fetchone()
     depuis = etapes[0]["de"] if etapes else None
     poste = (noms.get(depuis) or {}).get("nom") or (f"Poste {depuis}" if depuis and depuis != "externe" else None)
     if a and a["type"] == "Internal":
@@ -123,6 +136,8 @@ def _contexte(c, appel_id, hotel_id):
         appel = {"type": "sortant", "appelant": f"l'organisation ({poste or 'un poste'}) appelle un client"}
     else:
         appel = {"type": "entrant", "appelant": "client ou correspondant extérieur"}
+    if a and a["categorie"] in APPELANTS_CLASSES:
+        appel = {**appel, **APPELANTS_CLASSES[a["categorie"]]}
     if a and a["debut"]:          # pour situer « samedi », « mercredi prochain »… (heure locale du standard)
         appel["date"] = f"{a['debut']:%Y-%m-%d %H:%M} ({JOURS_SEMAINE[a['debut'].weekday()]})"
     return parcours, catalogue, precedents(c, appel_id), appel, demandes_precedentes(c, appel_id)
@@ -141,6 +156,7 @@ def precedents(c, appel_id) -> list[dict]:
                           and p.id <> a.id and p.debut < a.debut and p.debut >= a.debut - interval '{LIEN_JOURS} days'
                         left join syntheses y on y.appel_id = p.id
                         where a.id = %s and a.origine_empreinte is not null and p.type <> 'Internal'
+                          and a.categorie is null and p.categorie is null
                         order by p.debut desc limit 5""", (appel_id,)).fetchall()
     return [{"date": r["debut"].strftime("%d/%m/%Y %H:%M"),
              "sens": {"Outbound": "l'organisation a appelé le client"}.get(r["type"], "le client a appelé"),
@@ -164,6 +180,7 @@ def demandes_precedentes(c, appel_id) -> list[dict]:
                           and not p.renvoye and p.type <> 'Internal'
                         join demandes_extraites d on d.appel_id = p.id and d.schema_version = %s
                         where a.id = %s and a.origine_empreinte is not null and not a.renvoye and a.type <> 'Internal'
+                          and a.categorie is null and p.categorie is null
                         order by p.debut desc, d.rang limit 10""", (ia.SCHEMA_DEMANDES, appel_id)).fetchall()
     jour = lambda d: d.isoformat() if d else None
     return [{"id": r["id"], "appel_du": r["debut"].strftime("%Y-%m-%d %H:%M"), "objet": r["objet"],
@@ -187,14 +204,16 @@ def enregistrer_demandes(c, t: dict, s: dict):
         did = c.execute("""insert into demandes_extraites (appel_id, hotel_id, schema_version, rang, lien_type, lien_demande_id,
                                lien_raison, objet, prestation, service, date_arrivee, date_depart, chambres, nuits,
                                participants, montant_annonce, montant_unite, reference_empreinte, conclusion,
-                               client_relance, justification, etape)
-                           values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                               client_relance, justification, etape, sejour_reserve, a_vendre)
+                           values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
+                                   %s, %s)
                            returning id""",
                         (t["appel_id"], t["hotel_id"], ia.SCHEMA_DEMANDES, rang, d["lien"], d["lien_demande_id"],
                          d["lien_raison"], d["objet"], d["prestation"], d["service"], d["date_arrivee"], d["date_depart"],
                          d["chambres"], d["nuits"], d["participants"], d["montant_annonce"], d["montant_unite"],
                          securite.empreinte_reference(t["hotel_id"], d.get("reference")), d["conclusion"],
-                         d["client_relance"], d["justification"], d["etape"])).fetchone()["id"]
+                         d["client_relance"], d["justification"], d["etape"], d.get("sejour_reserve"),
+                         d.get("a_vendre"))).fetchone()["id"]
         for x in d["actions"]:
             c.execute("""insert into actions_extraites (demande_extraite_id, qui, quoi, canal, echeance, echeance_heure,
                                                        echeance_texte, service)
@@ -224,6 +243,12 @@ def enregistrer(c, t: dict, s: dict):
               (t["appel_id"], t["hotel_id"], s["langue"], s["langues"], s["resume"], s["issue"], s.get("ressenti"),
                s.get("a_rappeler"), s.get("suivi"), s.get("suivi_service"), s.get("contexte"),
                f"{config.IA_TRANSCRIPTION_MODELE} + {config.IA_SYNTHESE_MODELE}"[:120]))
+    # Numéro de chambre : seulement pour un appel des chambres, gardé 30 jours (effacé par purger()).
+    cat = c.execute("select categorie from appels where id = %s", (t["appel_id"],)).fetchone()
+    c.execute("update syntheses set chambre = %s, chambre_expire_le = case when %s::text is null then null "
+              "else now() + make_interval(days => %s) end where appel_id = %s",
+              (s.get("chambre") if cat and cat["categorie"] == "chambres" else None,
+               s.get("chambre") if cat and cat["categorie"] == "chambres" else None, JOURS_NUMERO, t["appel_id"]))
     # Réglage « à rappeler » : numéro gardé le temps de la synthèse, 30 jours s'il faut rappeler, effacé sinon.
     # Réglage « tous » : déjà gardé 30 jours, rien à changer.
     mode = c.execute("select numeros_mode from hotels where id = %s", (t["hotel_id"],)).fetchone()
@@ -423,6 +448,7 @@ def purger() -> int:
                   "and (n.expire_le < now() or h.numeros_mode = 'aucun')")
         c.execute("delete from numeros_etapes n using hotels h where h.id = n.hotel_id "
                   "and (n.expire_le < now() or h.numeros_mode = 'aucun')")
+        c.execute("update syntheses set chambre = null, chambre_expire_le = null where chambre_expire_le < now()")
     if expires:
         log.warning("%s appel(s) non analysé(s) à temps : audio supprimé du tampon.", expires)
     return expires
@@ -518,18 +544,31 @@ def analyser_tampon(res: dict):
     global _plafond_signale
     with db.proprio() as c:
         attente = c.execute(
-            """select t.id, t.appel_id, t.hotel_id, t.essais, a.uid
+            """select t.id, t.appel_id, t.hotel_id, t.essais, a.uid,
+                      -- un appel précédent du même numéro (2 jours) pas encore analysé : on l'attend, 6 h au plus,
+                      -- pour que la réflexion sur cet appel s'appuie sur celle du précédent
+                      (select min(pt.id) from appels p join traitements_audio pt on pt.appel_id = p.id
+                        where a.origine_empreinte is not null and a.categorie is null and p.hotel_id = a.hotel_id
+                          and p.origine_empreinte = a.origine_empreinte and p.debut < a.debut
+                          and p.debut >= a.debut - interval '2 days'
+                          and (pt.statut in ('attendu', 'recupere', 'en_cours') or (pt.statut = 'erreur' and pt.essais < %s)))
+                        attend,
+                      coalesce(t.recupere_le, t.maj_le) > now() - interval '6 hours' peut_attendre
                from traitements_audio t join appels a on a.id = t.appel_id join hotels h on h.id = t.hotel_id
                where h.transcription and (t.statut = 'recupere'
                      or (t.statut = 'erreur' and t.essais < %s and t.maj_le < now() - interval '15 minutes'
                          and exists (select 1 from tampon_audio b where b.traitement_id = t.id)))
-               order by a.uid desc limit %s""", (ESSAIS, config.IA_PAR_TOUR)).fetchall()
+               order by a.uid desc limit %s""", (ESSAIS, ESSAIS, config.IA_PAR_TOUR)).fetchall()
     if not attente:
         return
     with httpx.Client(timeout=300, transport=_transport) as http:
         # les plus récents sont choisis d'abord, mais traités du plus ancien au plus récent : la synthèse d'un
         # appel peut ainsi s'appuyer sur celles des appels précédents du même client
+        vus = set()
         for t in sorted(attente, key=lambda t: t["uid"]):
+            if t["attend"] and t["attend"] not in vus and t["peut_attendre"]:
+                continue                       # l'appel précédent du même numéro d'abord
+            vus.add(t["id"])
             if minutes_du_jour() >= config.IA_MAX_MINUTES_JOUR:
                 if _plafond_signale != date.today().isoformat():
                     log.warning("Plafond de %s minutes d'audio atteint aujourd'hui : analyse suspendue jusqu'à minuit "

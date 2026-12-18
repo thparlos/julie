@@ -27,6 +27,7 @@ import abonnement
 import alertes
 import assistant
 import audio
+import correspondants
 import collecte
 import comptes_rendus as cr
 import demandes_email
@@ -1169,7 +1170,9 @@ def _ecran_demandes(request: Request, hid: str, did: int | None, info: str):
         fiche_client = indicateurs.fil_client(moi["id"], hid, f["d"]["appel_origine_id"])
         if fiche_client and not numero:      # le numéro ne s'affiche que sur une fiche ouverte exprès
             fiche_client["numero"] = fiche_client["numero_a_rappeler"] = None
-    return page(request, "demandes.html", moi=moi, **ctx, menu="demandes", info=info, listes=listes,
+    with db.proprio() as c:
+        a_classer = correspondants.a_classer(c, hid, suivi.maintenant_local(c, hid))
+    return page(request, "demandes.html", moi=moi, **ctx, menu="demandes", info=info, listes=listes, a_classer=a_classer,
                 etats=suivi.ETATS, f=f, numero=numero, fil=fil, contact=contact, choisie=did,
                 fiche_client=fiche_client, notes=notes if f else [],
                 issues=suivi.ISSUES, corrections=suivi.CORRECTIONS, suites=suivi.SUITES, priorites=suivi.PRIORITES)
@@ -1221,6 +1224,35 @@ async def repondre_demande(request: Request, hid: str, did: int):
             raise HTTPException(400, "Réponse inconnue.")
         suivi.recalculer(c, did, suivi.maintenant_local(c, hid))
     raise Redirection(f"/h/{hid}/demandes/{did}?info=" + quote(info))
+
+
+@app.get("/h/{hid}/numeros-frequents", response_class=HTMLResponse)
+def numeros_frequents(request: Request, hid: str, info: str = ""):
+    """Les numéros qui appellent ou que l'hôtel appelle le plus : l'équipe dit lesquels ne sont pas des clients."""
+    moi, ctx = pilotage(request, hid)
+    with db.proprio() as c:
+        liste = correspondants.frequents(c, hid, suivi.maintenant_local(c, hid))
+    return page(request, "numeros_frequents.html", moi=moi, **ctx, menu="demandes", info=info, liste=liste,
+                categories=correspondants.CATEGORIES, explications=correspondants.EXPLICATIONS,
+                jours=correspondants.JOURS, seuil=correspondants.SEUIL_APPELS)
+
+
+@app.post("/h/{hid}/numeros-frequents")
+async def classer_numero(request: Request, hid: str):
+    moi, ctx = pilotage(request, hid)
+    f = await formulaire(request)
+    code, categorie = str(f.get("code") or ""), str(f.get("categorie") or "")
+    if categorie not in correspondants.CATEGORIES:
+        raise HTTPException(400, "Catégorie inconnue.")
+    with db.proprio() as c:
+        # seul un numéro de la liste peut être classé : le code court suffit à le retrouver
+        cible = next((r for r in correspondants.frequents(c, hid, suivi.maintenant_local(c, hid)) if r["code"] == code), None)
+        if not cible:
+            raise HTTPException(404, "Numéro introuvable dans la liste.")
+        r = correspondants.classer(c, hid, cible["empreinte"], categorie, moi["id"])
+    texte = f"#{code} classé « {correspondants.CATEGORIES[categorie]} » : {r['appels']} appel(s) mis à jour"
+    texte += f", {r['fiches_closes']} fiche(s) close(s)." if r["fiches_closes"] else "."
+    raise Redirection(f"/h/{hid}/numeros-frequents?info=" + quote(texte))
 
 
 @app.post("/h/{hid}/demandes/{did}/note")
