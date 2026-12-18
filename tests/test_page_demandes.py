@@ -168,7 +168,11 @@ with TestClient(main.app):
     with db.proprio() as c:
         act = c.execute("select id from actions where demande_id = %s", (dB,)).fetchone()["id"]
     r = cons.post(f"/h/{hid}/demandes/{dB}/repondre", data={"choix": "pas_encore", "action_id": act}, follow_redirects=False)
-    ok(r.status_code in (302, 303) and etat(dB)["regle"] == "R3", "« Pas encore » : la fiche reste à vérifier")
+    ok(r.status_code in (302, 303) and etat(dB)["regle"] == "R8" and etat(dB)["etat"] == "a_traiter",
+       "« Pas encore » : l'équipe confirme que l'envoi reste à faire, la fiche passe à traiter (R8)")
+    with db.proprio() as c:
+        p = c.execute("select priorite from decisions where demande_id = %s order by id desc limit 1", (dB,)).fetchone()
+    ok(p["priorite"] in ("haute", "suivre"), f"priorité figée avec la décision ({p['priorite']})")
     cons.post(f"/h/{hid}/demandes/{dB}/repondre", data={"choix": "fait", "action_id": act})
     ok(etat(dB)["etat"] == "en_attente_client", "« Oui, envoyé » : en attente du client, état recalculé tout de suite")
     ok(cons.post(f"/h/{hid}/demandes/{dB}/repondre", data={"choix": "fait", "action_id": 999999}).status_code == 400,
