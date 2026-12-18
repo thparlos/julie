@@ -44,6 +44,7 @@ import indicateurs
 import notifications as notif
 import securite
 import stats
+import suivi
 import telephones as tel
 import yeastar
 
@@ -1129,6 +1130,82 @@ def rapports(request: Request, hid: str, vue: str = "analyse", q: str = "", info
             donnees["filtre"] = {"genre": genre, "du": du, "au": au}
     return page(request, "rapports.html", moi=moi, **ctx, vue=vue, q=q.strip()[:300], menu=vue, info=info,
                 erreur=erreur, **donnees)
+
+
+# ----------------------------------------------------------------- demandes à suivre
+@app.get("/h/{hid}/demandes", response_class=HTMLResponse)
+def page_demandes(request: Request, hid: str, info: str = ""):
+    """Demandes à suivre : « à traiter » puis « à vérifier ». Une journée sans fiche est un résultat normal."""
+    moi, ctx = pilotage(request, hid)
+    with db.proprio() as c:
+        listes = suivi.liste(c, hid)
+    return page(request, "demandes.html", moi=moi, **ctx, menu="demandes", info=info, listes=listes, etats=suivi.ETATS)
+
+
+@app.get("/h/{hid}/demandes/{did}", response_class=HTMLResponse)
+def fiche_demande(request: Request, hid: str, did: int, info: str = ""):
+    moi, ctx = pilotage(request, hid)
+    with db.proprio() as c:
+        f = suivi.fiche(c, hid, did)
+        if not f:
+            raise HTTPException(404, "Demande introuvable.")
+        numero = suivi.numero_a_rappeler(c, did) if f["ouverte"] else None
+    return page(request, "demande.html", moi=moi, **ctx, menu="demandes", info=info, f=f, numero=numero,
+                issues=suivi.ISSUES, corrections=suivi.CORRECTIONS, suites=suivi.SUITES)
+
+
+@app.post("/h/{hid}/demandes/{did}/repondre")
+async def repondre_demande(request: Request, hid: str, did: int):
+    """Réponse de l'équipe à la question de la fiche ; l'état est recalculé tout de suite."""
+    moi, ctx = pilotage(request, hid)
+    f = await formulaire(request)
+    choix = str(f.get("choix") or "")
+    info = "Réponse enregistrée."
+    with db.proprio() as c:
+        if not c.execute("select 1 from demandes where id = %s and hotel_id = %s", (did, hid)).fetchone():
+            raise HTTPException(404, "Demande introuvable.")
+        if choix in ("lien_oui", "lien_non"):
+            appel = int(f.get("appel_id") or 0)
+            if not c.execute("select 1 from demande_appels where demande_id = %s and appel_id = %s", (did, appel)).fetchone():
+                raise HTTPException(400, "Appel inconnu pour cette demande.")
+            suivi.trancher_lien(c, did, appel, choix == "lien_oui", moi["id"])
+        elif choix == "fait":
+            action = int(f.get("action_id") or 0)
+            if not c.execute("select 1 from actions where id = %s and demande_id = %s", (action, did)).fetchone():
+                raise HTTPException(400, "Action inconnue pour cette demande.")
+            suivi.declarer_action_faite(c, did, action, moi["id"])
+        elif choix in suivi.ISSUES:
+            montant = str(f.get("montant") or "").replace(",", ".").replace(" ", "").strip()
+            suivi.corriger(c, did, choix, moi["id"],
+                           montant=float(montant) if re.fullmatch(r"\d{1,9}(\.\d{1,2})?", montant) else None)
+        elif choix == "pas_encore":
+            info = "D'accord : la fiche reste dans la liste."
+        else:
+            raise HTTPException(400, "Réponse inconnue.")
+        suivi.recalculer(c, did, suivi.maintenant_local(c, hid))
+    raise Redirection(f"/h/{hid}/demandes/{did}?info=" + quote(info))
+
+
+@app.post("/h/{hid}/demandes/{did}/retour")
+async def retour_demande(request: Request, hid: str, did: int):
+    """Deux réponses indépendantes : la fiche était-elle pertinente à ce moment-là, et quelle a été la suite."""
+    moi, ctx = pilotage(request, hid)
+    f = await formulaire(request)
+    pertinence = f.get("pertinence") if f.get("pertinence") in ("oui", "non", "impossible") else None
+    correction = f.get("correction") if f.get("correction") in suivi.CORRECTIONS else None
+    suite = f.get("suite") if f.get("suite") in suivi.SUITES else None
+    montant = str(f.get("montant") or "").replace(",", ".").replace(" ", "").strip()
+    with db.proprio() as c:
+        fi = suivi.fiche(c, hid, did)
+        if not fi:
+            raise HTTPException(404, "Demande introuvable.")
+        criteres = {x["critere"] for x in fi["criteres_source"]}
+        suivi.enregistrer_retour(c, fi["source"]["id"], moi["id"], pertinence=pertinence,
+                                 critere=f.get("critere") if f.get("critere") in criteres else None,
+                                 correction=correction if pertinence == "non" else None, suite=suite,
+                                 montant=float(montant) if re.fullmatch(r"\d{1,9}(\.\d{1,2})?", montant) else None,
+                                 commentaire=str(f.get("commentaire") or "").strip()[:500] or None)
+    raise Redirection(f"/h/{hid}/demandes/{did}?info=" + quote("Merci, votre retour est enregistré."))
 
 
 # ----------------------------------------------------------------- alertes
