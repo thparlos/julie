@@ -1,0 +1,46 @@
+{% extends "hotel_base.html" %}
+{% block titre %}Suivi de la qualité · Demandes à suivre · {{ h.nom }}{% endblock %}
+{% macro lien_fiche(f) %}<a href="/h/{{ h.id }}/demandes/{{ f.demande_id or f.id }}">{{ f.titre }}</a> <span class="discret">· {{ f.le }}</span>{% endmacro %}
+{% block contenu %}
+<p><a class="btn3 petit" href="/h/{{ h.id }}/demandes">← Demandes à suivre</a></p>
+<div class="entete"><div class="t"><h1>Suivi de la qualité</h1>
+  <p class="question">Des décomptes bruts, pas de pourcentage avant {{ seuil }} fiches jugées. Chaque chiffre ouvre la liste de ses cas, pour les relire un par un.</p></div>
+  <div class="puces">{% for j in (7, 30, 90) %}<a class="puce{{ ' on' if j == jours }}" href="?jours={{ j }}">{{ j }} jours</a>{% endfor %}</div></div>
+{% if info %}<div class="alerte ok">{{ info }}</div>{% endif %}
+
+<div class="carte"><details><summary><h2 class="dem-compte">1. Fiches proposées : {{ n.proposees.total }}</h2></summary>
+  {% for regle, fs in n.proposees.par_regle.items() %}<p><strong>{{ regle }}</strong> : {{ fs|length }}</p>
+    <ul>{% for f in fs %}<li>{{ lien_fiche(f) }}</li>{% endfor %}</ul>{% else %}<p class="discret">Aucune fiche sur la période. Une journée sans fiche est un résultat normal.</p>{% endfor %}
+</details></div>
+
+<div class="carte"><details><summary><h2 class="dem-compte">2. Fiches relues : {{ n.relues.total }}</h2></summary>
+  {% for k, libelle in (('oui', 'Pertinentes'), ('non', 'Non pertinentes'), ('impossible', 'Impossible à dire')) %}
+    <p><strong>{{ libelle }}</strong> : {{ n.relues.verdicts[k]|length }}{% if n.relues.pourcentages and n.relues.total %} ({{ (100 * n.relues.verdicts[k]|length / n.relues.total)|round|int }} %){% endif %}</p>
+    <ul>{% for f in n.relues.verdicts[k] %}<li>{{ lien_fiche(f) }} <span class="discret">({{ f.regle }})</span></li>{% endfor %}</ul>{% endfor %}
+</details></div>
+
+<div class="carte"><details><summary><h2 class="dem-compte">3. Erreurs par règle et par critère : {{ n.erreurs_total }}</h2></summary>
+  <p class="discret">Sur les fiches jugées non pertinentes : la ligne du tableau désignée comme fausse dit quoi corriger (extraction, lecture du parcours, ou rapprochement).</p>
+  {% for (regle, critere, correction), fs in n.erreurs %}<p><strong>{{ regle }}</strong> · {{ critere }} · {{ correction }} : {{ fs|length }}</p>
+    <ul>{% for f in fs %}<li>{{ lien_fiche(f) }}</li>{% endfor %}</ul>{% else %}<p class="discret">Aucune erreur signalée.</p>{% endfor %}
+</details></div>
+
+<div class="carte"><details{% if relire %} open{% endif %}><summary><h2 class="dem-compte">4. Demandes oubliées retrouvées en relisant : {{ n.oublis.oublis|length }} sur {{ n.oublis.relues }} appel(s) relu(s)</h2></summary>
+  <p class="discret">Chaque jour, {{ relire|length if relire else 'quelques' }} conversations de plus d'une minute qui n'ont ouvert aucune demande sont tirées au hasard. Lisez la synthèse : y avait-il une action à faire ? Chaque « oui » est un oubli compté.</p>
+  <div id="relire" class="dem-reponses">
+  {% for a in relire %}<form method="post" action="/h/{{ h.id }}/suivi-demandes/relecture" class="dem-ligne"><input type="hidden" name="appel_id" value="{{ a.id }}">
+    <div class="pousse"><strong>Appel du {{ a.le }}</strong><span>{{ a.resume }}</span></div>
+    <button class="btn2 petit" name="reponse" value="oui">Il y avait une action à faire</button>
+    <button class="btn2 petit" name="reponse" value="non">Rien à faire</button></form>
+  {% else %}<p class="discret">Rien à relire aujourd'hui.</p>{% endfor %}
+  </div>
+  {% if n.oublis.oublis %}<p><strong>Oublis trouvés</strong></p><ul>{% for r in n.oublis.oublis %}<li>Appel du {{ r.le }} <span class="discret">{{ r.resume }}</span></li>{% endfor %}</ul>{% endif %}
+</details></div>
+
+<div class="carte"><details><summary><h2 class="dem-compte">5. Réservations confirmées après rappel : {{ n.apres_rappel.nombre }}{% if n.apres_rappel.montant %}, {{ '{:,.0f}'.format(n.apres_rappel.montant).replace(',', ' ') }} € déclarés{% endif %}</h2></summary>
+  <p class="discret">Seulement si l'hôtel a parlé au client avant la confirmation. Montant tel que déclaré par l'équipe{% if n.apres_rappel.sans_montant %} ({{ n.apres_rappel.sans_montant }} sans montant){% endif %}. On dit « confirmée après rappel », pas « vente gagnée grâce au rappel ».</p>
+  <ul>{% for r in n.apres_rappel.liste %}<li>{{ lien_fiche(r) }}{% if r.montant %} · {{ r.montant }} €{% endif %}</li>{% endfor %}</ul>
+  <p><strong>Résolues sans rappel</strong> (comptées dans les réservations, pas ici) : {{ n.sans_rappel|length }}</p>
+  <ul>{% for r in n.sans_rappel %}<li>{{ lien_fiche(r) }}</li>{% endfor %}</ul>
+</details></div>
+{% endblock %}
