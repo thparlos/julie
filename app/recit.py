@@ -231,6 +231,9 @@ def fil(c, demande_id, maintenant: datetime | None = None) -> dict:
             "constat": constat, "maintenant": suivi.quand(maintenant)}
 
 
+VERBE_HOTEL_PRESENT = {"rappeler": "rappelle le client", "envoyer_devis": "envoie le devis",
+                       "envoyer_information": "envoie l'information", "verifier_disponibilite": "vérifie les disponibilités",
+                       "transmettre": "transmet la demande", "autre": "donne suite"}
 OBJET_VOULAIT = {"nouvelle_reservation": "voulait réserver", "modification": "voulait modifier sa réservation",
                  "annulation": "voulait annuler", "devis": "voulait un devis", "information": "voulait des informations",
                  "reclamation": "avait une réclamation", "indetermine": "avait une demande"}
@@ -290,7 +293,7 @@ def en_bref(d, actions, evs, L, faites, appels, dec, maintenant, c) -> tuple[lis
         email = [a for a in actions if a["qui"] == "hotel" and not faites.get(a["id"]) and a["canal"] in ("email", "sms")]
         if email:
             a = email[0]
-            attendu.append({"sens": "sortant", "texte": f"L'hôtel {VERBE_HOTEL.get(a['quoi'], 'donne suite')} "
+            attendu.append({"sens": "sortant", "texte": f"L'hôtel {VERBE_HOTEL_PRESENT.get(a['quoi'], 'donne suite')} "
                             f"{suivi.CANAL_TEXTE.get(a['canal'], '')}".strip(),
                             "etat": "invisible", "detail": "CallPlot ne voit pas les e-mails : à confirmer par l'équipe."})
         elif apres_h:
@@ -313,7 +316,8 @@ def en_bref(d, actions, evs, L, faites, appels, dec, maintenant, c) -> tuple[lis
         if all(x["etat"] == "pas_encore" for x in attendu):
             constat = f"Ni l'un ni l'autre ne s'est passé, plus aucun appel {_jours(jours)}."
         elif not any(x["etat"] == "fait" for x in attendu):
-            constat = f"Personne ne s'est encore parlé depuis, dernier appel {'aujourd’hui' if jours == 0 else _jours(jours)}."
+            constat = ("Aucun échange depuis le dernier appel, " + ("aujourd'hui." if jours == 0 else "hier." if jours == 1
+                                                                     else f"il y a {jours} jours."))
         if dec["etat_apres"] in ("a_traiter", "a_verifier"):
             action = (suivi.ACTION_SUGGEREE.get(dec["regle"]) or "").rstrip(".")
             if action:

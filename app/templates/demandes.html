@@ -160,10 +160,10 @@
     {% for x in contact.demandes %}<a class="dem-item prio-{{ x.priorite }}" href="/h/{{ h.id }}/demandes/{{ x.id }}"><strong>{{ x.titre }}</strong><span class="discret">{{ x.etat_txt }}{% if x.libelle %} · {{ x.libelle }}{% endif %}</span></a>{% endfor %}{% endif %}
 </aside>
 
-<div class="fenetre" id="fenetre-grand" hidden role="dialog" aria-modal="true" aria-label="Où en est cette demande, vue complète"><div class="panneau">
+<div class="dem-fenetre" id="fenetre-grand" hidden role="dialog" aria-modal="true" aria-label="Où en est cette demande, vue complète"><div class="panneau">
   <button type="button" class="btn2 petit ferme" data-fermer>Fermer ✕</button><h2>Où en est cette demande ?</h2>
   <p class="discret">{{ f.titre }}. Un clic sur un appel ouvre son parcours.</p><div class="corps"></div></div></div>
-<div class="fenetre fenetre-appel" id="fenetre-appel" hidden role="dialog" aria-modal="true" aria-label="Parcours de l'appel"><div class="panneau">
+<div class="dem-fenetre dem-fenetre-appel" id="fenetre-appel" hidden role="dialog" aria-modal="true" aria-label="Parcours de l'appel"><div class="panneau">
   <button type="button" class="btn2 petit ferme" data-fermer>Fermer ✕</button><div class="corps volet-detail"></div></div></div>
 <script src="/static/demandes.js?v={{ V }}"></script>
 {% else %}

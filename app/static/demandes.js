@@ -21,7 +21,7 @@
     } catch (e) { location.href = `/h/${hotel}/journal/appel/${id}`; }
   }
   document.addEventListener("click", (ev) => {
-    if (ev.target.closest("[data-fermer], [data-fermer-detail]") || ev.target.classList.contains("fenetre")) {
+    if (ev.target.closest("[data-fermer], [data-fermer-detail]") || ev.target.classList.contains("dem-fenetre")) {
       ev.preventDefault(); fermer(); return;
     }
     if (ev.target.closest("[data-agrandir]")) {
