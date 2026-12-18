@@ -164,7 +164,20 @@ with TestClient(main.app) as app:
             [dict(r) for r in c.execute("select * from sujets")], default=str)
         ok("tomorrow" not in brut and "Bonjour, je voudrais" not in brut, "aucune transcription brute en base")
 
-    # Appel sans enregistrement depuis plus de 6 h : passe en « absent »
+    # Appel ancien remis en file (relance de l'historique), introuvable sur le PBX : « absent » tout de suite
+    with db.proprio() as c:
+        debut_sans = c.execute("select debut from appels where uid = %s", (U["sans"],)).fetchone()["debut"]
+        c.execute("update appels set debut = debut - interval '3 days' where uid = %s", (U["sans"],))
+    res = audio.passage()
+    ok(res["absents"] == 1 and demandes["transcriptions"] == 4, "appel ancien remis en file sans enregistrement : absent aussitôt")
+
+    # Appel récent sans enregistrement depuis plus de 6 h : passe en « absent »
+    with db.proprio() as c:
+        c.execute("update appels set debut = %s where uid = %s", (debut_sans, U["sans"]))
+        c.execute("update traitements_audio set statut = 'attendu', erreur = null where appel_id = "
+                  "(select id from appels where uid = %s)", (U["sans"],))
+    res = audio.passage()
+    ok(res["absents"] == 0, "appel récent sans enregistrement : encore en attente")
     with db.proprio() as c:
         c.execute("update traitements_audio set cree_le = now() - interval '7 hours' where statut = 'attendu'")
     res = audio.passage()

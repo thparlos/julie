@@ -458,13 +458,14 @@ def recuperer(res: dict):
         return
     with db.proprio() as c:
         attente = c.execute(
-            """select t.id, t.appel_id, t.hotel_id, t.essais, t.cree_le < now() - make_interval(hours => %s) vieux,
+            """select t.id, t.appel_id, t.hotel_id, t.essais, (t.cree_le < now() - make_interval(hours => %s)
+                       or a.debut < (now() at time zone h.fuseau) - make_interval(hours => %s)) vieux,
                       t.cree_le < now() - interval '2 days' perime, a.uid, a.connexion_id
                from traitements_audio t join appels a on a.id = t.appel_id join hotels h on h.id = t.hotel_id
                where h.transcription and (t.statut = 'attendu'
                      or (t.statut = 'erreur' and t.essais < %s and t.maj_le < now() - interval '15 minutes'
                          and not exists (select 1 from tampon_audio b where b.traitement_id = t.id)))
-               order by a.uid desc limit %s""", (DELAI_ABSENT_H, ESSAIS, config.RECUP_PAR_TOUR)).fetchall()
+               order by a.uid desc limit %s""", (DELAI_ABSENT_H, DELAI_ABSENT_H, ESSAIS, config.RECUP_PAR_TOUR)).fetchall()
     if not attente:
         return
     par_cx: dict[int, list[dict]] = {}
