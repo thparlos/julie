@@ -12,6 +12,7 @@ echo "== Copie du code"
 rsync -a --delete --exclude '__pycache__' "$ICI/app/" /opt/julie/app/ 2>/dev/null || { rm -rf /opt/julie/app; cp -r "$ICI/app" /opt/julie/app; }
 mkdir -p /opt/julie/db && cp "$ICI"/db/*.sql /opt/julie/db/
 cp "$ICI"/serveur/tester-email.sh /opt/julie/tester-email.sh
+cp "$ICI"/serveur/relancer-historique.sh /opt/julie/relancer-historique.sh
 chown -R root:julie /opt/julie/app && chmod -R g+rX,o-rwx /opt/julie/app
 echo "== Environnement Python"
 [ -d /opt/julie/venv ] || python3 -m venv /opt/julie/venv
