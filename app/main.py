@@ -1136,24 +1136,34 @@ def rapports(request: Request, hid: str, vue: str = "analyse", q: str = "", info
 # ----------------------------------------------------------------- demandes à suivre
 @app.get("/h/{hid}/demandes", response_class=HTMLResponse)
 def page_demandes(request: Request, hid: str, info: str = ""):
-    """Demandes à suivre : « à traiter » puis « à vérifier ». Une journée sans fiche est un résultat normal."""
-    moi, ctx = pilotage(request, hid)
-    with db.proprio() as c:
-        listes = suivi.liste(c, hid)
-    return page(request, "demandes.html", moi=moi, **ctx, menu="demandes", info=info, listes=listes, etats=suivi.ETATS)
+    """Demandes à suivre, en trois colonnes : la liste triée par priorité, la fiche ouverte, le contexte du contact.
+    Sans fiche choisie, la première à traiter s'ouvre. Une journée sans fiche est un résultat normal."""
+    return _ecran_demandes(request, hid, None, info)
 
 
 @app.get("/h/{hid}/demandes/{did}", response_class=HTMLResponse)
 def fiche_demande(request: Request, hid: str, did: int, info: str = ""):
+    return _ecran_demandes(request, hid, did, info)
+
+
+def _ecran_demandes(request: Request, hid: str, did: int | None, info: str):
     moi, ctx = pilotage(request, hid)
+    f = numero = fil = contact = None
     with db.proprio() as c:
-        f = suivi.fiche(c, hid, did)
-        if not f:
-            raise HTTPException(404, "Demande introuvable.")
-        numero = suivi.numero_a_rappeler(c, did) if f["ouverte"] else None
-        fil = recit.fil(c, did)
-    return page(request, "demande.html", moi=moi, **ctx, menu="demandes", info=info, f=f, numero=numero, fil=fil,
-                issues=suivi.ISSUES, corrections=suivi.CORRECTIONS, suites=suivi.SUITES)
+        listes = suivi.liste(c, hid)
+        choisie = did
+        did = did or suivi.premiere(listes)
+        if did:
+            f = suivi.fiche(c, hid, did)
+            if not f:
+                raise HTTPException(404, "Demande introuvable.")
+            # Le numéro ne s'affiche que sur une fiche ouverte exprès, jamais sur la page de liste.
+            numero = suivi.numero_a_rappeler(c, did) if f["ouverte"] and choisie else None
+            fil = recit.fil(c, did)
+            contact = suivi.contexte_contact(c, hid, did)
+    return page(request, "demandes.html", moi=moi, **ctx, menu="demandes", info=info, listes=listes,
+                etats=suivi.ETATS, f=f, numero=numero, fil=fil, contact=contact, choisie=did,
+                issues=suivi.ISSUES, corrections=suivi.CORRECTIONS, suites=suivi.SUITES, priorites=suivi.PRIORITES)
 
 
 @app.post("/h/{hid}/demandes/{did}/repondre")
@@ -1180,6 +1190,19 @@ async def repondre_demande(request: Request, hid: str, did: int):
             montant = str(f.get("montant") or "").replace(",", ".").replace(" ", "").strip()
             suivi.corriger(c, did, choix, moi["id"],
                            montant=float(montant) if re.fullmatch(r"\d{1,9}(\.\d{1,2})?", montant) else None)
+        elif choix in ("tentative", "client_joint", "reserve_au_rappel", "deja_traitee"):
+            source = suivi.decision_source(c, did)
+            if choix == "reserve_au_rappel":
+                suivi.corriger(c, did, "reservee", moi["id"])
+                suivi.enregistrer_retour(c, source["id"], moi["id"], suite="reservee")
+                info = "Réservation confirmée pendant le rappel : la fiche est close."
+            elif choix == "deja_traitee":
+                suivi.corriger(c, did, "sans_objet", moi["id"])
+                suivi.enregistrer_retour(c, source["id"], moi["id"], pertinence="non", correction="deja_traitee")
+                info = "Demande déjà traitée : la fiche est close et la correction est notée."
+            else:
+                suivi.enregistrer_retour(c, source["id"], moi["id"], suite=choix)
+                info = "Suite notée : la fiche reste ouverte."
         elif choix == "pas_encore":
             action = int(f.get("action_id") or 0)
             if action and c.execute("select 1 from actions where id = %s and demande_id = %s", (action, did)).fetchone():

@@ -568,3 +568,23 @@ summary.btn3::-webkit-details-marker{display:none}
 .fil-texte{margin:6px 0 0;font-size:14px;line-height:1.45}
 .fil-source{font-size:12px;font-weight:600;text-transform:uppercase;letter-spacing:.03em;color:#5c5b56}
 .fil-situation{margin:14px 0 0;padding:10px 12px;border-radius:8px;background:#f3f3ef;font-weight:600;font-size:14px}
+
+/* Demandes à suivre : trois colonnes (liste, fiche, contact) qui s'empilent sur un écran étroit */
+.dem-ecran{display:flex;flex-wrap:wrap;gap:16px;align-items:flex-start}
+.dem-liste{flex:1 1 280px;max-width:360px;min-width:0;display:flex;flex-direction:column;gap:8px}
+.dem-liste h2{font-size:15px;margin:8px 0 0}
+.dem-centre{flex:999 1 520px;min-width:0;display:flex;flex-direction:column;gap:12px}
+.dem-contact{flex:1 1 260px;max-width:340px;min-width:0;display:flex;flex-direction:column;gap:8px;background:#fff;border:1px solid #e2e1dc;border-radius:12px;padding:14px 16px}
+.dem-contact h2{font-size:16px;margin:0}.dem-contact h3{font-size:14px;margin:10px 0 0}
+.dem-item{display:flex;flex-direction:column;gap:3px;padding:10px 12px;border:1px solid #e2e1dc;border-left-width:4px;border-radius:10px;background:#fff;color:inherit;text-decoration:none}
+.dem-item:hover{border-color:#c9c8c2}
+.dem-item.prio-haute{border-left-color:#c8372d}.dem-item.prio-suivre{border-left-color:#e08a1e}
+.dem-item.choisie{background:#f3f6fd;border-color:#9fb6e8}
+.dem-item-tete{display:flex;gap:6px;flex-wrap:wrap}
+.dem-bloc{background:#fff;border:1px solid #e2e1dc;border-radius:12px;padding:14px 16px}
+.dem-bloc>summary{cursor:pointer;min-height:28px}
+.dem-action{border-left:6px solid #c9c8c2}.dem-action.prio-haute{border-left-color:#c8372d}.dem-action.prio-suivre{border-left-color:#e08a1e}
+.dem-titre{font-size:20px;margin:8px 0 4px}
+.prio-raison{font-size:15px;font-weight:600;margin:0 0 6px}
+.dem-appels{margin:4px 0 0;padding-left:18px;font-size:13.5px}.dem-appels li.lie{font-weight:600}
+.dem-centre .dem-fil{margin:0}
