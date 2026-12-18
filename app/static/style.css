@@ -550,3 +550,21 @@ summary.btn3::-webkit-details-marker{display:none}
 .badge.prio-haute{background:#fbe3e1;color:#a3231a}
 .badge.prio-suivre{background:#fdebd3;color:#8a4b00}
 .prio-libelle{display:block;font-size:13.5px;margin:2px 0}
+
+/* Le fil de la demande : récit, appels et cases du parcours */
+.fil-recit{font-size:15.5px;line-height:1.55;margin:4px 0 14px}
+.fil-etapes{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:12px}
+.fil-etape{display:flex;gap:12px;align-items:flex-start}
+.fil-num{flex:0 0 26px;height:26px;border-radius:50%;display:grid;place-items:center;font-weight:700;font-size:13px;background:#ecebe6}
+.ton-ok .fil-num{background:#dff1e4;color:#1f6b35}.ton-manque .fil-num{background:#fbe3e1;color:#a3231a}
+.ton-engagement_hotel .fil-num{background:#fdebd3;color:#8a4b00}.ton-engagement_client .fil-num{background:#e4ecfb;color:#1f4fb8}
+.fil-corps{flex:1;min-width:0}
+.fil-tete{font-size:14px;margin-bottom:6px}
+.fil-cases{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.fil-case{border:1px solid #dcdbd5;border-radius:8px;padding:4px 9px;font-size:13px;background:#fafaf8}
+.case-ok{background:#eef7f0;border-color:#bfe0c7;color:#1f5a2f}.case-manque{background:#fdf0ef;border-color:#f0c4bf;color:#8f2219}
+.case-engagement_hotel{background:#fff4e6;border-color:#f2d3a6;color:#7a4300}.case-engagement_client{background:#eef3fd;border-color:#cfdaf3;color:#1f4fb8}
+.fil-fleche{color:#8a8983}
+.fil-texte{margin:6px 0 0;font-size:14px;line-height:1.45}
+.fil-source{font-size:12px;font-weight:600;text-transform:uppercase;letter-spacing:.03em;color:#5c5b56}
+.fil-situation{margin:14px 0 0;padding:10px 12px;border-radius:8px;background:#f3f3ef;font-weight:600;font-size:14px}
