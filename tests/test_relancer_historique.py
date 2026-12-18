@@ -68,6 +68,19 @@ out = io.StringIO()
 with contextlib.redirect_stdout(out):
     ok(rh.main(["Hôtel Sans Analyse"]) == 1 and "pas activée" in out.getvalue(), "analyse non activée : refus")
     ok(rh.main(["Inconnu"]) == 1, "organisation inconnue : refus")
+with db.proprio() as c:
+    double = c.execute("insert into hotels (nom) values ('hôtel historique') returning id").fetchone()["id"]
+out = io.StringIO()
+with contextlib.redirect_stdout(out):
+    code = rh.main(["Hôtel Historique"])
+t = out.getvalue()
+ok(code == 1 and str(hid) in t and str(double) in t and "8 appel(s) ces 7 jours" in t.split(str(hid))[1].split("\n")[0],
+   f"nom ambigu : liste des organisations avec identifiant et appels\n{t}")
+out = io.StringIO()
+with contextlib.redirect_stdout(out):
+    ok(rh.main([str(hid)]) == 0 and "Essai à blanc" in out.getvalue(), "par identifiant : accepté")
+with db.proprio() as c:
+    c.execute("delete from hotels where id = %s", (double,))
 
 with db.proprio() as c:
     c.execute("delete from hotels where id in (%s, %s)", (hid, sans))

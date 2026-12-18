@@ -25,8 +25,12 @@ JOUR_MAX_S = 4 * 3600          # au-delà, on s'arrête : quelque chose bloque (
 
 
 def organisation(c, nom_ou_id):
-    return c.execute("select id, nom, transcription, fuseau from hotels where id::text = %s or nom ilike %s "
-                     "order by nom limit 2", (nom_ou_id, nom_ou_id)).fetchall()
+    """Par identifiant, ou par nom (sans tenir compte des majuscules). Plusieurs résultats : on les liste tous."""
+    return c.execute("""select h.id, h.nom, h.transcription, h.fuseau,
+                               (select count(*) from appels a where a.hotel_id = h.id
+                                 and a.debut >= (now() at time zone h.fuseau) - interval '7 days') appels_7j
+                          from hotels h where h.id::text = %s or h.nom ilike %s
+                         order by appels_7j desc, h.nom""", (nom_ou_id, nom_ou_id)).fetchall()
 
 
 def a_relancer(c, hotel_id, jours: int) -> dict:
@@ -77,8 +81,14 @@ def main(args):
     db.ouvrir()
     with db.proprio() as c:
         hs = organisation(c, nom)
-        if len(hs) != 1:
-            print(f"Organisation « {nom} » : {'introuvable' if not hs else 'plusieurs correspondent, précisez'}.")
+        if not hs:
+            print(f"Organisation « {nom} » : introuvable.")
+            return 1
+        if len(hs) > 1:
+            print(f"Plusieurs organisations s'appellent « {nom} ». Relancez avec l'identifiant de la bonne :")
+            for x in hs:
+                print(f"  {x['id']}  {x['nom']}  · analyse {'activée' if x['transcription'] else 'désactivée'}"
+                      f" · {x['appels_7j']} appel(s) ces 7 jours")
             return 1
         h = hs[0]
         if not h["transcription"]:
