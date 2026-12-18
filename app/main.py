@@ -22,6 +22,7 @@ from fastapi import Body, FastAPI, Form, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
+from psycopg.types.json import Jsonb
 
 import abonnement
 import alertes
@@ -33,6 +34,7 @@ import comptes_rendus as cr
 import demandes_email
 import support
 import historique
+import horaires
 import rapports_yeastar
 import structure
 import calendrier
@@ -2403,7 +2405,7 @@ def exiger_telephones(moi, hid):
 
 
 @app.get("/h/{hid}/telephones", response_class=HTMLResponse)
-def telephones(request: Request, hid: str, info: str = ""):
+def telephones(request: Request, hid: str, info: str = "", erreur: str = ""):
     """Téléphones et services : nom parlant de chaque téléphone, service auquel il appartient, liste des services."""
     moi = connecte(request)
     ctx = exiger_telephones(moi, hid)
@@ -2416,12 +2418,37 @@ def telephones(request: Request, hid: str, info: str = ""):
                            "where p.hotel_id = %s and p.connexion_id = %s and p.valable_au is null "
                            "order by p.genre = 'poste' desc, p.genre, length(p.numero), p.numero",
                            (hid, cx["id"] if cx else 0)).fetchall()
+        ouvertures = [{"id": r["id"], "nom": r["nom"], "texte": horaires.ecrire(r["horaires"])} for r in c.execute(
+            "select id, nom, horaires from services where hotel_id = %s order by nom", (hid,))]
     for p in postes:
         p["defaut"] = tel.nom_par_defaut(p["numero"], p["nom_yeastar"])
         p["libelle_genre"] = structure.GENRES.get(p["genre"], "Poste")
         p["touches_txt"] = ", ".join(f"{k} → {v.get('libelle')}" for k, v in sorted((p["touches"] or {}).items()))
     return page(request, "telephones.html", moi=moi, **ctx, services=services, postes=postes, cx=cx, info=info,
-                menu="telephones")
+                erreur=erreur, ouvertures=ouvertures, menu="telephones")
+
+
+@app.post("/h/{hid}/horaires")
+async def enregistrer_horaires(request: Request, hid: str):
+    """Horaires d'ouverture de chaque service : une demande faite service fermé pèse plus lourd dans le suivi."""
+    moi = connecte(request)
+    exiger_telephones(moi, hid)
+    f = await formulaire(request)
+    with db.proprio() as c:
+        services = c.execute("select id, nom from services where hotel_id = %s", (hid,)).fetchall()
+        lus = {}
+        for r in services:
+            if f"horaires_{r['id']}" in f:
+                try:
+                    lus[r["id"]] = horaires.lire(str(f[f"horaires_{r['id']}"]))
+                except horaires.HorairesIllisibles as e:
+                    raise Redirection(f"/h/{hid}/telephones?erreur=" + quote(f"{r['nom']} : {e}") + "#horaires")
+        for sid, h in lus.items():
+            c.execute("update services set horaires = %s where id = %s and hotel_id = %s",
+                      (Jsonb(h) if h else None, sid, hid))
+        # les fiches ouvertes tiennent compte des nouveaux horaires tout de suite
+        suivi.passage_hotel(c, hid)
+    raise Redirection(f"/h/{hid}/telephones?info=" + quote("Horaires enregistrés.") + "#horaires")
 
 
 @app.post("/h/{hid}/telephones")

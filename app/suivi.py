@@ -17,11 +17,12 @@ from datetime import date, datetime, time, timedelta
 from psycopg.types.json import Jsonb
 
 import db
+import horaires
 import ia
 
 log = logging.getLogger("julie.suivi")
 
-MOTEUR = "suivi-3"
+MOTEUR = "suivi-4"
 OUVRANTES = {"nouvelle_reservation", "modification", "annulation", "devis"}
 PRESTATIONS_PRECISES = {"seminaire", "evenement", "groupe"}
 REFUS = {"refusee_par_hotel", "declinee_par_client"}
@@ -56,6 +57,9 @@ REGLES = {
                             "reste à faire."),
     "R10": (1, "a_traiter", "Proposer un rappel lorsque le client a rappelé l'hôtel sans obtenir de réponse depuis le "
                             "dernier échange, et que plus rien n'était attendu de l'hôtel."),
+    "R11": (1, "a_traiter", "Proposer un rappel dès l'ouverture lorsqu'une demande de réservation (hébergement, "
+                            "séminaire, groupe, événement) a été faite quand le service concerné était fermé, que le "
+                            "client est joignable et qu'aucun échange n'a eu lieu depuis."),
     "A1": (1, "en_attente_client", "Ne rien proposer lorsque seul le client (ou un tiers) doit encore agir, ou que "
                                    "l'hôtel a fait ce qu'il avait promis."),
 }
@@ -206,6 +210,18 @@ def type_vente(d: dict) -> str:
     return "service"
 
 
+def hors_horaires(d: dict, evenements: list) -> datetime | None:
+    """La demande a été faite quand son service était fermé (horaires réglés par l'équipe), et aucun échange n'a eu
+    lieu depuis : renvoie la réouverture qui suit la demande. Sinon None."""
+    h, debut = d.get("horaires"), d.get("ouverte_le")
+    if not h or not debut or horaires.ouvert(h, debut) is not False:
+        return None
+    dern = dernier_echange(sorted(evenements, key=_tri))
+    if dern is not None and dern > debut:
+        return None
+    return horaires.prochaine_ouverture(h, debut)
+
+
 def priorite(d: dict, r: dict, actions: list, evenements: list, maintenant: datetime) -> dict:
     """Priorité opérationnelle, jamais une probabilité de vente.
     Haute : l'hôtel a la main (R1, R2, R8, R10), le besoin est précis (dates ou taille) et un fait justifie d'agir
@@ -243,6 +259,17 @@ def priorite(d: dict, r: dict, actions: list, evenements: list, maintenant: date
     dern = dernier_echange(evs)
     if any(dern is None or e["survenu_le"] > dern for e in relances(evs)):
         faits.append({"fait": "le client a rappelé", "provenance": "yeastar", "role": "urgence"})
+    ferme = hors_horaires(d, evs)
+    if ferme:
+        # Demande faite quand le service était fermé : le client n'a pas pu conclure, c'est à l'hôtel de reprendre
+        # contact. Le moment d'agir est la réouverture : avant, c'est un contexte ; dès qu'il ouvre, une urgence.
+        if maintenant >= ferme:
+            faits.append({"fait": f"demandé quand {d['service']} était fermé", "provenance": "horaires",
+                          "role": "urgence"})
+        elif promesse is None:
+            promesse = f"À rappeler dès l'ouverture, {quand(ferme)}"
+            faits.append({"fait": f"demandé quand {d['service']} était fermé", "provenance": "horaires",
+                          "role": "contexte"})
     urgences = [f["fait"] for f in faits if f["role"] == "urgence"]
     tv = type_vente(d)
     if r["etat"] in ("a_traiter", "a_verifier") and tv != "vente":
@@ -251,7 +278,7 @@ def priorite(d: dict, r: dict, actions: list, evenements: list, maintenant: date
         libelle = " · ".join(x for x in [TYPES_VENTE[tv], arrivee, motif] if x)
         return {"priorite": "courant", "priorite_libelle": libelle, "priorite_faits": faits}
     if r["etat"] in ("a_traiter", "a_verifier"):
-        haute = r["etat"] == "a_traiter" and r["regle"] in ("R1", "R2", "R8", "R10") \
+        haute = r["etat"] == "a_traiter" and r["regle"] in ("R1", "R2", "R8", "R10", "R11") \
             and (d.get("date_arrivee") or d.get("chambres") or d.get("participants")) and urgences
         niveau = "haute" if haute else "suivre"
         motif = None if haute else (promesse or ACTION_SUGGEREE.get(r["regle"]) or "À vérifier")
@@ -415,7 +442,16 @@ def _evaluer(d: dict, actions: list, evenements: list, maintenant: datetime, joi
                                                  "pour rappeler le client.")
         return resultat("R10", crit)
 
-    # 7 et 8. Plus rien à faire pour l'hôtel.
+    # 7. Demande de réservation faite service fermé (« rappelez demain ») : le client n'a pas pu conclure, même s'il
+    # a dit qu'il rappellerait. L'hôtel reprend la main à l'ouverture.
+    ferme = hors_horaires(d, evs)
+    if ferme and type_vente(d) == "vente" and joignable:
+        return resultat("R11", [_critere("Demande faite service fermé",
+                                         f"{d['service']} fermé le {quand(d['ouverte_le'])}", "horaires", "déclencheur",
+                                         True, "D'après les horaires réglés pour ce service."),
+                                _critere("Réouverture", quand(ferme), "horaires", "contexte", True), suite_c, valeur_c])
+
+    # 8 et 9. Plus rien à faire pour l'hôtel.
     if ouvertes or acts or d.get("conclusion_origine") not in (None, "issue_inconnue"):
         return resultat("A1", [_critere("Prochaine étape", "Attendue du client" if ouvertes else "Faite par l'hôtel",
                                         "extraction", "motif de blocage", True)])
@@ -430,6 +466,11 @@ def maintenant_local(c, hotel_id) -> datetime:
 
 def charger(c, demande_id, jusqu_a: datetime | None = None):
     d = c.execute("select * from demandes where id = %s", (demande_id,)).fetchone()
+    if d is not None:
+        d = dict(d)
+        h = c.execute("select horaires from services where hotel_id = %s and nom = %s",
+                      (d["hotel_id"], d.get("service"))).fetchone() if d.get("service") else None
+        d["horaires"] = h["horaires"] if h else None
     actions = c.execute("select * from actions where demande_id = %s order by id", (demande_id,)).fetchall()
     evs = c.execute("select * from evenements_suivi where demande_id = %s order by survenu_le, id", (demande_id,)).fetchall()
     if jusqu_a is not None:
@@ -838,7 +879,7 @@ def historique(c, demande_id) -> dict:
     decs = c.execute("select * from decisions where demande_id = %s order by id", (demande_id,)).fetchall()
     lignes = []
     for x in decs:
-        texte = {"a_traiter": "rappel proposé" if x["regle"] in ("R1", "R2", "R10") else "action proposée",
+        texte = {"a_traiter": "rappel proposé" if x["regle"] in ("R1", "R2", "R10", "R11") else "action proposée",
                  "a_verifier": "vérification demandée", "en_attente_client": "en attente du client",
                  "close_reservee": "réservation confirmée", "close_sans_suite": "close sans suite"}[x["etat_apres"]]
         if x["regle"] == "C1":
@@ -847,7 +888,7 @@ def historique(c, demande_id) -> dict:
     attrib = None
     fin = decs[-1] if decs else None
     if fin and fin["etat_apres"] == "close_reservee" and fin["attribution"]:
-        prop = next((x for x in decs if x["regle"] in ("R1", "R2", "R10")), None)
+        prop = next((x for x in decs if x["regle"] in ("R1", "R2", "R10", "R11")), None)
         conf = next((e for e in reversed(fin["evenements"]) if e["type"] == "confirmation_observee"), None)
         conf_le = datetime.fromisoformat(conf["le"]) if conf else fin["decide_le"]
         if fin["attribution"] == "resolue_sans_rappel":
@@ -861,11 +902,11 @@ def historique(c, demande_id) -> dict:
 # ------------------------------------------------------------------ page « Demandes à suivre »
 PROVENANCES = {"yeastar": "Observé dans Yeastar", "extraction": "Extrait de la conversation",
                "equipe": "Déclaré par l'équipe", "inconnu": "Inconnu", "callplot": "Vérifié par CallPlot",
-               "regle": "Règle de rapprochement"}
+               "regle": "Règle de rapprochement", "horaires": "Horaires du service"}
 ETATS = {"a_traiter": "À traiter", "a_verifier": "À vérifier", "en_attente_client": "En attente du client",
          "close_reservee": "Close, réservée", "close_sans_suite": "Close, sans suite"}
 ACTION_SUGGEREE = {"R1": "Rappeler le client", "R2": "Rappeler le client", "R8": "Faire ce qui a été promis",
-                   "R10": "Rappeler le client"}
+                   "R10": "Rappeler le client", "R11": "Rappeler le client dès l'ouverture"}
 CORRECTIONS = {"mauvais_motif": "Mauvais motif", "deja_traitee": "Demande déjà traitée",
                "transfert_repris": "Transfert en réalité repris", "mauvais_rapprochement": "Mauvais rapprochement",
                "client_devait_rappeler": "C'est le client qui devait rappeler", "doublon": "Doublon d'une autre fiche",

@@ -127,7 +127,7 @@
 </div>
 {% endif %}
     {% if f.courante.priorite_faits %}<p class="discret">Priorité figée avec la décision du {{ f.courante.decide_le.strftime('%d/%m à %H h %M') }} :
-      {% for x in f.courante.priorite_faits %}{{ x.fait }} ({{ {'extraction': 'synthèse IA', 'yeastar': 'journal Yeastar'}.get(x.provenance, x.provenance) }}, {{ 'urgence' if x.role == 'urgence' else 'contexte' }}){{ ', ' if not loop.last else '.' }}{% endfor %}
+      {% for x in f.courante.priorite_faits %}{{ x.fait }} ({{ {'extraction': 'synthèse IA', 'yeastar': 'journal Yeastar', 'horaires': 'horaires du service'}.get(x.provenance, x.provenance) }}, {{ 'urgence' if x.role == 'urgence' else 'contexte' }}){{ ', ' if not loop.last else '.' }}{% endfor %}
       Moteur {{ f.courante.moteur_version }}{% if f.courante.schema_version %}, extraction {{ f.courante.schema_version }}{% endif %}.</p>{% endif %}
   </details>
 

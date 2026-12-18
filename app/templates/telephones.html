@@ -1,9 +1,24 @@
 {% extends "hotel_base.html" %}
-{% block titre %}Téléphones{% endblock %}
+{% block titre %}Téléphones{% if ouvertures %}
+<form method="post" action="/h/{{ h.id }}/horaires" class="carte plat" id="horaires" style="margin-top:18px">
+  <div style="padding:16px 20px" class="pile">
+    <h2>Horaires d'ouverture des services</h2>
+    <p>Quand un client demande une réservation alors que le service concerné est fermé (« rappelez demain »), il n'a pas pu conclure : la fiche pèse plus lourd, et la prochaine étape devient « à rappeler dès l'ouverture ».</p>
+    <p class="discret">Exemples : <code>lun-ven 9h-21h ; sam 9h-17h30 ; dim fermé</code>, <code>tous les jours 10h-20h</code>, <code>tous les jours 12h-14h, 19h-22h</code>. Laissez vide si le service n'a pas d'horaires (une réception ouverte jour et nuit).</p>
+  </div>
+  <div class="tableau"><table class="stack"><thead><tr><th>Service</th><th>Horaires</th></tr></thead><tbody>
+  {% for s in ouvertures %}<tr><td><strong>{{ s.nom }}</strong></td>
+    <td><input type="text" name="horaires_{{ s.id }}" value="{{ s.texte }}" placeholder="Pas d'horaires (toujours ouvert)" aria-label="Horaires de {{ s.nom }}" style="width:100%"></td></tr>{% endfor %}
+  </tbody></table></div>
+  <div style="padding:14px 20px" class="ligne"><button class="btn">Enregistrer les horaires</button></div>
+</form>
+{% endif %}
+{% endblock %}
 {% block contenu %}
 <div class="entete"><div class="t"><h1>Téléphones</h1><p class="question">Le nom sous lequel chaque téléphone apparaît dans les statistiques et les comptes rendus.</p></div>
   <a class="btn3" href="/h/{{ h.id }}/{{ 'standard' if 'administration' in roles else 'integration' }}">Retour aux intégrations</a></div>
 {% if info %}<div class="alerte ok">{{ info }}</div>{% endif %}
+{% if erreur %}<div class="alerte ko">{{ erreur }}</div>{% endif %}
 <form method="post" action="/h/{{ h.id }}/telephones" class="carte plat">
   <div style="padding:16px 20px" class="pile" >
     <p>Par défaut, nous affichons le nom de chaque poste tel qu'il est dans votre standard. Renommez-le si ce nom n'est pas parlant (« test » peut devenir « Réception »), ou <strong>regroupez plusieurs postes en leur donnant le même nom</strong> : leurs appels seront comptés ensemble.</p>
@@ -32,4 +47,18 @@
     <a class="btn2" href="/h/{{ h.id }}/{{ 'standard' if 'administration' in roles else 'integration' }}">Connecter le standard</a></div>
   {% endif %}
 </form>
+{% if ouvertures %}
+<form method="post" action="/h/{{ h.id }}/horaires" class="carte plat" id="horaires" style="margin-top:18px">
+  <div style="padding:16px 20px" class="pile">
+    <h2>Horaires d'ouverture des services</h2>
+    <p>Quand un client demande une réservation alors que le service concerné est fermé (« rappelez demain »), il n'a pas pu conclure : la fiche pèse plus lourd, et la prochaine étape devient « à rappeler dès l'ouverture ».</p>
+    <p class="discret">Exemples : <code>lun-ven 9h-21h ; sam 9h-17h30 ; dim fermé</code>, <code>tous les jours 10h-20h</code>, <code>tous les jours 12h-14h, 19h-22h</code>. Laissez vide si le service n'a pas d'horaires (une réception ouverte jour et nuit).</p>
+  </div>
+  <div class="tableau"><table class="stack"><thead><tr><th>Service</th><th>Horaires</th></tr></thead><tbody>
+  {% for s in ouvertures %}<tr><td><strong>{{ s.nom }}</strong></td>
+    <td><input type="text" name="horaires_{{ s.id }}" value="{{ s.texte }}" placeholder="Pas d'horaires (toujours ouvert)" aria-label="Horaires de {{ s.nom }}" style="width:100%"></td></tr>{% endfor %}
+  </tbody></table></div>
+  <div style="padding:14px 20px" class="ligne"><button class="btn">Enregistrer les horaires</button></div>
+</form>
+{% endif %}
 {% endblock %}
