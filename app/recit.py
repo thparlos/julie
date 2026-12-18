@@ -225,5 +225,107 @@ def fil(c, demande_id, maintenant: datetime | None = None) -> dict:
         else:
             suite = ""
         situation = f"{depuis} · {suivi.quand(maintenant)}. {vu} {suite}".strip()
+    bref, attendu, constat = en_bref(d, actions, evs, L, faites, appels, dec, maintenant, c)
     return {"paragraphe": " ".join(_phrase(p.replace("..", ".")) for p in phrases), "etapes": etapes, "situation": situation,
-            "ouvertes": [a for a in actions if not faites.get(a["id"])]}
+            "ouvertes": [a for a in actions if not faites.get(a["id"])], "bref": bref, "attendu": attendu,
+            "constat": constat, "maintenant": suivi.quand(maintenant)}
+
+
+OBJET_VOULAIT = {"nouvelle_reservation": "voulait réserver", "modification": "voulait modifier sa réservation",
+                 "annulation": "voulait annuler", "devis": "voulait un devis", "information": "voulait des informations",
+                 "reclamation": "avait une réclamation", "indetermine": "avait une demande"}
+
+
+def _fois(n) -> str:
+    return "une fois" if n == 1 else f"{n} fois"
+
+
+def _jours(n) -> str:
+    return "aujourd'hui" if n == 0 else "depuis hier" if n == 1 else f"depuis {n} jours"
+
+
+def en_bref(d, actions, evs, L, faites, appels, dec, maintenant, c) -> tuple[list[str], list[dict], str | None]:
+    """Le résumé en phrases courantes, la prochaine étape attendue (l'hôtel appelle / le client rappelle) et le constat.
+    Chaque phrase vient d'un fait connu : journal Yeastar, synthèse rattachée ou déclaration de l'équipe."""
+    entrants = [x for x in appels if x[2] in ("lie", "relance")]
+    sortants = [x for x in appels if x[2] in ("tentative_sortante", "contact_sortant")]
+    bref = []
+    if entrants:
+        p = f"Le client a appelé {_fois(len(entrants))}"
+        if len(entrants) == 1:
+            p += f", le {suivi.quand(entrants[0][0])}"
+        if sortants:
+            joint = any(x[2] == "contact_sortant" for x in sortants)
+            p += f", et l'hôtel l'a rappelé {_fois(len(sortants))}" + ("" if joint else ", sans le joindre")
+        bref.append(p + ".")
+    details = _details(d).rstrip(".")
+    quand_o = next((x[0] for x in appels if x[1] == d["appel_origine_id"]), d["ouverte_le"])
+    bref.append(f"Le {suivi.jour(quand_o)}, le client {OBJET_VOULAIT.get(d['objet'], 'avait une demande')}"
+                + (f" : {details}" if details else "") + ".")
+    if d.get("justification"):
+        bref.append("D'après la conversation : " + _phrase(d["justification"][0].lower() + d["justification"][1:]))
+    for a in actions:
+        if a["source"] != "extraction":
+            continue
+        ech = _echeance(a, a.get("cree_le") or quand_o)
+        f_ = faites.get(a["id"])
+        fait = "" if not f_ else (" C'est fait, d'après l'équipe." if f_["type"] == "action_declaree_faite"
+                                  else " C'est fait : l'hôtel a joint le client." if f_["type"] == "contact_sortant"
+                                  else " Un appel suivant a repris la demande.")
+        if a["qui"] == "hotel":
+            qui = _service_decroche(c, a["appel_id"]) if a.get("appel_id") else None
+            bref.append(f"{('Le service ' + qui) if qui else 'L’hôtel'} s'est engagé à "
+                        f"{VERBE_HOTEL.get(a['quoi'], 'donner suite')}{ech}.{fait}")
+        elif a["qui"] == "client":
+            bref.append(f"Le client a dit qu'il {VERBE_CLIENT.get(a['quoi'], 'reviendrait vers l’hôtel')}{ech}.{fait}")
+
+    ouverte = dec and dec["etat_apres"] in ("a_traiter", "a_verifier", "en_attente_client")
+    # Dernier appel du client et dernier appel de l'hôtel, pour dire ce qui s'est passé depuis.
+    dernier = max((x[0] for x in appels), default=None)
+    attendu, constat = [], None
+    if ouverte and dernier:
+        ref_client = max((x[0] for x in appels if x[2] == "lie"), default=dernier)
+        apres_h = [x for x in sortants if x[0] > ref_client]
+        apres_c = [x for x in entrants if x[0] > ref_client]
+        email = [a for a in actions if a["qui"] == "hotel" and not faites.get(a["id"]) and a["canal"] in ("email", "sms")]
+        if email:
+            a = email[0]
+            attendu.append({"sens": "sortant", "texte": f"L'hôtel {VERBE_HOTEL.get(a['quoi'], 'donne suite')} "
+                            f"{suivi.CANAL_TEXTE.get(a['canal'], '')}".strip(),
+                            "etat": "invisible", "detail": "CallPlot ne voit pas les e-mails : à confirmer par l'équipe."})
+        elif apres_h:
+            x = apres_h[-1]
+            ok_ = x[2] == "contact_sortant"
+            attendu.append({"sens": "sortant", "texte": "L'hôtel appelle ce numéro", "etat": "fait" if ok_ else "tente",
+                            "detail": f"Le {suivi.quand(x[0])}" + (", client joint." if ok_ else ", sans réponse.")})
+        else:
+            attendu.append({"sens": "sortant", "texte": "L'hôtel appelle ce numéro", "etat": "pas_encore",
+                            "detail": f"Pas encore fait depuis le {suivi.quand(ref_client)}."})
+        if apres_c:
+            x = apres_c[-1]
+            decroche = (x[3].get("detail") or {}).get("decroche") if x[2] == "relance" else True
+            attendu.append({"sens": "entrant", "texte": "Ce numéro rappelle l'hôtel", "etat": "fait" if decroche else "tente",
+                            "detail": f"Le {suivi.quand(x[0])}" + (", décroché." if decroche else ", sans réponse.")})
+        else:
+            attendu.append({"sens": "entrant", "texte": "Ce numéro rappelle l'hôtel", "etat": "pas_encore",
+                            "detail": f"Pas encore depuis le {suivi.quand(ref_client)}."})
+        jours = (maintenant.date() - dernier.date()).days
+        if all(x["etat"] == "pas_encore" for x in attendu):
+            constat = f"Ni l'un ni l'autre ne s'est passé, plus aucun appel {_jours(jours)}."
+        elif not any(x["etat"] == "fait" for x in attendu):
+            constat = f"Personne ne s'est encore parlé depuis, dernier appel {'aujourd’hui' if jours == 0 else _jours(jours)}."
+        if dec["etat_apres"] in ("a_traiter", "a_verifier"):
+            action = (suivi.ACTION_SUGGEREE.get(dec["regle"]) or "").rstrip(".")
+            if action:
+                constat = (constat + " " if constat else "") + f"Action proposée : {action[0].lower() + action[1:]}."
+        bref.append(f"Depuis le dernier appel, le {suivi.quand(dernier)}, ni l'hôtel ni le client n'ont rappelé."
+                    if all(x["etat"] == "pas_encore" for x in attendu) else f"Dernier appel : {suivi.quand(dernier)}.")
+    arr = d.get("date_arrivee")
+    if arr and ouverte:
+        n = (arr - maintenant.date()).days
+        if n >= 0:
+            bref.append("L'arrivée est prévue " + ("aujourd'hui" if n == 0 else "demain" if n == 1
+                                                     else f"le {suivi.jour(arr)}") + ".")
+        else:
+            bref.append(f"La date d'arrivée, le {suivi.jour(arr)}, est passée.")
+    return bref, attendu, constat

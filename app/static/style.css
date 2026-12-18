@@ -588,3 +588,65 @@ summary.btn3::-webkit-details-marker{display:none}
 .prio-raison{font-size:15px;font-weight:600;margin:0 0 6px}
 .dem-appels{margin:4px 0 0;padding-left:18px;font-size:13.5px}.dem-appels li.lie{font-weight:600}
 .dem-centre .dem-fil{margin:0}
+/* Fiche demande lisible (maquette du 18 décembre 2026) : résumé en phrases, frise avec synthèses, fenêtres. */
+.dem-ecran{display:grid;grid-template-columns:320px minmax(0,1fr) 380px;gap:16px;align-items:start}
+.dem-liste,.dem-contact{position:sticky;top:12px;max-height:calc(100vh - 24px);overflow:auto;max-width:none}
+.dem-liste{padding-right:4px}
+@media (max-width:1280px){.dem-ecran{grid-template-columns:300px minmax(0,1fr)}.dem-contact{grid-column:1 / -1;position:static;max-height:none}}
+@media (max-width:900px){.dem-ecran{grid-template-columns:1fr}.dem-liste{position:static;max-height:50vh}}
+.dem-bref{font-size:16px;line-height:1.6;display:flex;flex-direction:column;gap:5px;margin-top:4px}
+.dem-pied{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:12px}
+.dem-tete-bloc{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:10px}
+.dem-sous-titre{margin:8px 0 0}
+.frise{list-style:none;margin:0;padding:4px 2px 8px;display:flex;flex-wrap:wrap;row-gap:14px}
+.pas{flex:1 1 140px;max-width:320px;display:flex;flex-direction:column;gap:6px;position:relative;padding-right:26px}
+.pas:not(:last-child)::after{content:"";position:absolute;right:6px;top:15px;width:16px;border-top:2px solid #b9c6c3}
+.pas:not(:last-child)::before{content:"";position:absolute;right:2px;top:10px;border:6px solid transparent;border-left:7px solid #b9c6c3}
+.pas .rond{width:30px;height:30px;border-radius:50%;display:grid;place-items:center;font-size:15px;font-weight:700;background:#ecebe6}
+.pas .carte{border:1.5px solid var(--bord);border-radius:10px;padding:8px 10px;background:#fff;flex:1;display:flex;flex-direction:column;gap:3px;font-size:13px}
+.pas .q{font-weight:700;font-size:13.5px}.pas .quoi{font-weight:600}
+.pas .synth{font-size:12.5px;line-height:1.45;margin-top:4px;color:#24302D}
+.pas .src{display:block;font-size:10.5px;font-weight:700;text-transform:uppercase;letter-spacing:.04em;color:var(--gris)}
+.pas .ouvrir{font-size:12px;color:var(--accent);font-weight:600;margin-top:auto;padding-top:4px}
+.pas[data-appel]{cursor:pointer}.pas[data-appel]:hover .carte,.pas[data-appel]:focus-visible .carte{border-color:var(--accent);box-shadow:0 0 0 2px var(--accent-doux)}
+.pas.ton-ok .rond{background:var(--ok-fond);color:var(--ok)}.pas.ton-ok .carte{border-color:#9FCBB0;background:#f6fbf8}
+.pas.ton-manque .rond{background:var(--ko-fond);color:var(--ko)}.pas.ton-manque .carte{border-color:#E3A8A2;background:#fff8f7}
+.pas.ton-engagement_hotel .rond{background:#fdebd3;color:#8a4b00}.pas.ton-engagement_hotel .carte{border-color:#efc58f;background:#fffaf2}
+.pas.ton-engagement_client .rond{background:#e4ecfb;color:#1f4fb8}.pas.ton-engagement_client .carte{border-color:#a9c0ee;background:#f6f9ff}
+.pas.maintenant{flex:1.2 1 150px;padding-right:0}.pas.maintenant .rond{background:var(--encre);color:#fff}
+.pas.maintenant .carte{border:2px dashed #8a9794;background:#fbfcfc}
+.mini-parcours{display:flex;flex-wrap:wrap;gap:3px;align-items:center;font-size:11.5px;margin-top:2px}
+.mini-parcours>span{border:1px solid var(--bord);border-radius:5px;padding:0 6px;background:#fff}
+.mini-parcours i{font-style:normal;color:#9AA6A3}
+.mini-parcours .case-ok{border-color:#9FCBB0;background:var(--ok-fond);color:var(--ok);font-weight:600}
+.mini-parcours .case-manque{border-style:dashed;color:var(--ko);background:#FFF8F7}
+.attendu{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:10px;margin-top:8px}
+.att-carte{border:1.5px dashed #E3A8A2;background:#fff8f7;border-radius:10px;padding:10px 12px;display:flex;gap:10px;align-items:flex-start}
+.att-carte b{display:block}.att-carte .ic{font-size:20px;line-height:1}
+.att-carte.etat-fait{border:1.5px solid #9FCBB0;background:var(--ok-fond)}
+.att-carte.etat-tente{border-color:#efc58f;background:#fffaf2}
+.att-carte.etat-invisible{border-color:#C9D2CF;background:var(--fond)}
+.constat{margin-top:10px;padding:10px 14px;border-radius:8px;background:var(--encre);color:#fff;font-weight:600}
+.dem-question{margin-top:14px;padding:12px 14px;border-radius:10px;background:#E6F0FC;display:flex;flex-direction:column;gap:8px}
+.dem-question .ligne{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.dem-notes{margin-top:14px;padding-top:12px;border-top:1px solid var(--ligne)}
+.dem-notes>summary{cursor:pointer;font-weight:700;font-size:14.5px}
+.notes-liste{list-style:none;padding:0;margin:10px 0;display:flex;flex-direction:column;gap:6px}
+.notes-liste li{background:var(--fond);border-radius:8px;padding:8px 10px;font-size:13.5px;white-space:pre-line}
+.dem-note-form{display:flex;flex-direction:column;gap:8px;margin-top:8px}.dem-note-form textarea{min-height:70px}
+.dem-clore{margin-top:10px;display:flex;flex-wrap:wrap;gap:4px;align-items:center}
+.dem-fil-client li[data-appel]{cursor:pointer}.dem-fil-client li.lie{background:var(--accent-doux)}
+.dem-fil-client li.lie::before{background:var(--accent);border-color:var(--accent)}
+.fenetre{position:fixed;inset:0;z-index:60;background:rgba(14,24,22,.45);display:flex;align-items:flex-start;justify-content:center;padding:4vh 3vw}
+.fenetre .panneau{background:#fff;border-radius:14px;width:min(1500px,100%);max-height:92vh;overflow:auto;padding:18px 22px;box-shadow:0 20px 60px rgba(0,0,0,.25)}
+.fenetre .ferme{float:right;margin-left:10px}
+.fenetre .frise{margin-top:12px}.fenetre .pas{flex-basis:220px}
+.fenetre-appel .volet-detail{display:grid;grid-template-columns:minmax(0,1fr) 340px;gap:16px;margin-top:8px}
+.fenetre-appel .volet-fiche{position:static;max-height:none}
+@media (max-width:1000px){.fenetre-appel .volet-detail{grid-template-columns:1fr}}
+body.fenetre-ouverte{overflow:hidden}
+/* Pleine largeur, listes longues qui défilent dans leur cadre */
+.contenu{max-width:1760px}
+.journal-grille>.carte{position:sticky;top:12px;display:flex;flex-direction:column;max-height:calc(100vh - 24px)}
+.journal-grille>.carte>.appels{overflow:auto;flex:1 1 auto}
+.journal-grille .volet-fiche{max-height:calc(100vh - 24px)}
