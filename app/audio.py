@@ -203,6 +203,15 @@ def enregistrer_demandes(c, t: dict, s: dict):
                        x["service"]))
 
 
+def a_rappeler_selon_demandes(s: dict) -> bool:
+    """Le suivi des demandes peut proposer un rappel (l'hôtel a promis de rappeler, ou la demande est restée sans
+    issue) : le numéro est alors gardé 30 jours comme pour un appel à rappeler. Réglage « à rappeler » seulement."""
+    return any(any(x.get("qui") == "hotel" and x.get("quoi") == "rappeler" for x in d.get("actions") or [])
+               or (d.get("conclusion") == "issue_inconnue" and d.get("objet") in ("nouvelle_reservation", "modification",
+                                                                                  "annulation", "devis"))
+               for d in s.get("demandes") or [])
+
+
 def enregistrer(c, t: dict, s: dict):
     """Écrit la synthèse et les sujets d'un appel (remplace une analyse précédente)."""
     c.execute("""insert into syntheses (appel_id, hotel_id, langue, langues, resume, issue, ressenti, a_rappeler, suivi,
@@ -220,7 +229,7 @@ def enregistrer(c, t: dict, s: dict):
     mode = c.execute("select numeros_mode from hotels where id = %s", (t["hotel_id"],)).fetchone()
     if mode and mode["numeros_mode"] == "tous":
         pass
-    elif s.get("a_rappeler"):
+    elif s.get("a_rappeler") or a_rappeler_selon_demandes(s):
         c.execute("update numeros_rappel n set expire_le = (a.debut at time zone h.fuseau) + make_interval(days => %s) "
                   "from appels a join hotels h on h.id = a.hotel_id where n.appel_id = a.id and a.id = %s",
                   (JOURS_NUMERO, t["appel_id"]))

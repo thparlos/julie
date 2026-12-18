@@ -559,6 +559,13 @@ def boucle(arret: threading.Event):
         except Exception:                                # noqa: BLE001
             log.exception("Analyse des conversations en échec")
         try:
+            import suivi
+            r = suivi.passage()                      # demandes à suivre : nouvelles extractions, rappels, états
+            if r["decisions"] or r["integres"]:
+                log.info("Suivi des demandes : %s", r)
+        except Exception:                                # noqa: BLE001
+            log.exception("Suivi des demandes en échec")
+        try:
             import comptes_rendus
             n = comptes_rendus.echeances()
             if n:
