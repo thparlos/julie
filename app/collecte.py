@@ -266,13 +266,37 @@ JOURS_NUMERO = 30        # numéro d'une personne à rappeler : effacé au plus 
 HEURES_ATTENTE_SYNTHESE = 48
 
 
+def sans_limite(h) -> bool:
+    """Option de prototype : avec « tous », numéros gardés sans la limite de 30 jours (à désactiver ensuite)."""
+    return bool(h and h.get("numeros_mode") == "tous" and h.get("numeros_sans_limite"))
+
+
+def appliquer_duree_numeros(conn, hotel_id):
+    """Après un changement de réglage : sans limite, les numéros gardés le restent ; sinon, chaque numéro sans limite
+    revient à 30 jours après son appel (le passage horaire efface ceux qui ont dépassé)."""
+    h = conn.execute("select numeros_mode, numeros_sans_limite, fuseau from hotels where id = %s", (hotel_id,)).fetchone()
+    if sans_limite(h):
+        conn.execute("update numeros_rappel set expire_le = 'infinity' where hotel_id = %s", (hotel_id,))
+        conn.execute("update numeros_etapes set expire_le = 'infinity' where hotel_id = %s", (hotel_id,))
+        return
+    conn.execute("""update numeros_rappel n set expire_le = (a.debut at time zone %s) + make_interval(days => %s)
+                      from appels a where a.id = n.appel_id and n.hotel_id = %s and n.expire_le = 'infinity'""",
+                 (h["fuseau"], JOURS_NUMERO, hotel_id))
+    conn.execute("""update numeros_etapes n set expire_le = (a.debut at time zone %s) + make_interval(days => %s)
+                      from etapes e join appels a on a.id = e.appel_id
+                     where e.id = n.etape_id and n.hotel_id = %s and n.expire_le = 'infinity'""",
+                 (h["fuseau"], JOURS_NUMERO, hotel_id))
+
+
 def garder_numero(conn, hotel_id, appel_id, row, decroche: bool):
     """Numéro du correspondant, selon le choix de l'organisation (hotels.numeros_mode), toujours chiffré :
-    - « tous » : chaque appel avec l'extérieur, entrant ou sortant, 30 jours après l'appel ;
+    - « tous » : chaque appel avec l'extérieur, entrant ou sortant, 30 jours après l'appel (sans limite avec
+      l'option de prototype numeros_sans_limite) ;
     - « rappel » : 30 jours après un appel entrant manqué ; pour un appel entrant décroché, le temps de la synthèse
       (48 h au plus), qui dira s'il faut rappeler ;
     - « aucun » : rien. Jamais pour un appel interne."""
-    h = conn.execute("select numeros_mode, transcription, fuseau from hotels where id = %s", (hotel_id,)).fetchone()
+    h = conn.execute("select numeros_mode, numeros_sans_limite, transcription, fuseau from hotels where id = %s",
+                     (hotel_id,)).fetchone()
     mode = (h or {}).get("numeros_mode") or "aucun"
     if mode == "aucun" or _interne(row) or (mode == "rappel" and _sortant(row)) or _renvoi(conn, hotel_id, row):
         return
@@ -288,6 +312,8 @@ def garder_numero(conn, hotel_id, appel_id, row, decroche: bool):
         (attente, HEURES_ATTENTE_SYNTHESE, h["fuseau"], JOURS_NUMERO, h["fuseau"], JOURS_NUMERO, appel_id)).fetchone()["e"]
     if expire is None:
         return
+    if sans_limite(h):
+        expire = "infinity"
     conn.execute("insert into numeros_rappel (appel_id, hotel_id, numero_chiffre, expire_le) "
                  "select %s, %s, %s, %s where %s > now() on conflict (appel_id) do nothing",
                  (appel_id, hotel_id, securite.chiffrer(num), expire, expire))
@@ -301,12 +327,14 @@ def _num_long(n):
 def garder_numeros_etapes(conn, hotel_id, appel_id, row, sorties):
     """Numéros extérieurs vers lesquels l'appel a été transféré ou renvoyé (autres que le correspondant), chiffrés,
     30 jours après l'appel, si l'organisation affiche des numéros. `sorties` : [(etape_id, numéro)]."""
-    h = conn.execute("select numeros_mode, fuseau from hotels where id = %s", (hotel_id,)).fetchone()
+    h = conn.execute("select numeros_mode, numeros_sans_limite, fuseau from hotels where id = %s", (hotel_id,)).fetchone()
     if not sorties or not h or h["numeros_mode"] == "aucun":
         return
     client = _num_long(_externe(row))
     expire = conn.execute("select (debut at time zone %s) + make_interval(days => %s) e from appels where id = %s",
                           (h["fuseau"], JOURS_NUMERO, appel_id)).fetchone()["e"]
+    if expire and sans_limite(h):
+        expire = "infinity"
     for etape_id, num in sorties:
         num = _num_long(num)
         if num and num != client and expire:

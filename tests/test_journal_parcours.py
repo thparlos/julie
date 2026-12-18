@@ -193,6 +193,31 @@ with TestClient(main.app) as app:
     ok("sens-interne" in app.get(f"/h/{hid}/journal?filtre=internes").text, "journal : couleur des échanges internes")
     t = app.get(f"/h/{hid}/journal/appel/{a_tous}").text
     ok("Client #" in t and "· 06 88 88 88 88" in t and "appelle le 01 85 49 12 12" in t, "schéma : client, son numéro et le numéro appelé")
+    # Option de prototype : avec « tous », numéros gardés sans limite de durée, puis retour aux 30 jours
+    def duree(appel_id):
+        with db.proprio() as c:
+            return c.execute("select expire_le = 'infinity' infini, expire_le::text e from numeros_rappel where appel_id = %s",
+                             (appel_id,)).fetchone()
+    reg = {"objectif_decroche": "90", "jour_debut": "7", "jour_fin": "22"}
+    ok(not duree(a_tous)["infini"], "« tous » par défaut : 30 jours")
+    app.post(f"/h/{hid}/reglages", data={**reg, "numeros_mode": "tous", "numeros_sans_limite": "1"})
+    ok(duree(a_tous)["infini"] and duree(a_sort)["infini"], "prototype activé : les numéros déjà gardés le sont sans limite")
+    a_proto = appel("proto", 9, entree(), de="0677777777")
+    ok(duree(a_proto)["infini"], "prototype : un nouvel appel garde son numéro sans limite")
+    ok('name="numeros_sans_limite" value="1" checked' in app.get(f"/h/{hid}/reglages").text, "réglage affiché comme activé")
+    ok("06 77 77 77 77" in app.get(f"/h/{hid}/journal").text, "numéro sans limite affiché dans le journal")
+    app.post(f"/h/{hid}/reglages", data={**reg, "numeros_mode": "tous"})
+    with db.proprio() as c:
+        h_ = c.execute("select numeros_sans_limite from hotels where id = %s", (hid,)).fetchone()
+        attendu = c.execute("select ((a.debut at time zone h.fuseau) + interval '30 days')::text e from appels a "
+                            "join hotels h on h.id = a.hotel_id where a.id = %s", (a_proto,)).fetchone()["e"]
+    ok(not h_["numeros_sans_limite"] and not duree(a_proto)["infini"] and duree(a_proto)["e"] == attendu,
+       "prototype désactivé : chaque numéro revient à 30 jours après son appel")
+    app.post(f"/h/{hid}/reglages", data={**reg, "numeros_mode": "rappel", "numeros_sans_limite": "1"})
+    with db.proprio() as c:
+        ok(not c.execute("select numeros_sans_limite from hotels where id = %s", (hid,)).fetchone()["numeros_sans_limite"],
+           "l'option ne vaut qu'avec « tous »")
+    app.post(f"/h/{hid}/reglages", data={**reg, "numeros_mode": "tous"})
     t = app.get(f"/h/{hid}/journal/appel/{a_sort}").text
     ok("au 06 12 12 12 12" in t and "Numéro extérieur · 06 12 12 12 12" in t, "schéma sortant : numéro composé")
     # ---------------------------------------------------------------- contexte transmis à l'IA
