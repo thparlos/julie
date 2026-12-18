@@ -12,6 +12,7 @@ L'IA ne calcule aucun chiffre du tableau de bord : elle résume et classe, c'est
 """
 import json
 import re
+from datetime import date, datetime
 
 import httpx
 
@@ -20,6 +21,20 @@ import config
 ISSUES = ["Renseigné", "Réservation prise", "Réservation probable", "Problème résolu", "Demande transmise",
           "Rappel nécessaire", "Non résolu", "Autre"]
 RESSENTIS = ["Satisfait", "Neutre", "Impatient", "Mécontent"]
+
+# Demandes extraites dans la même passe que la synthèse (contrat « demandes-1 », voir db/0031).
+# null = le client ne l'a pas dit (inconnu) ; rien n'est deviné.
+SCHEMA_DEMANDES = "demandes-1"
+OBJETS = ["nouvelle_reservation", "modification", "annulation", "devis", "information", "reclamation", "indetermine"]
+PRESTATIONS = ["hebergement", "seminaire", "groupe", "evenement", "restaurant", "spa", "autre"]
+CONCLUSIONS = ["commande_confirmee", "refusee_par_hotel", "declinee_par_client", "reponse_apportee", "action_convenue",
+               "issue_inconnue"]
+LIENS = ["nouvelle", "suite_de", "incertain"]
+QUI = ["hotel", "client", "tiers"]
+QUOI = ["rappeler", "envoyer_devis", "envoyer_information", "verifier_disponibilite", "transmettre", "autre"]
+CANAUX = ["telephone", "email", "sms"]
+UNITES = ["total", "par_nuit", "par_chambre_nuit", "par_personne"]
+MAX_DEMANDES = 5
 
 LANGUES = {
     "fr": "Français", "en": "Anglais", "es": "Espagnol", "de": "Allemand", "it": "Italien", "pt": "Portugais",
@@ -170,6 +185,43 @@ SCHEMA = {
                 "reformulation": {"type": "string", "description": "la question reformulée, anonymisée"},
                 "repondu": {"type": "boolean", "description": "le client a-t-il obtenu une réponse"},
             }}},
+        "demandes": {"type": "array", "description": "chaque besoin identifiable du client, au plus 5", "items": {
+            "type": "object", "additionalProperties": False,
+            "required": ["lien", "lien_demande_id", "lien_raison", "objet", "prestation", "service", "date_arrivee",
+                         "date_depart", "chambres", "nuits", "participants", "montant_annonce", "montant_unite",
+                         "reference", "conclusion", "client_relance", "actions", "justification", "etape"],
+            "properties": {
+                "lien": {"type": "string", "enum": LIENS},
+                "lien_demande_id": {"type": ["integer", "null"], "description": "id pris dans demandes_precedentes si suite_de"},
+                "lien_raison": {"type": ["string", "null"], "description": "ce qui prouve que c'est la même demande"},
+                "objet": {"type": "string", "enum": OBJETS},
+                "prestation": {"type": ["string", "null"], "enum": [*PRESTATIONS, None]},
+                "service": {"type": ["string", "null"]},
+                "date_arrivee": {"type": ["string", "null"], "description": "AAAA-MM-JJ"},
+                "date_depart": {"type": ["string", "null"], "description": "AAAA-MM-JJ"},
+                "chambres": {"type": ["integer", "null"]},
+                "nuits": {"type": ["integer", "null"]},
+                "participants": {"type": ["integer", "null"]},
+                "montant_annonce": {"type": ["number", "null"]},
+                "montant_unite": {"type": ["string", "null"], "enum": [*UNITES, None]},
+                "reference": {"type": ["string", "null"], "description": "numéro de devis ou de réservation cité"},
+                "conclusion": {"type": "string", "enum": CONCLUSIONS},
+                "client_relance": {"type": "boolean"},
+                "actions": {"type": "array", "items": {
+                    "type": "object", "additionalProperties": False,
+                    "required": ["qui", "quoi", "canal", "echeance", "echeance_heure", "echeance_texte", "service"],
+                    "properties": {
+                        "qui": {"type": ["string", "null"], "enum": [*QUI, None]},
+                        "quoi": {"type": "string", "enum": QUOI},
+                        "canal": {"type": ["string", "null"], "enum": [*CANAUX, None]},
+                        "echeance": {"type": ["string", "null"], "description": "AAAA-MM-JJ"},
+                        "echeance_heure": {"type": ["string", "null"], "description": "HH:MM"},
+                        "echeance_texte": {"type": ["string", "null"], "description": "les mots employés"},
+                        "service": {"type": ["string", "null"]},
+                    }}},
+                "justification": {"type": "string", "description": "reformulation fidèle et anonymisée, 200 caractères"},
+                "etape": {"type": ["integer", "null"]},
+            }}},
     },
 }
 
@@ -204,14 +256,41 @@ Tu produis un objet JSON :
   d'autres appels (« Horaires du restaurant », pas « Le client veut savoir si le restaurant ouvre lundi ») ;
   le service qui a traité la question d'après le parcours (null si inconnu) ; une reformulation
   courte et anonymisée de la question ; repondu = true si le client a obtenu une réponse.
+- demandes : chaque besoin identifiable du client (au plus 5), même si l'appel s'est bien passé : une
+  réservation, une modification, une annulation, un devis, une information, une réclamation. Un appel peut en
+  contenir plusieurs ; [] pour un échange interne ou une conversation sans besoin. Pour chacune, des faits
+  simples, et null pour tout ce qui n'a pas été dit (ne devine jamais) :
+  - objet ; prestation (hebergement, seminaire, groupe, evenement, restaurant, spa, autre) ; service concerné.
+  - date_arrivee, date_depart (AAAA-MM-JJ, calculées à partir de « appel.date » quand le client dit « samedi »
+    ou « le 12 mars ») ; chambres, nuits, participants ; montant_annonce avec son unité (total, par_nuit,
+    par_chambre_nuit, par_personne) ; reference : un numéro de devis ou de réservation s'il est cité (il ne
+    sera jamais affiché).
+  - conclusion : commande_confirmee (réservation ou commande faite pendant l'appel), refusee_par_hotel (complet,
+    impossible), declinee_par_client (le client renonce), reponse_apportee (information donnée, rien à faire
+    ensuite), action_convenue (quelqu'un doit faire quelque chose ensuite), issue_inconnue (l'appel ne permet
+    pas de le savoir, par exemple il est coupé).
+  - client_relance : true si le client dit attendre encore quelque chose qu'on lui avait promis.
+  - actions : ce qui a été convenu, avec qui le fait. « Je vous rappelle » dit par l'hôtel : qui = hotel ;
+    « je vous rappellerai » dit par le client : qui = client. quoi (rappeler, envoyer_devis,
+    envoyer_information, verifier_disponibilite, transmettre, autre), canal (telephone, email, sms),
+    echeance (AAAA-MM-JJ) et echeance_heure (HH:MM) seulement si une échéance a été dite, echeance_texte = les
+    mots employés (« d'ici mercredi »).
+  - lien : si « demandes_precedentes » contient la même demande (même séjour, même groupe, même devis),
+    suite_de avec son id dans lien_demande_id et, dans lien_raison, ce qui le montre (mêmes dates, même
+    taille, même référence). nouvelle si c'est une autre demande. incertain si tu ne peux pas trancher, par
+    exemple « c'est réservé » sans précision alors que plusieurs demandes sont possibles.
+  - justification : une phrase fidèle à ce qui a été dit, anonymisée (au plus 200 caractères).
+  - etape : l'étape du parcours où la demande a été exprimée, si on le sait.
 
-Anonymisation obligatoire, dans resume, reformulation, suivi et contexte : n'écris jamais de nom de personne, de
+Anonymisation obligatoire, dans resume, reformulation, suivi, contexte, justification, lien_raison et
+echeance_texte : n'écris jamais de nom de personne, de
 numéro de téléphone, d'e-mail, d'adresse postale, de numéro de chambre, de réservation, de carte
 bancaire, de dossier ou de document. Écris « le client », « la cliente », « un membre du personnel », « une
 réservation ». Les dates, horaires, prix et nombres de nuits ou de personnes sont autorisés.
 
 N'invente rien. Si la transcription est vide ou inintelligible, resume = « Conversation inaudible
-ou trop courte. », issue = « Autre », ressenti = null, a_rappeler = false, sujets = []. Ne relève pas les formules de politesse."""
+ou trop courte. », issue = « Autre », ressenti = null, a_rappeler = false, sujets = [], demandes = []. Ne relève pas
+les formules de politesse."""
 
 
 def _extraire_json(texte: str) -> dict:
@@ -229,7 +308,89 @@ def _extraire_json(texte: str) -> dict:
     raise ErreurIA("La synthèse renvoyée n'est pas un JSON valide.")
 
 
-def valider(brut: dict, transcription_langue: str | None = None) -> dict:
+def _date(v):
+    """AAAA-MM-JJ plausible (pas plus de 3 ans d'écart avec aujourd'hui), sinon None."""
+    try:
+        d = datetime.strptime(str(v or "").strip()[:10], "%Y-%m-%d").date()
+    except ValueError:
+        return None
+    return d if abs((d - date.today()).days) <= 3 * 366 else None
+
+
+def _heure(v):
+    m = re.fullmatch(r"([01]?\d|2[0-3])[:h]([0-5]\d)", str(v or "").strip())
+    return f"{int(m.group(1)):02d}:{m.group(2)}" if m else None
+
+
+def _entier(v, maxi):
+    if isinstance(v, bool):
+        return None
+    try:
+        n = int(v)
+    except (TypeError, ValueError):
+        return None
+    return n if 0 <= n <= maxi and float(v) == n else None
+
+
+def _montant(v):
+    if isinstance(v, bool) or v is None:
+        return None
+    try:
+        n = round(float(v), 2)
+    except (TypeError, ValueError):
+        return None
+    return n if 0 < n < 10_000_000 else None
+
+
+def _parmi(v, valeurs):
+    return v if v in valeurs else None
+
+
+def _texte(v, n):
+    return re.sub(r"\s+", " ", anonymiser(str(v or ""))).strip()[:n] or None
+
+
+def valider_demandes(brut, candidats: set[int] = frozenset()) -> list[dict]:
+    """Nettoie les demandes renvoyées par le modèle : valeurs permises, null pour ce qui n'est pas sûr, textes
+    anonymisés. Un lien vers une demande qui n'était pas proposée au modèle devient « incertain »."""
+    res = []
+    for d in (brut if isinstance(brut, list) else [])[:MAX_DEMANDES]:
+        if not isinstance(d, dict) or d.get("objet") not in OBJETS:
+            continue
+        justification = _texte(d.get("justification"), 200)
+        if not justification:
+            continue
+        lien, lien_id = (d.get("lien") if d.get("lien") in LIENS else "incertain"), None
+        if lien == "suite_de":
+            lien_id = _entier(d.get("lien_demande_id"), 2**62)
+            if lien_id is None or lien_id not in candidats:
+                lien, lien_id = "incertain", None
+        arrivee, depart = _date(d.get("date_arrivee")), _date(d.get("date_depart"))
+        if arrivee and depart and depart < arrivee:
+            depart = None
+        actions = []
+        for a in (d.get("actions") if isinstance(d.get("actions"), list) else [])[:5]:
+            if not isinstance(a, dict) or a.get("quoi") not in QUOI:
+                continue
+            actions.append({"qui": _parmi(a.get("qui"), QUI), "quoi": a["quoi"], "canal": _parmi(a.get("canal"), CANAUX),
+                            "echeance": _date(a.get("echeance")), "echeance_heure": _heure(a.get("echeance_heure")),
+                            "echeance_texte": _texte(a.get("echeance_texte"), 80), "service": _texte(a.get("service"), 80)})
+        conclusion = d.get("conclusion") if d.get("conclusion") in CONCLUSIONS else "issue_inconnue"
+        reference = re.sub(r"[^0-9A-Za-z]", "", str(d.get("reference") or "")).upper()
+        montant = _montant(d.get("montant_annonce"))
+        res.append({
+            "lien": lien, "lien_demande_id": lien_id, "lien_raison": _texte(d.get("lien_raison"), 200) if lien != "nouvelle" else None,
+            "objet": d["objet"], "prestation": _parmi(d.get("prestation"), PRESTATIONS), "service": _texte(d.get("service"), 80),
+            "date_arrivee": arrivee, "date_depart": depart, "chambres": _entier(d.get("chambres"), 1000),
+            "nuits": _entier(d.get("nuits"), 365), "participants": _entier(d.get("participants"), 10000),
+            "montant_annonce": montant, "montant_unite": _parmi(d.get("montant_unite"), UNITES) if montant else None,
+            "reference": reference if 4 <= len(reference) <= 40 else None,   # gardé en mémoire, puis haché (audio.py)
+            "conclusion": conclusion, "client_relance": d.get("client_relance") is True, "actions": actions,
+            "justification": justification, "etape": _entier(d.get("etape"), 100)})
+    return res
+
+
+def valider(brut: dict, transcription_langue: str | None = None, candidats: set[int] = frozenset()) -> dict:
     """Nettoie la réponse du modèle : types, valeurs autorisées, longueurs, anonymisation."""
     if not isinstance(brut, dict):
         raise ErreurIA("Synthèse vide.")
@@ -265,23 +426,28 @@ def valider(brut: dict, transcription_langue: str | None = None) -> dict:
                        "repondu": s.get("repondu") if isinstance(s.get("repondu"), bool) else None})
     return {"resume": resume, "issue": issue, "ressenti": ressenti, "a_rappeler": a_rappeler,
             "suivi": suivi if a_rappeler else None, "suivi_service": suivi_service if a_rappeler else None,
-            "contexte": contexte, "langue": langue, "langues": langues, "sujets": sujets}
+            "contexte": contexte, "langue": langue, "langues": langues, "sujets": sujets,
+            "demandes": valider_demandes(brut.get("demandes"), candidats)}
 
 
 def synthetiser(transcription: str, parcours: list[dict], catalogue: list[dict],
                 langue_detectee: str | None = None, http: httpx.Client | None = None,
-                precedents: list[dict] | None = None, appel: dict | None = None) -> dict:
+                precedents: list[dict] | None = None, appel: dict | None = None,
+                demandes_precedentes: list[dict] | None = None) -> dict:
     """Transcription + parcours de l'appel + catalogue de sujets + appels précédents du même client
-    → synthèse validée et anonymisée, avec les jetons consommés (clés `jetons_entree`, `jetons_sortie`)."""
+    + demandes déjà extraites de ses appels précédents (candidates à un rapprochement)
+    → synthèse validée et anonymisée, avec ses demandes et les jetons consommés (`jetons_entree`, `jetons_sortie`)."""
+    demandes_precedentes = (demandes_precedentes or [])[:10]
     contenu = json.dumps({
         "catalogue": [{"code": c["code"], "libelle": c["libelle"]} for c in catalogue[:120]],
         "appel": appel or {"type": "entrant", "appelant": "client ou correspondant extérieur"},
         "parcours": parcours,
         "appels_precedents": (precedents or [])[:5],
+        "demandes_precedentes": demandes_precedentes,
         "langue_detectee": langue_detectee,
         "transcription": transcription[:30000],
     }, ensure_ascii=False)
-    corps = {"model": config.IA_SYNTHESE_MODELE, "temperature": 0.1, "max_tokens": 1500,
+    corps = {"model": config.IA_SYNTHESE_MODELE, "temperature": 0.1, "max_tokens": 3000,
              "messages": [{"role": "system", "content": SYSTEME}, {"role": "user", "content": contenu}]}
     client = http or httpx.Client(timeout=180)
     try:
@@ -311,7 +477,7 @@ def synthetiser(transcription: str, parcours: list[dict], catalogue: list[dict],
         texte = rep["choices"][0]["message"]["content"]
     except (ValueError, KeyError, IndexError, TypeError):
         raise ErreurIA("Réponse illisible du service de synthèse.") from None
-    res = valider(_extraire_json(texte), langue_detectee)
+    res = valider(_extraire_json(texte), langue_detectee, {d["id"] for d in demandes_precedentes if "id" in d})
     usage = rep.get("usage") or {}
     res["jetons_entree"] = int(usage.get("prompt_tokens") or 0)
     res["jetons_sortie"] = int(usage.get("completion_tokens") or 0)
