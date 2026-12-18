@@ -169,6 +169,14 @@ with TestClient(main.app):
     r = cons.post(f"/h/{hid}/numeros-frequents", data={"code": chambres[:4], "categorie": "chambres"})
     ok("45 appel(s) mis à jour" in r.text and "Téléphones des chambres" in r.text, "classé « Téléphones des chambres »")
     ok("numéro fréquent" not in cons.get(f"/h/{hid}/demandes").text, "classé : plus de bandeau")
+    r = cons.post(f"/h/{hid}/numeros-frequents", data={"code": chambres[:4], "categorie": "relais"})
+    ok("Par quelle ligne arrivent les clients déjà sur place" in r.text and "0185490270" in r.text,
+       "relais : ses lignes d'arrivée sont proposées")
+    r = cons.post(f"/h/{hid}/numeros-frequents/lignes", data={"code": chambres[:4], "ligne_185490270": "1"})
+    with db.proprio() as c:
+        n = c.execute("select count(*) filter (where categorie = 'chambres') ch, count(*) filter (where categorie = 'relais') re "
+                      "from appels where origine_empreinte = %s", (chambres,)).fetchone()
+    ok("1 ligne(s)" in r.text and n["ch"] > 0 and n["re"] > 0, f"ligne cochée : ses appels comptent comme les chambres ({n})")
     ok(cons.post(f"/h/{voisin}/numeros-frequents", data={"code": chambres[:4], "categorie": "chambres"},
                  follow_redirects=False).status_code in (302, 303, 403, 404), "autre organisation : refusé")
     r = cons.post(f"/h/{hid}/demandes/{dA}/repondre", data={"choix": "tentative"}, follow_redirects=False)

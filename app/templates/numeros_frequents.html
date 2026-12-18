@@ -25,6 +25,13 @@
     <form method="post" action="/h/{{ h.id }}/numeros-frequents" class="ligne"><input type="hidden" name="code" value="{{ r.code }}">
       <span class="discret">C'est :</span>
       {% for k, v in categories.items() %}<button class="{{ 'btn' if r.categorie == k else 'btn2' }} petit" name="categorie" value="{{ k }}"{% if r.categorie == k %} aria-pressed="true"{% endif %}>{{ v }}</button>{% endfor %}</form>
+    {% if r.categorie == 'relais' and r.lignes_appelees %}
+    <form method="post" action="/h/{{ h.id }}/numeros-frequents/lignes" class="relais-lignes"><input type="hidden" name="code" value="{{ r.code }}">
+      <p><strong>Par quelle ligne arrivent les clients déjà sur place ?</strong> <span class="discret">Les appels arrivés par une ligne cochée sont traités comme ceux des chambres : jamais de fiche de vente. Les autres restent de vrais clients.</span></p>
+      {% for l in r.lignes_appelees %}<label class="ligne-case"><input type="checkbox" name="ligne_{{ l.suffixe }}" value="1"{% if l.suffixe in (r.lignes_sur_place or []) %} checked{% endif %}>
+        <span><strong>{{ l.did }}</strong>{% if l.arrivee %} → {{ l.arrivee }}{% endif %} <span class="discret">· {{ l.n }} appel{{ 's' if l.n > 1 }}</span></span></label>{% endfor %}
+      <button class="btn2 petit">Enregistrer les lignes</button>
+    </form>{% endif %}
   </section>
 {% endfor %}
 </div>

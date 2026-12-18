@@ -656,3 +656,6 @@ body.fenetre-ouverte{overflow:hidden}
 .numero-code{font-size:17px}.numero-freq .fiche-chiffres{grid-template-columns:repeat(3,1fr)}
 .numero-exemples{margin:0;padding-left:18px;font-size:13.5px;color:#24302D}
 .numero-freq form.ligne{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.relais-lignes{margin-top:12px;padding-top:12px;border-top:1px solid var(--bord,#E3E8E6);display:flex;flex-direction:column;gap:6px}
+.relais-lignes p{margin:0 0 4px}.relais-lignes .btn2{align-self:flex-start;margin-top:6px}
+.ligne-case{display:flex;gap:8px;align-items:center;cursor:pointer}
