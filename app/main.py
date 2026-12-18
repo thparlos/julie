@@ -2139,7 +2139,7 @@ def reglages(request: Request, hid: str, enregistre: int = 0, erreur: str = "", 
     exiger(moi, hid, "administration")
     with db.proprio() as c:
         r = c.execute("select objectif_decroche, jour_debut, jour_fin, transcription, transcription_depuis, "
-                      "numeros_mode from hotels where id = %s", (hid,)).fetchone()
+                      "numeros_mode, numeros_sans_limite from hotels where id = %s", (hid,)).fetchone()
         services_hotel(c, hid)
         services = c.execute("select id, nom, objectif_decroche from services where hotel_id = %s order by nom",
                              (hid,)).fetchall()
@@ -2261,12 +2261,13 @@ async def enregistrer_reglages(request: Request, hid: str):
     with db.proprio() as c:
         c.execute("update hotels set objectif_decroche = %s, jour_debut = %s, jour_fin = %s, "
                   "transcription_depuis = case when %s and not transcription then now() else transcription_depuis end, "
-                  "transcription = %s, numeros_mode = %s, numeros_a_rappeler = %s where id = %s",
+                  "transcription = %s, numeros_mode = %s, numeros_a_rappeler = %s, numeros_sans_limite = %s where id = %s",
                   (objectif, debut, fin, f.get("transcription") == "1", f.get("transcription") == "1",
-                   mode_num, mode_num != "aucun", hid))
+                   mode_num, mode_num != "aucun", mode_num == "tous" and f.get("numeros_sans_limite") == "1", hid))
         if mode_num == "aucun":                          # désactivé : les numéros gardés sont effacés tout de suite
             c.execute("delete from numeros_rappel where hotel_id = %s", (hid,))
             c.execute("delete from numeros_etapes where hotel_id = %s", (hid,))
+        collecte.appliquer_duree_numeros(c, hid)
         for s in c.execute("select id from services where hotel_id = %s", (hid,)).fetchall():
             c.execute("update services set objectif_decroche = %s where id = %s",
                       (nombre(f"service_{s['id']}", 1, 100), s["id"]))

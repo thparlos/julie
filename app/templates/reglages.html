@@ -65,6 +65,7 @@
   <label class="case"><input type="radio" name="numeros_mode" value="aucun"{% if mn == 'aucun' %} checked{% endif %}> Aucun numéro (empreinte seulement)</label>
   <label class="case"><input type="radio" name="numeros_mode" value="rappel"{% if mn == 'rappel' %} checked{% endif %}> Seulement les personnes à rappeler (appel manqué, message laissé, rappel demandé) : le numéro disparaît une fois le rappel fait</label>
   <label class="case"><input type="radio" name="numeros_mode" value="tous"{% if mn == 'tous' %} checked{% endif %}> Tous les appels avec l'extérieur, entrants et sortants</label>
+  <label class="case" style="margin-left:26px"><input type="checkbox" name="numeros_sans_limite" value="1"{% if r.numeros_sans_limite %} checked{% endif %}> <span><strong>Prototype</strong> : avec « Tous », garder les numéros sans limite de durée (au lieu de 30 jours). À décocher après le prototype : les numéros reviennent alors à 30 jours après leur appel, et les plus anciens sont effacés dans l'heure.</span></label>
   <div><button class="btn">Enregistrer les réglages</button></div>
 </form>
 {% with ouvert=(enreg is defined and enreg) %}{% include "partiels/guide_enregistrement.html" %}{% endwith %}
