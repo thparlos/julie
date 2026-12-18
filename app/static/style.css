@@ -545,3 +545,8 @@ summary.btn3::-webkit-details-marker{display:none}
 .dem-retour{display:flex;flex-direction:column;gap:12px}.dem-retour fieldset{border:0;padding:0;display:flex;flex-wrap:wrap;gap:8px;align-items:center}
 .dem-retour legend{font-weight:600;margin-bottom:6px;width:100%}
 .dem-compte{display:inline;font-size:17px}details>summary{cursor:pointer}
+
+/* Priorité des demandes à suivre : rouge = priorité haute, orange = à suivre de près */
+.badge.prio-haute{background:#fbe3e1;color:#a3231a}
+.badge.prio-suivre{background:#fdebd3;color:#8a4b00}
+.prio-libelle{display:block;font-size:13.5px;margin:2px 0}

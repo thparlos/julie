@@ -1179,7 +1179,10 @@ async def repondre_demande(request: Request, hid: str, did: int):
             suivi.corriger(c, did, choix, moi["id"],
                            montant=float(montant) if re.fullmatch(r"\d{1,9}(\.\d{1,2})?", montant) else None)
         elif choix == "pas_encore":
-            info = "D'accord : la fiche reste dans la liste."
+            action = int(f.get("action_id") or 0)
+            if action and c.execute("select 1 from actions where id = %s and demande_id = %s", (action, did)).fetchone():
+                suivi.confirmer_a_faire(c, did, action, moi["id"])
+            info = "D'accord : la fiche reste à traiter."
         else:
             raise HTTPException(400, "Réponse inconnue.")
         suivi.recalculer(c, did, suivi.maintenant_local(c, hid))
