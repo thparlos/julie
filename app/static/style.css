@@ -637,16 +637,22 @@ summary.btn3::-webkit-details-marker{display:none}
 .dem-clore{margin-top:10px;display:flex;flex-wrap:wrap;gap:4px;align-items:center}
 .dem-fil-client li[data-appel]{cursor:pointer}.dem-fil-client li.lie{background:var(--accent-doux)}
 .dem-fil-client li.lie::before{background:var(--accent);border-color:var(--accent)}
-.fenetre{position:fixed;inset:0;z-index:60;background:rgba(14,24,22,.45);display:flex;align-items:flex-start;justify-content:center;padding:4vh 3vw}
-.fenetre .panneau{background:#fff;border-radius:14px;width:min(1500px,100%);max-height:92vh;overflow:auto;padding:18px 22px;box-shadow:0 20px 60px rgba(0,0,0,.25)}
-.fenetre .ferme{float:right;margin-left:10px}
-.fenetre .frise{margin-top:12px}.fenetre .pas{flex-basis:220px}
-.fenetre-appel .volet-detail{display:grid;grid-template-columns:minmax(0,1fr) 340px;gap:16px;margin-top:8px}
-.fenetre-appel .volet-fiche{position:static;max-height:none}
-@media (max-width:1000px){.fenetre-appel .volet-detail{grid-template-columns:1fr}}
+.dem-fenetre{position:fixed;inset:0;z-index:60;background:rgba(14,24,22,.45);display:flex;align-items:flex-start;justify-content:center;padding:4vh 3vw}
+.dem-fenetre .panneau{background:#fff;border-radius:14px;width:min(1500px,100%);max-height:92vh;overflow:auto;padding:18px 22px;box-shadow:0 20px 60px rgba(0,0,0,.25)}
+.dem-fenetre .ferme{float:right;margin-left:10px}
+.dem-fenetre .frise{margin-top:12px}.dem-fenetre .pas{flex-basis:220px}
+.dem-fenetre-appel .volet-detail{display:grid;grid-template-columns:minmax(0,1fr) 340px;gap:16px;margin-top:8px}
+.dem-fenetre-appel .volet-fiche{position:static;max-height:none}
+@media (max-width:1000px){.dem-fenetre-appel .volet-detail{grid-template-columns:1fr}}
 body.fenetre-ouverte{overflow:hidden}
 /* Pleine largeur, listes longues qui défilent dans leur cadre */
 .contenu{max-width:1760px}
 .journal-grille>.carte{position:sticky;top:12px;display:flex;flex-direction:column;max-height:calc(100vh - 24px)}
 .journal-grille>.carte>.appels{overflow:auto;flex:1 1 auto}
 .journal-grille .volet-fiche{max-height:calc(100vh - 24px)}
+/* Numéros fréquents */
+.numeros-liste{display:grid;grid-template-columns:repeat(auto-fill,minmax(520px,1fr));gap:12px}
+.numero-freq{display:flex;flex-direction:column;gap:8px}.numero-freq.suspect{border-left:5px solid #e08a1e}
+.numero-code{font-size:17px}.numero-freq .fiche-chiffres{grid-template-columns:repeat(3,1fr)}
+.numero-exemples{margin:0;padding-left:18px;font-size:13.5px;color:#24302D}
+.numero-freq form.ligne{display:flex;flex-wrap:wrap;gap:6px;align-items:center}

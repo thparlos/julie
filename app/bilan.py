@@ -402,7 +402,7 @@ def construire(c, hotel_id, A, debut, fin, syn, types, demande: str | None = Non
     # rappels : appels du même client jusqu'à 7 jours après la fin de la période
     suivants = defaultdict(list)
     for r in c.execute("select origine_empreinte, debut from appels where hotel_id = %s and type = 'Inbound' "
-                       "and debut >= %s and debut < %s and origine_empreinte is not null",
+                       "and debut >= %s and debut < %s and origine_empreinte is not null and categorie is null",
                        (hotel_id, debut, fin + timedelta(days=RAPPEL_JOURS))):
         suivants[r["origine_empreinte"]].append(r["debut"])
     return {

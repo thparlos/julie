@@ -17,11 +17,12 @@ from datetime import date, datetime, time, timedelta
 from psycopg.types.json import Jsonb
 
 import db
+import horaires
 import ia
 
 log = logging.getLogger("julie.suivi")
 
-MOTEUR = "suivi-2"
+MOTEUR = "suivi-4"
 OUVRANTES = {"nouvelle_reservation", "modification", "annulation", "devis"}
 PRESTATIONS_PRECISES = {"seminaire", "evenement", "groupe"}
 REFUS = {"refusee_par_hotel", "declinee_par_client"}
@@ -56,6 +57,9 @@ REGLES = {
                             "reste à faire."),
     "R10": (1, "a_traiter", "Proposer un rappel lorsque le client a rappelé l'hôtel sans obtenir de réponse depuis le "
                             "dernier échange, et que plus rien n'était attendu de l'hôtel."),
+    "R11": (1, "a_traiter", "Proposer un rappel dès l'ouverture lorsqu'une demande de réservation (hébergement, "
+                            "séminaire, groupe, événement) a été faite quand le service concerné était fermé, que le "
+                            "client est joignable et qu'aucun échange n'a eu lieu depuis."),
     "A1": (1, "en_attente_client", "Ne rien proposer lorsque seul le client (ou un tiers) doit encore agir, ou que "
                                    "l'hôtel a fait ce qu'il avait promis."),
 }
@@ -184,6 +188,40 @@ def taille_txt(d) -> str | None:
     return None
 
 
+VENTES = {"hebergement", "seminaire", "groupe", "evenement"}
+TYPES_VENTE = {"vente": "Vente d'hébergement", "annexe": "Vente annexe", "service": "Suivi de service"}
+
+
+def type_vente(d: dict) -> str:
+    """vente : une réservation d'hébergement (ou un séminaire, un groupe, un événement) encore à concrétiser ;
+    annexe : spa, restaurant… souvent pour un client déjà réservé ; service : rien à vendre. D'après « a_vendre »
+    quand l'extraction le donne, sinon déduit de l'objet et de la prestation (extractions plus anciennes)."""
+    av = d.get("a_vendre")
+    if av:
+        return "vente" if av in VENTES else "service" if av == "rien" else "annexe"
+    if d.get("sejour_reserve") == "oui":
+        return "annexe" if d.get("prestation") in ("spa", "restaurant") else "service"
+    if d.get("prestation") in ("spa", "restaurant"):
+        return "annexe"
+    if d.get("objet") in ("reclamation", "annulation", "modification"):
+        return "service"
+    if d.get("objet") in ("nouvelle_reservation", "devis") or d.get("prestation") in VENTES:
+        return "vente"
+    return "service"
+
+
+def hors_horaires(d: dict, evenements: list) -> datetime | None:
+    """La demande a été faite quand son service était fermé (horaires réglés par l'équipe), et aucun échange n'a eu
+    lieu depuis : renvoie la réouverture qui suit la demande. Sinon None."""
+    h, debut = d.get("horaires"), d.get("ouverte_le")
+    if not h or not debut or horaires.ouvert(h, debut) is not False:
+        return None
+    dern = dernier_echange(sorted(evenements, key=_tri))
+    if dern is not None and dern > debut:
+        return None
+    return horaires.prochaine_ouverture(h, debut)
+
+
 def priorite(d: dict, r: dict, actions: list, evenements: list, maintenant: datetime) -> dict:
     """Priorité opérationnelle, jamais une probabilité de vente.
     Haute : l'hôtel a la main (R1, R2, R8, R10), le besoin est précis (dates ou taille) et un fait justifie d'agir
@@ -221,9 +259,26 @@ def priorite(d: dict, r: dict, actions: list, evenements: list, maintenant: date
     dern = dernier_echange(evs)
     if any(dern is None or e["survenu_le"] > dern for e in relances(evs)):
         faits.append({"fait": "le client a rappelé", "provenance": "yeastar", "role": "urgence"})
+    ferme = hors_horaires(d, evs)
+    if ferme:
+        # Demande faite quand le service était fermé : le client n'a pas pu conclure, c'est à l'hôtel de reprendre
+        # contact. Le moment d'agir est la réouverture : avant, c'est un contexte ; dès qu'il ouvre, une urgence.
+        if maintenant >= ferme:
+            faits.append({"fait": f"demandé quand {d['service']} était fermé", "provenance": "horaires",
+                          "role": "urgence"})
+        elif promesse is None:
+            promesse = f"À rappeler dès l'ouverture, {quand(ferme)}"
+            faits.append({"fait": f"demandé quand {d['service']} était fermé", "provenance": "horaires",
+                          "role": "contexte"})
     urgences = [f["fait"] for f in faits if f["role"] == "urgence"]
+    tv = type_vente(d)
+    if r["etat"] in ("a_traiter", "a_verifier") and tv != "vente":
+        # Ventes annexes et suivi de service : jamais devant une réservation d'hébergement à concrétiser.
+        motif = promesse or ACTION_SUGGEREE.get(r["regle"]) or "À vérifier"
+        libelle = " · ".join(x for x in [TYPES_VENTE[tv], arrivee, motif] if x)
+        return {"priorite": "courant", "priorite_libelle": libelle, "priorite_faits": faits}
     if r["etat"] in ("a_traiter", "a_verifier"):
-        haute = r["etat"] == "a_traiter" and r["regle"] in ("R1", "R2", "R8", "R10") \
+        haute = r["etat"] == "a_traiter" and r["regle"] in ("R1", "R2", "R8", "R10", "R11") \
             and (d.get("date_arrivee") or d.get("chambres") or d.get("participants")) and urgences
         niveau = "haute" if haute else "suivre"
         motif = None if haute else (promesse or ACTION_SUGGEREE.get(r["regle"]) or "À vérifier")
@@ -387,7 +442,16 @@ def _evaluer(d: dict, actions: list, evenements: list, maintenant: datetime, joi
                                                  "pour rappeler le client.")
         return resultat("R10", crit)
 
-    # 7 et 8. Plus rien à faire pour l'hôtel.
+    # 7. Demande de réservation faite service fermé (« rappelez demain ») : le client n'a pas pu conclure, même s'il
+    # a dit qu'il rappellerait. L'hôtel reprend la main à l'ouverture.
+    ferme = hors_horaires(d, evs)
+    if ferme and type_vente(d) == "vente" and joignable:
+        return resultat("R11", [_critere("Demande faite service fermé",
+                                         f"{d['service']} fermé le {quand(d['ouverte_le'])}", "horaires", "déclencheur",
+                                         True, "D'après les horaires réglés pour ce service."),
+                                _critere("Réouverture", quand(ferme), "horaires", "contexte", True), suite_c, valeur_c])
+
+    # 8 et 9. Plus rien à faire pour l'hôtel.
     if ouvertes or acts or d.get("conclusion_origine") not in (None, "issue_inconnue"):
         return resultat("A1", [_critere("Prochaine étape", "Attendue du client" if ouvertes else "Faite par l'hôtel",
                                         "extraction", "motif de blocage", True)])
@@ -402,6 +466,11 @@ def maintenant_local(c, hotel_id) -> datetime:
 
 def charger(c, demande_id, jusqu_a: datetime | None = None):
     d = c.execute("select * from demandes where id = %s", (demande_id,)).fetchone()
+    if d is not None:
+        d = dict(d)
+        h = c.execute("select horaires from services where hotel_id = %s and nom = %s",
+                      (d["hotel_id"], d.get("service"))).fetchone() if d.get("service") else None
+        d["horaires"] = h["horaires"] if h else None
     actions = c.execute("select * from actions where demande_id = %s order by id", (demande_id,)).fetchall()
     evs = c.execute("select * from evenements_suivi where demande_id = %s order by survenu_le, id", (demande_id,)).fetchall()
     if jusqu_a is not None:
@@ -523,12 +592,14 @@ def _creer(c, de, appel, contact):
     d = c.execute("""insert into demandes (hotel_id, contact_empreinte, objet, prestation, service, date_arrivee, date_depart,
                                            chambres, nuits, participants, montant_annonce, montant_unite,
                                            reference_empreinte, conclusion_origine, justification, appel_origine_id,
-                                           rang_origine, schema_version, ouverte_le)
-                     values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) returning id""",
+                                           rang_origine, schema_version, ouverte_le, sejour_reserve, a_vendre)
+                     values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                     returning id""",
                   (appel["hotel_id"], contact, de["objet"], de["prestation"], de["service"], de["date_arrivee"],
                    de["date_depart"], de["chambres"], de["nuits"], de["participants"], de["montant_annonce"],
                    de["montant_unite"], de["reference_empreinte"], de["conclusion"], de["justification"], appel["id"],
-                   de["rang"], de["schema_version"], appel["debut"])).fetchone()["id"]
+                   de["rang"], de["schema_version"], appel["debut"], de.get("sejour_reserve"),
+                   de.get("a_vendre"))).fetchone()["id"]
     c.execute("""insert into demande_appels (demande_id, appel_id, rang, etape, role, certitude, source)
                  values (%s, %s, %s, %s, 'origine', 'certain', 'extraction')""", (d, appel["id"], de["rang"], de["etape"]))
     p = parcours(c, appel)
@@ -568,11 +639,14 @@ def integrer_appel(c, appel_id) -> list:
                                   (appel_id, ia.SCHEMA_DEMANDES)).fetchone():
         return []
     c.execute("insert into suivi_integrations (appel_id, schema_version) values (%s, %s)", (appel_id, ia.SCHEMA_DEMANDES))
-    contact = appel["origine_empreinte"] if appel["type"] != "Internal" and not appel.get("renvoye") else None
+    if appel.get("categorie") in ("chambres", "equipe", "partenaire"):
+        return []                         # pas un client : jamais de fiche
+    contact = appel["origine_empreinte"] if appel["type"] != "Internal" and not appel.get("renvoye") \
+        and not appel.get("categorie") else None      # relais : de vrais clients, mais impossibles à relier
     des = c.execute("select * from demandes_extraites where appel_id = %s and schema_version = %s order by rang",
                     (appel_id, ia.SCHEMA_DEMANDES)).fetchall()
     cands = candidats(c, appel, contact)
-    touchees = []
+    touchees, creees = [], []
     for de in des:
         de = dict(de)
         de["actions"] = c.execute("select * from actions_extraites where demande_extraite_id = %s order by id",
@@ -601,8 +675,29 @@ def integrer_appel(c, appel_id) -> list:
                 touchees.append(d["id"])
             continue
         if qualifie:
-            touchees.append(_creer(c, de, appel, contact))
+            meme = next((x for x in creees if _meme_sejour(x[1], de)), None)
+            if meme:
+                # Un même appel, un même séjour : une seule fiche, qui reçoit aussi les actions de ce besoin.
+                _ajouter_actions(c, meme[0], de["actions"], appel["id"], appel["debut"])
+                if type_vente(de) == "vente" and type_vente(meme[1]) != "vente":
+                    c.execute("update demandes set a_vendre = %s, sejour_reserve = %s where id = %s",
+                              (de.get("a_vendre"), de.get("sejour_reserve"), meme[0]))
+                continue
+            did = _creer(c, de, appel, contact)
+            creees.append((did, de))
+            touchees.append(did)
     return touchees
+
+
+def _meme_sejour(a, b) -> bool:
+    """Deux besoins d'un même appel qui portent sur le même séjour : mêmes dates, ou dates dites une seule fois.
+    Un séminaire, un groupe ou un événement reste un achat distinct."""
+    distinct = lambda d: d.get("prestation") in ("seminaire", "evenement", "groupe")
+    if distinct(a) or distinct(b):
+        return False
+    if a.get("date_arrivee") and b.get("date_arrivee"):
+        return a["date_arrivee"] == b["date_arrivee"]
+    return True
 
 
 def observer_sortants(c, demande_id, maintenant) -> int:
@@ -615,7 +710,7 @@ def observer_sortants(c, demande_id, maintenant) -> int:
     n = 0
     for a in c.execute("""select a.id, a.debut, exists (select 1 from etapes e where e.appel_id = a.id and e.decroche_humain) dec
                             from appels a where a.hotel_id = %s and a.type = 'Outbound' and a.origine_empreinte = %s
-                             and not a.renvoye and a.debut > %s and a.debut <= %s order by a.debut""",
+                             and not a.renvoye and a.categorie is null and a.debut > %s and a.debut <= %s order by a.debut""",
                        (d["hotel_id"], d["contact_empreinte"], d["ouverte_le"], maintenant)).fetchall():
         action = next((r["id"] for r in reversed(rappels) if r["cree_le"] < a["debut"]), None)
         if evenement(c, demande_id, "contact_sortant" if a["dec"] else "tentative_sortante", a["debut"], "yeastar",
@@ -635,7 +730,7 @@ def observer_entrants(c, demande_id, maintenant) -> int:
     for a in c.execute("""select a.id, a.debut,
                                  exists (select 1 from etapes e where e.appel_id = a.id and e.decroche_humain) dec
                             from appels a where a.hotel_id = %s and a.type = 'Inbound' and a.origine_empreinte = %s
-                             and not a.renvoye and a.debut > %s and a.debut <= %s
+                             and not a.renvoye and a.categorie is null and a.debut > %s and a.debut <= %s
                              and not exists (select 1 from demande_appels da where da.demande_id = %s and da.appel_id = a.id)
                              and not exists (select 1 from extractions x where x.appel_id = a.id and x.schema_version = %s)
                            order by a.debut""",
@@ -784,7 +879,7 @@ def historique(c, demande_id) -> dict:
     decs = c.execute("select * from decisions where demande_id = %s order by id", (demande_id,)).fetchall()
     lignes = []
     for x in decs:
-        texte = {"a_traiter": "rappel proposé" if x["regle"] in ("R1", "R2", "R10") else "action proposée",
+        texte = {"a_traiter": "rappel proposé" if x["regle"] in ("R1", "R2", "R10", "R11") else "action proposée",
                  "a_verifier": "vérification demandée", "en_attente_client": "en attente du client",
                  "close_reservee": "réservation confirmée", "close_sans_suite": "close sans suite"}[x["etat_apres"]]
         if x["regle"] == "C1":
@@ -793,7 +888,7 @@ def historique(c, demande_id) -> dict:
     attrib = None
     fin = decs[-1] if decs else None
     if fin and fin["etat_apres"] == "close_reservee" and fin["attribution"]:
-        prop = next((x for x in decs if x["regle"] in ("R1", "R2", "R10")), None)
+        prop = next((x for x in decs if x["regle"] in ("R1", "R2", "R10", "R11")), None)
         conf = next((e for e in reversed(fin["evenements"]) if e["type"] == "confirmation_observee"), None)
         conf_le = datetime.fromisoformat(conf["le"]) if conf else fin["decide_le"]
         if fin["attribution"] == "resolue_sans_rappel":
@@ -807,11 +902,11 @@ def historique(c, demande_id) -> dict:
 # ------------------------------------------------------------------ page « Demandes à suivre »
 PROVENANCES = {"yeastar": "Observé dans Yeastar", "extraction": "Extrait de la conversation",
                "equipe": "Déclaré par l'équipe", "inconnu": "Inconnu", "callplot": "Vérifié par CallPlot",
-               "regle": "Règle de rapprochement"}
+               "regle": "Règle de rapprochement", "horaires": "Horaires du service"}
 ETATS = {"a_traiter": "À traiter", "a_verifier": "À vérifier", "en_attente_client": "En attente du client",
          "close_reservee": "Close, réservée", "close_sans_suite": "Close, sans suite"}
 ACTION_SUGGEREE = {"R1": "Rappeler le client", "R2": "Rappeler le client", "R8": "Faire ce qui a été promis",
-                   "R10": "Rappeler le client"}
+                   "R10": "Rappeler le client", "R11": "Rappeler le client dès l'ouverture"}
 CORRECTIONS = {"mauvais_motif": "Mauvais motif", "deja_traitee": "Demande déjà traitée",
                "transfert_repris": "Transfert en réalité repris", "mauvais_rapprochement": "Mauvais rapprochement",
                "client_devait_rappeler": "C'est le client qui devait rappeler", "doublon": "Doublon d'une autre fiche",
@@ -855,8 +950,16 @@ def liste(c, hotel_id, maintenant: datetime | None = None) -> dict:
         r["priorite"] = r["priorite"] or ("suivre" if r["etat"] in ("a_traiter", "a_verifier") else "courant")
         r["priorite_txt"] = PRIORITES[r["priorite"]]
         res[r["etat"]].append(r)
-    rang = {"haute": 0, "suivre": 1, "courant": 2}
+    # Ventes annexes et suivi de service : à part, sous les ventes d'hébergement.
+    res["annexe"], res["service"] = [], []
     for k in ("a_traiter", "a_verifier"):
+        garde = []
+        for r in res[k]:
+            r["type_vente"] = type_vente(r)
+            (garde if r["type_vente"] == "vente" else res[r["type_vente"]]).append(r)
+        res[k] = garde
+    rang = {"haute": 0, "suivre": 1, "courant": 2}
+    for k in ("a_traiter", "a_verifier", "annexe", "service"):
         res[k].sort(key=lambda r: (rang[r["priorite"]], 0 if r["en_retard"] else 1 if r["aujourdhui"] else 2,
                                    r["ouverte_le"]))
     return res
@@ -969,7 +1072,7 @@ def decision_source(c, demande_id):
 
 def premiere(listes) -> int | None:
     """La fiche ouverte par défaut : la première à traiter, sinon à vérifier."""
-    for k in ("a_traiter", "a_verifier", "en_attente_client"):
+    for k in ("a_traiter", "a_verifier", "annexe", "service", "en_attente_client"):
         if listes.get(k):
             return listes[k][0]["id"]
     return None

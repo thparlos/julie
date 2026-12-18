@@ -8,6 +8,7 @@ Base de test : PostgreSQL local sur le port 5499, toutes les migrations. Les ext
 import os, sys
 from datetime import datetime, date, time, timedelta
 from cryptography.fernet import Fernet
+from psycopg.types.json import Jsonb
 os.environ.update(JULIE_DB_PROPRIO="postgresql://julie_admin:a@/julie?host=/tmp&port=5499",
                   JULIE_DB_WEB="postgresql://julie_web:w@/julie?host=/tmp&port=5499",
                   JULIE_SECRET="s"*32, JULIE_CHIFFREMENT=Fernet.generate_key().decode(), JULIE_HMAC="h"*32,
@@ -120,7 +121,7 @@ ok(x["priorite_libelle"] == "4 chambres · arrivée demain · rappel promis en r
 ok({f["fait"]: f["role"] for f in x["priorite_faits"]} == {"4 chambres": "contexte", "arrivée demain": "urgence",
                                                             "rappel promis en retard": "urgence"},
    "faits de la priorité figés avec leur rôle")
-ok(x["moteur_version"] == "suivi-2", "version du moteur figée")
+ok(x["moteur_version"] == suivi.MOTEUR, "version du moteur figée")
 with db.proprio() as c:
     vl = c.execute("select * from v_demandes_suivi where demande_id = %s", (d1,)).fetchone()
     vo = c.execute("select * from v_demandes_etat where demande_id = %s", (d1,)).fetchone()
@@ -162,7 +163,7 @@ ok(derniere(d3)["regle"] == "A1", "un appel décroché sans contenu ne rend pas 
 passage(DEC15.replace(hour=18))
 ok(len(evs(d3, "relance_client")) == 1, "un second passage n'ajoute rien")
 
-# ------------------------------------------------------------------ 5. le spa : avant 11 h orange, après 11 h rouge
+# ------------------------------------------------------------------ 5. le spa : vente annexe, jamais devant une réservation
 c4 = securite.empreinte_numero("0611000104")
 with db.proprio() as c:
     a = appel(c, DEC18.replace(hour=8, minute=43), c4, service="Spa")
@@ -173,15 +174,22 @@ with db.proprio() as c:
 passage(DEC18.replace(hour=9))
 d4 = demande_de(a)
 x = derniere(d4)
-ok(x["priorite"] == "suivre" and x["priorite_libelle"] == "2 personnes · arrivée après-demain · Rappel promis avant 11 h",
-   f"9 h : à suivre de près, « {x['priorite_libelle']} »")
+ok(suivi.type_vente({"prestation": "spa", "objet": "nouvelle_reservation"}) == "annexe", "un soin au spa : vente annexe")
+ok(x["priorite"] == "courant" and x["priorite_libelle"] == "Vente annexe · arrivée après-demain · Rappel promis avant 11 h",
+   f"9 h : vente annexe, en gris, « {x['priorite_libelle']} »")
 passage(DEC18.replace(hour=11, minute=15))
 x = derniere(d4)
-ok(x["priorite"] == "haute" and "rappel promis en retard" in x["priorite_libelle"],
-   f"11 h 15 : priorité haute sans autre fait nouveau, « {x['priorite_libelle']} »")
+ok(x["priorite"] == "courant" and x["priorite_libelle"].startswith("Vente annexe"),
+   f"11 h 15 : reste une vente annexe, « {x['priorite_libelle']} »")
 with db.proprio() as c:
-    n = c.execute("select count(*) n from decisions where demande_id = %s", (d4,)).fetchone()["n"]
-ok(n == 2, "la montée de priorité est une décision figée de plus")
+    L = suivi.liste(c, hid, DEC18.replace(hour=11, minute=15))
+ok(any(r["id"] == d4 for r in L["annexe"]) and not any(r["id"] == d4 for r in L["a_traiter"]),
+   "le spa est rangé dans « Ventes annexes », pas dans « À traiter »")
+ok(suivi.type_vente({"a_vendre": "hebergement", "prestation": "spa"}) == "vente"
+   and suivi.type_vente({"a_vendre": "rien"}) == "service"
+   and suivi.type_vente({"sejour_reserve": "oui", "prestation": "restaurant"}) == "annexe"
+   and suivi.type_vente({"objet": "reclamation"}) == "service",
+   "type de vente : « ce qui reste à vendre » d'abord, sinon déduit")
 
 # ------------------------------------------------------------------ 6. devis par e-mail : vérifier, puis « reste à faire »
 c5 = securite.empreinte_numero("0611000105")
@@ -202,6 +210,41 @@ x = derniere(d5)
 ok(x["etat_apres"] == "a_traiter" and x["regle"] == "R8" and x["priorite"] == "haute",
    f"l'équipe confirme que le devis reste à envoyer : à traiter, priorité haute ({x['regle']}, {x['priorite']})")
 ok("devis promis en retard" in x["priorite_libelle"], f"« {x['priorite_libelle']} »")
+
+# ------------------------------------------------------------------ 6 bis. demande faite service fermé
+import horaires
+with db.proprio() as c:
+    c.execute("update services set horaires = %s where id = %s",
+              (Jsonb(horaires.lire("lun-ven 9h-21h ; sam 9h-17h30 ; dim fermé")), svc["Réservations"]))
+c6 = securite.empreinte_numero("0611000106")
+VEN = datetime(2027, 12, 17, 22, 5)                     # vendredi soir, Réservations fermées
+with db.proprio() as c:
+    a = appel(c, VEN, c6, service="Réception")
+    extraction(c, a, {"objet": "nouvelle_reservation", "prestation": "hebergement", "chambres": 2,
+                      "date_arrivee": date(2028, 1, 10), "actions": [{"qui": "client", "quoi": "rappeler"}]})
+    suivi.integrer_appel(c, a)
+    c.execute("update demandes set service = 'Réservations' where appel_origine_id = %s", (a,))
+passage(VEN.replace(hour=23))
+d6 = demande_de(a)
+x = derniere(d6)
+ok(x["etat_apres"] == "a_traiter" and x["regle"] == "R11",
+   f"« rappelez demain » à 22 h, Réservations fermées : la main revient à l'hôtel ({x['regle']})")
+ok(x["priorite"] == "suivre" and "dès l'ouverture, sam. 18 déc." in x["priorite_libelle"],
+   f"avant l'ouverture : « {x['priorite_libelle']} »")
+passage(datetime(2027, 12, 18, 9, 5))
+x = derniere(d6)
+ok(x["priorite"] == "haute" and "Réservations était fermé" in x["priorite_libelle"],
+   f"à l'ouverture : priorité haute, « {x['priorite_libelle']} »")
+c7 = securite.empreinte_numero("0611000107")
+with db.proprio() as c:
+    a = appel(c, VEN.replace(hour=15), c7, service="Réservations")
+    extraction(c, a, {"objet": "nouvelle_reservation", "prestation": "hebergement", "chambres": 2,
+                      "actions": [{"qui": "client", "quoi": "rappeler"}]})
+    suivi.integrer_appel(c, a)
+    c.execute("update demandes set service = 'Réservations' where appel_origine_id = %s", (a,))
+passage(VEN.replace(hour=23))
+ok(derniere(demande_de(a))["regle"] == "A1", "même demande pendant les horaires : en attente du client")
+ok(horaires.ouvert(None, VEN) is None, "pas d'horaires réglés : on ne suppose rien")
 
 # ------------------------------------------------------------------ 7. la liste trie par priorité
 with db.proprio() as c:

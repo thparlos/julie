@@ -4,7 +4,7 @@
 {% set sens = {'Inbound':'entrant','Outbound':'sortant','Internal':'interne'}.get(d.type, 'entrant') %}
 <section class="volet-schema sens-{{ sens }}" aria-label="Parcours de l'appel" data-courant="{{ d.id }}">
   <div class="ligne"><span class="discret pousse">Parcours de l'appel</span><a class="btn3 petit" href="/h/{{ h.id }}/journal" data-fermer-detail>← Revenir au journal complet</a></div>
-  <h2>{{ d.debut.strftime('%d/%m/%Y %H:%M') if d.debut else '—' }} · {% if d.interne %}{{ d.interlocuteurs }}{% elif d.appelant %}Client #{{ d.appelant }}{% elif d.renvoye %}Appel renvoyé{% else %}Appelant inconnu{% endif %}</h2>
+  <h2>{{ d.debut.strftime('%d/%m/%Y %H:%M') if d.debut else '—' }} · {% if d.interne %}{{ d.interlocuteurs }}{% elif d.categorie_txt %}{{ d.categorie_txt }}{% if d.chambre %} {{ d.chambre }}{% endif %}{% elif d.appelant %}Client #{{ d.appelant }}{% elif d.renvoye %}Appel renvoyé{% else %}Appelant inconnu{% endif %}</h2>
   <div class="ligne-badges">
     <span class="badge {{ {'Répondu':'ok','Sans réponse':'ko','Abandonné':'ko'}.get(d.statut, 'att') }}">{{ d.statut }}</span>
     <span class="badge sens sens-{{ sens }}">{{ {'entrant':'↙ Appel entrant','sortant':'↗ Appel sortant','interne':'⇄ Échange interne'}[sens] }}</span>

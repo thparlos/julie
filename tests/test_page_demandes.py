@@ -140,6 +140,37 @@ with TestClient(main.app):
        "note libre enregistrée et affichée sur la fiche")
     ok(cons.post(f"/h/{hid}/demandes/{dV}/note", data={"texte": "x"}, follow_redirects=False).status_code == 404,
        "note sur la demande d'une autre organisation : refusée")
+
+    # horaires d'ouverture par service, réglés sur la page Téléphones
+    r = integ.get(f"/h/{hid}/telephones")
+    ok(r.status_code == 200 and "Horaires d'ouverture des services" in r.text, "page Téléphones : horaires des services")
+    with db.proprio() as c:
+        sid = c.execute("select id from services where hotel_id = %s order by nom limit 1", (hid,)).fetchone()["id"]
+    r = integ.post(f"/h/{hid}/horaires", data={f"horaires_{sid}": "lun-ven 9h-21h ; sam 9h-17h30"})
+    ok("Horaires enregistrés." in r.text and "lun-ven 9h-21h ; sam 9h-17h30 ; dim fermé" in r.text,
+       "horaires enregistrés et relus")
+    r = integ.post(f"/h/{hid}/horaires", data={f"horaires_{sid}": "le matin"})
+    ok("Aucune plage horaire" in r.text, "horaires illisibles : message clair, rien d'enregistré")
+    ok(cons.post(f"/h/{hid}/horaires", data={f"horaires_{sid}": "lun 9h-10h"},
+                 follow_redirects=False).status_code in (302, 303, 403), "rôle Consultation : ne peut pas régler les horaires")
+
+    # numéros fréquents : les téléphones des chambres derrière une passerelle sont signalés, puis classés
+    chambres = securite.empreinte_numero("0185491212")
+    with db.proprio() as c:
+        for i in range(45):
+            c.execute("insert into appels (hotel_id, uid, debut, type, origine_empreinte, did) "
+                      "values (%s, %s, %s, 'Inbound', %s, %s)",
+                      (hid, f"ch{i}", MAINTENANT - timedelta(hours=7 * i + 1), chambres, f"01854902{70 + i % 4}"))
+    r = cons.get(f"/h/{hid}/demandes")
+    ok("1 numéro fréquent" in r.text and "Numéros fréquents" in r.text, "numéro suspect : bandeau sur les demandes")
+    r = cons.get(f"/h/{hid}/numeros-frequents")
+    ok(r.status_code == 200 and f"#{chambres[:4]}" in r.text and "Ne ressemble pas à un client" in r.text
+       and "appelle 4 lignes" in r.text, "page Numéros fréquents : le numéro est signalé avec ses raisons")
+    r = cons.post(f"/h/{hid}/numeros-frequents", data={"code": chambres[:4], "categorie": "chambres"})
+    ok("45 appel(s) mis à jour" in r.text and "Téléphones des chambres" in r.text, "classé « Téléphones des chambres »")
+    ok("numéro fréquent" not in cons.get(f"/h/{hid}/demandes").text, "classé : plus de bandeau")
+    ok(cons.post(f"/h/{voisin}/numeros-frequents", data={"code": chambres[:4], "categorie": "chambres"},
+                 follow_redirects=False).status_code in (302, 303, 403, 404), "autre organisation : refusé")
     r = cons.post(f"/h/{hid}/demandes/{dA}/repondre", data={"choix": "tentative"}, follow_redirects=False)
     with db.proprio() as c:
         ret = c.execute("select * from retours where demande_id = %s order by id desc limit 1", (dA,)).fetchone()

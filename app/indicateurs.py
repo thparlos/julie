@@ -25,7 +25,8 @@ def _groupe(e) -> str | None:
 
 def _lire(c, hotel_id, where: str, args: tuple, limite: int | None = None):
     appels = c.execute(f"""select a.id, a.debut, a.type, a.statut_final, a.duree_s, a.traitement_s, a.attente_s, a.did, a.renvoye,
-                                  a.origine_empreinte, y.resume, y.langue, y.issue, y.ressenti, y.a_rappeler, y.suivi,
+                                  case when a.categorie is null then a.origine_empreinte end origine_empreinte, a.categorie,
+                                  y.chambre, y.resume, y.langue, y.issue, y.ressenti, y.a_rappeler, y.suivi,
                                   y.suivi_service, y.contexte,
                                   (select statut from traitements_audio t where t.appel_id = a.id) analyse
                            from appels a left join syntheses y on y.appel_id = a.id
@@ -249,10 +250,13 @@ def _contacts(c, hotel_id, cles) -> dict:
     if cles:
         for r in c.execute("select a.origine_empreinte, a.debut, a.type, exists (select 1 from etapes e where "
                            "e.appel_id = a.id and e.decroche_humain) dec from appels a where a.hotel_id = %s "
-                           "and a.origine_empreinte = any(%s) and a.debut is not null and a.type <> 'Internal' "
+                           "and a.origine_empreinte = any(%s) and a.debut is not null and a.type <> 'Internal' and a.categorie is null "
                            "order by a.debut", (hotel_id, list(cles))):
             res[r["origine_empreinte"]].append((r["debut"], r["type"], r["dec"]))
     return res
+
+
+CATEGORIES_APPELANT = {"chambres": "Chambre", "equipe": "Équipe", "partenaire": "Partenaire", "relais": "Relais"}
 
 
 def _enrichir(a, legs, contacts, noms) -> dict:
@@ -271,6 +275,7 @@ def _enrichir(a, legs, contacts, noms) -> dict:
             "etapes": etapes_parcours(legs), "transfere": _transfere(legs), "interne": interne,
             "interlocuteurs": _interlocuteurs(legs, noms) if interne else None,
             "appelant": None if interne else (a["origine_empreinte"] or "")[:4], "rappels": len(precedents),
+            "categorie_txt": CATEGORIES_APPELANT.get(a.get("categorie")),
             "nb_precedents": len(avant), "contexte_appelant": [] if interne else contexte_appelant(a, avant),
             "rappel_en_attente": _a_rappeler(a, statut, apres), "numero": None,
             "couleur_issue": COULEUR_ISSUE.get(a["issue"], "neutre"),
@@ -332,7 +337,8 @@ def fil_client(uid, hotel_id, appel_id: int) -> dict | None:
     """Fiche du client de l'appel : tous les appels du même numéro sur 90 jours, du plus ancien au plus récent,
     avec l'appel affiché repéré. Aucune fiche pour un échange interne."""
     with db.web(uid) as c:
-        a = c.execute("select origine_empreinte, debut, type from appels where id = %s and hotel_id = %s",
+        a = c.execute("select case when categorie is null then origine_empreinte end origine_empreinte, debut, type "
+                      "from appels where id = %s and hotel_id = %s",
                       (appel_id, hotel_id)).fetchone()
         if not a or not a["origine_empreinte"] or a["type"] == "Internal":
             return None
@@ -415,7 +421,8 @@ def blocs_parcours(a, legs, noms) -> list[dict]:
                                     "appelle un numéro de l'organisation" if a.get("renvoye") else "appelle un numéro extérieur")
                   + (f" au {a['numero']}" if a.get("numero") else "") + f" · {heure}", "cls": "depart"}]
     else:
-        blocs = [{"t": (f"Client #{a['appelant']}" if a["appelant"] else
+        blocs = [{"t": (a["categorie_txt"] + (f" {a['chambre']}" if a.get("chambre") else "") if a.get("categorie_txt") else
+                        f"Client #{a['appelant']}" if a["appelant"] else
                         "Appel renvoyé · numéro du client masqué" if a.get("renvoye") else "Appelant inconnu")
                   + (f" · {a['numero']}" if a.get("numero") else ""),
                   "s": (f"appelle le {numero_lisible(a['did'])}" if a.get("did") else "appelle") + f" · {heure}", "cls": "depart"}]
