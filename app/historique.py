@@ -139,9 +139,9 @@ def prevenir_fin(import_id: int) -> None:
                 adresses.add(r["email"])
     for a in sorted(adresses):
         try:
-            emails.envoyer(a, f"L'historique des appels de {i['nom']} est récupéré",
-                           f"Bonjour,\n\nL'import de l'historique ({CHOIX.get(i['jours'], str(i['jours']) + ' jours')}) est "
-                           f"terminé : {texte}\n\n{config.URL}/h/{i['hotel_id']}", bouton="Voir les statistiques")
+            emails.notifier(a, f"L'historique des appels de {i['nom']} est récupéré",
+                            f"Bonjour,\n\nL'import de l'historique ({CHOIX.get(i['jours'], str(i['jours']) + ' jours')}) est "
+                            f"terminé : {texte}\n\n{config.URL}/h/{i['hotel_id']}", bouton="Voir les statistiques")
         except Exception:                                # noqa: BLE001 — l'import reste terminé
             log.exception("E-mail de fin d'import (organisation %s)", i["hotel_id"])
 

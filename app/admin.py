@@ -16,6 +16,7 @@ LIBELLES_ACTIONS = {
     "suspendre": "Compte suspendu",
     "reactiver": "Compte réactivé",
     "renvoyer_verification": "E-mail de vérification renvoyé",
+    "emails_prestataire": "E-mails du prestataire activés ou coupés",
 }
 
 

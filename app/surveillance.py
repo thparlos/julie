@@ -152,8 +152,8 @@ def signaler(c, h, e: dict) -> int:
         url = lien(hid, niveau, g["admin"])
         if notif.creer(c, g["id"], titre, texte, url, hid, k):
             n += 1
-            emails.envoyer(g["email"], titre, f"Bonjour,\n\n{texte}\n\n{config.URL}{url}\n",
-                           bouton="Voir dans CallPlot")
+            emails.notifier(g["email"], titre, f"Bonjour,\n\n{texte}\n\n{config.URL}{url}\n",
+                            bouton="Voir dans CallPlot")
     if niveau == "echec" and n and config.EMAIL_SUPPORT:
         emails.envoyer(config.EMAIL_SUPPORT, f"[Surveillance] Transcriptions en échec : {h['nom']}",
                        f"{e['echecs']} appel(s) en échec définitif cette semaine pour {h['nom']} ({hid}), "

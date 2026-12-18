@@ -602,7 +602,7 @@ def envoyer(c, doc, destinataires: list[str], par: str | None = None, entete: st
         points = "\n\nPoints d'attention :\n" + "\n".join(f"• {x}" for x in cr["points"][:4])
     statuts = {}
     for a in destinataires:
-        statuts[a] = emails.envoyer_suivi(
+        statuts[a] = emails.notifier_suivi(
                        a, f"{doc['titre']} · {cr['organisation']}",
                        "Bonjour,\n\n" + (f"{entete}\n\n" if entete else "") + (f"Voici une alerte CallPlot de {cr['organisation']}, détectée le {cr.get('detectee_le')}."
                           if cr.get("alerte") else
@@ -613,7 +613,7 @@ def envoyer(c, doc, destinataires: list[str], par: str | None = None, entete: st
                        f"\n\nLe document complet est joint en PDF. Vous pouvez aussi le consulter en ligne :\n"
                        f"{config.URL}/h/{doc['hotel_id']}/documents/{doc['id']}\n"
                        + (f"\nEnvoyé par {par}.\n" if par else ""),
-                       bouton="Voir le compte rendu", pieces=[fichier])
+                       bouton="Voir le compte rendu", pieces=[fichier], c=c)
     c.execute("update documents set envois = envois || %s::jsonb where id = %s",
               (json.dumps([{"le": datetime.now(ZoneInfo("Europe/Paris")).strftime("%d/%m/%Y à %H:%M"),
                             "a": destinataires, "par": par, "statuts": statuts}]), doc["id"]))
