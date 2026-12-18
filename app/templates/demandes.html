@@ -9,7 +9,8 @@
 {% endmacro %}
 {% block contenu %}
 <div class="entete"><div class="t"><h1>Demandes à suivre</h1>
-  <p class="question">Les demandes de vos clients qui attendent encore quelque chose de l'hôtel, repérées dans les conversations et le parcours des appels. Chaque fiche dit pourquoi elle est là, et ce qu'il faut corriger si elle se trompe.</p></div></div>
+  <p class="question">Les demandes de vos clients qui attendent encore quelque chose de l'hôtel, repérées dans les conversations et le parcours des appels. Chaque fiche dit pourquoi elle est là, et ce qu'il faut corriger si elle se trompe.</p></div>
+  <a class="btn2 petit" href="/h/{{ h.id }}/suivi-demandes">Suivi de la qualité</a></div>
 {% if info %}<div class="alerte ok">{{ info }}</div>{% endif %}
 
 <div class="carte" id="a-traiter"><h2>À traiter <span class="discret">({{ listes.a_traiter|length }})</span></h2>

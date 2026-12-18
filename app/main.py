@@ -1208,6 +1208,31 @@ async def retour_demande(request: Request, hid: str, did: int):
     raise Redirection(f"/h/{hid}/demandes/{did}?info=" + quote("Merci, votre retour est enregistré."))
 
 
+@app.get("/h/{hid}/suivi-demandes", response_class=HTMLResponse)
+def page_suivi_demandes(request: Request, hid: str, jours: int = 30, info: str = ""):
+    """Écran de suivi : cinq décomptes bruts, chacun avec ses cas, et l'échantillon d'appels sans fiche à relire."""
+    moi, ctx = pilotage(request, hid)
+    jours = jours if jours in (7, 30, 90) else 30
+    with db.proprio() as c:
+        fin = suivi.maintenant_local(c, hid) + timedelta(minutes=1)
+        n = suivi.decomptes(c, hid, fin - timedelta(days=jours), fin)
+        relire = suivi.echantillon(c, hid)
+    return page(request, "suivi_demandes.html", moi=moi, **ctx, menu="demandes", info=info, n=n, jours=jours,
+                relire=relire, seuil=suivi.SEUIL_POURCENTAGES)
+
+
+@app.post("/h/{hid}/suivi-demandes/relecture")
+async def relecture_demandes(request: Request, hid: str):
+    moi, ctx = pilotage(request, hid)
+    f = await formulaire(request)
+    with db.proprio() as c:
+        if f.get("reponse") not in ("oui", "non") or not suivi.relire(
+                c, hid, int(f.get("appel_id") or 0), f.get("reponse") == "oui", moi["id"],
+                str(f.get("commentaire") or "").strip()[:500] or None):
+            raise HTTPException(400, "Réponse ou appel inconnu.")
+    raise Redirection(f"/h/{hid}/suivi-demandes?info=" + quote("Merci, relecture enregistrée.") + "#relire")
+
+
 # ----------------------------------------------------------------- alertes
 @app.get("/h/{hid}/alertes", response_class=HTMLResponse)
 def page_alertes(request: Request, hid: str, info: str = "", erreur: str = ""):

@@ -12,7 +12,7 @@ critère a un rôle (déclencheur, condition nécessaire, motif de blocage, cont
 au modèle ; ici on ne manipule que des empreintes et des références d'appels.
 """
 import logging
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 
 from psycopg.types.json import Jsonb
 
@@ -758,3 +758,116 @@ def fiche(c, hotel_id, demande_id) -> dict | None:
         "lignes": h["lignes"], "attribution": h["attribution"], "retours": retours,
         "ouverte": courante["etat_apres"] in ("a_traiter", "a_verifier"),
     }
+
+
+# ------------------------------------------------------------------ écran de suivi : cinq décomptes bruts
+RELECTURE_PAR_JOUR = 5
+RELECTURE_DUREE_MIN = 60          # secondes de conversation
+SEUIL_POURCENTAGES = 50           # aucun pourcentage avant 50 cas jugés
+
+
+def _fiches(c, hotel_id, debut, fin):
+    """Décisions qui ont fait entrer une demande dans la liste (à traiter ou à vérifier) pendant la période,
+    avec le dernier retour de l'équipe sur chacune."""
+    return c.execute("""select x.id decision_id, x.demande_id, x.regle, x.regle_version, x.decide_le, x.etat_apres,
+                               d.objet, d.prestation, d.chambres, d.participants, d.date_arrivee, d.date_depart, d.nuits,
+                               r.pertinence, r.critere, r.correction, r.suite, r.montant
+                          from decisions x join demandes d on d.id = x.demande_id
+                          left join lateral (select * from retours r where r.decision_id = x.id
+                                             order by r.id desc limit 1) r on true
+                         where d.hotel_id = %s and x.decide_le >= %s and x.decide_le < %s
+                           and x.etat_apres in ('a_traiter', 'a_verifier')
+                           and (x.etat_avant is null or x.etat_avant not in ('a_traiter', 'a_verifier'))
+                         order by x.decide_le""", (hotel_id, debut, fin)).fetchall()
+
+
+def decomptes(c, hotel_id, debut: datetime, fin: datetime) -> dict:
+    """Les cinq décomptes de l'écran de suivi, chacun avec la liste de ses cas. Des nombres, pas de pourcentages
+    avant 50 cas jugés."""
+    fiches = [dict(f, titre=resume_demande(f), le=quand(f["decide_le"])) for f in _fiches(c, hotel_id, debut, fin)]
+    par_regle = {}
+    for f in fiches:
+        par_regle.setdefault(f["regle"], []).append(f)
+    relues = [f for f in fiches if f["pertinence"]]
+    verdicts = {k: [f for f in relues if f["pertinence"] == k] for k in ("oui", "non", "impossible")}
+    erreurs = {}
+    for f in verdicts["non"]:
+        cle = (f["regle"], f["critere"] or "non précisé", CORRECTIONS.get(f["correction"], "non précisée"))
+        erreurs.setdefault(cle, []).append(f)
+    relectures = c.execute("""select r.*, a.debut, y.resume from relectures r join appels a on a.id = r.appel_id
+                                left join syntheses y on y.appel_id = r.appel_id
+                               where r.hotel_id = %s and a.debut >= %s and a.debut < %s order by a.debut""",
+                           (hotel_id, debut, fin)).fetchall()
+    closes = c.execute("""select d.*, v.decide_le, x.attribution,
+                                 coalesce(d.montant_confirme, (select r.montant from retours r where r.demande_id = d.id
+                                                               and r.montant is not null order by r.id desc limit 1)) montant
+                            from demandes d join v_demandes_etat v on v.demande_id = d.id
+                            join decisions x on x.id = v.decision_id
+                           where d.hotel_id = %s and v.etat = 'close_reservee' and v.decide_le >= %s and v.decide_le < %s
+                           order by v.decide_le""", (hotel_id, debut, fin)).fetchall()
+    closes = [dict(r, titre=resume_demande(r), le=quand(r["decide_le"])) for r in closes]
+    apres = [r for r in closes if r["attribution"] == "confirmee_apres_rappel"]
+    return {
+        "proposees": {"total": len(fiches), "par_regle": dict(sorted(par_regle.items()))},
+        "relues": {"total": len(relues), "verdicts": verdicts, "pourcentages": len(relues) >= SEUIL_POURCENTAGES},
+        "erreurs": sorted(erreurs.items(), key=lambda kv: -len(kv[1])), "erreurs_total": len(verdicts["non"]),
+        "oublis": {"relues": len(relectures), "oublis": [r for r in relectures if r["action_a_faire"]],
+                   "liste": [dict(r, le=quand(r["debut"])) for r in relectures]},
+        "apres_rappel": {"nombre": len(apres), "montant": sum((r["montant"] or 0) for r in apres),
+                         "sans_montant": sum(1 for r in apres if r["montant"] is None), "liste": apres},
+        "sans_rappel": [r for r in closes if r["attribution"] != "confirmee_apres_rappel"],
+    }
+
+
+def echantillon(c, hotel_id, jour_: date | None = None, n: int = RELECTURE_PAR_JOUR) -> list:
+    """Conversations analysées de plus d'une minute, sans demande ouverte, pas encore relues, tirées au hasard
+    (le même tirage toute la journée), parmi les 7 derniers jours."""
+    jour_ = jour_ or maintenant_local(c, hotel_id).date()
+    rows = c.execute("""select a.id, a.debut, y.resume from appels a join syntheses y on y.appel_id = a.id
+                          join extractions x on x.appel_id = a.id and x.schema_version = %s
+                         where a.hotel_id = %s and a.debut >= %s and a.debut < %s
+                           and x.statut in ('synthese_sans_demande', 'demandes_extraites')
+                           and not exists (select 1 from demande_appels da where da.appel_id = a.id)
+                           and not exists (select 1 from relectures r where r.appel_id = a.id)
+                           and (select coalesce(sum(e.conversation_s), 0) from etapes e
+                                 where e.appel_id = a.id and e.decroche_humain) > %s
+                         order by md5(a.id::text || %s) limit %s""",
+                     (ia.SCHEMA_DEMANDES, hotel_id, datetime.combine(jour_ - timedelta(days=7), datetime.min.time()),
+                      datetime.combine(jour_ + timedelta(days=1), datetime.min.time()), RELECTURE_DUREE_MIN,
+                      jour_.isoformat(), n)).fetchall()
+    return [dict(r, le=quand(r["debut"])) for r in rows]
+
+
+def relire(c, hotel_id, appel_id, action_a_faire: bool, utilisateur_id=None, commentaire=None) -> bool:
+    if not c.execute("select 1 from appels where id = %s and hotel_id = %s", (appel_id, hotel_id)).fetchone():
+        return False
+    c.execute("""insert into relectures (appel_id, hotel_id, action_a_faire, utilisateur_id, commentaire)
+                 values (%s, %s, %s, %s, %s) on conflict (appel_id) do update set action_a_faire = excluded.action_a_faire,
+                   utilisateur_id = excluded.utilisateur_id, commentaire = excluded.commentaire, relu_le = now()""",
+              (appel_id, hotel_id, action_a_faire, utilisateur_id, commentaire))
+    return True
+
+
+def comparer(c, hotel_id, evaluateur, debut: datetime, fin: datetime) -> dict:
+    """Tester une nouvelle version de règle avant de l'activer : rejoue chaque décision de la période avec ce qui
+    était connu à l'époque, et liste les fiches que la nouvelle version retire ou ajoute, avec le verdict de l'équipe.
+    Rien n'est écrit."""
+    retirees, ajoutees, vus = [], [], set()
+    for x in c.execute("""select x.*, (select r.pertinence from retours r where r.decision_id = x.id
+                                       order by r.id desc limit 1) pertinence
+                            from decisions x join demandes d on d.id = x.demande_id
+                           where d.hotel_id = %s and x.decide_le >= %s and x.decide_le < %s order by x.id""",
+                       (hotel_id, debut, fin)).fetchall():
+        if x["demande_id"] in vus:
+            continue
+        nouveau = rejouer(c, x["demande_id"], x["decide_le"], evaluateur)
+        avant = x["etat_apres"] in ("a_traiter", "a_verifier")
+        apres = nouveau["etat"] in ("a_traiter", "a_verifier")
+        if avant != apres:
+            d = c.execute("select * from demandes where id = %s", (x["demande_id"],)).fetchone()
+            cas = {"demande_id": x["demande_id"], "titre": resume_demande(d), "le": quand(x["decide_le"]),
+                   "avant": f"{x['regle']} v{x['regle_version']}", "apres": f"{nouveau['regle']} v{nouveau['version']}",
+                   "pertinence": x["pertinence"]}
+            (retirees if avant else ajoutees).append(cas)
+            vus.add(x["demande_id"])
+    return {"retirees": retirees, "ajoutees": ajoutees}

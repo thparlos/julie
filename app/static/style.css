@@ -544,3 +544,4 @@ summary.btn3::-webkit-details-marker{display:none}
 .dem-reponses{display:flex;flex-direction:column;gap:10px}.dem-reponses .ligne{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
 .dem-retour{display:flex;flex-direction:column;gap:12px}.dem-retour fieldset{border:0;padding:0;display:flex;flex-wrap:wrap;gap:8px;align-items:center}
 .dem-retour legend{font-weight:600;margin-bottom:6px;width:100%}
+.dem-compte{display:inline;font-size:17px}details>summary{cursor:pointer}
