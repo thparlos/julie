@@ -64,11 +64,15 @@ def _types(c, hotel_id) -> tuple[list[str], bool]:
     return (["Inbound"], False) if entrants else (["Inbound", "Internal"], True)
 
 
-def chiffres(uid, hotel_id, periode: str = "7j") -> dict:
+def chiffres(uid, hotel_id, periode: str = "7j", debut=None, fin=None, libelle: str | None = None) -> dict:
+    """Chiffres clés sur un raccourci (jour, 7j, 30j) ou entre deux instants locaux [debut, fin[ (assistant)."""
     periode = periode if periode in PERIODES else "7j"
     with db.web(uid) as c:
         types, test = _types(c, hotel_id)
-        appels, etapes = _lire(c, hotel_id, f"a.type = any(%s) and a.debut >= {_depuis(periode)}", (types,))
+        if debut and fin:
+            appels, etapes = _lire(c, hotel_id, "a.type = any(%s) and a.debut >= %s and a.debut < %s", (types, debut, fin))
+        else:
+            appels, etapes = _lire(c, hotel_id, f"a.type = any(%s) and a.debut >= {_depuis(periode)}", (types,))
     decroches = [a for a in appels if any(e["decroche_humain"] for e in etapes[a["id"]])]
     conv = [sum(e["conversation_s"] or 0 for e in etapes[a["id"]] if e["decroche_humain"]) for a in decroches]
 
@@ -97,7 +101,19 @@ def chiffres(uid, hotel_id, periode: str = "7j") -> dict:
                     "messagerie": len(s["messagerie"]),
                     "sonnerie": round(sum(s["sonnerie"]) / len(s["sonnerie"])) if s["sonnerie"] else None}
                    for nom, s in sorted(g.items())]
-    return {"periode": periode, "libelle": PERIODES[periode][0], "test": test, "entrants": len(appels),
+    # appels manqués : où ils ont sonné (un même appel peut sonner sur plusieurs téléphones) et comment ils finissent
+    manques = [a for a in appels if not any(e["decroche_humain"] for e in etapes[a["id"]])]
+    sonne, sans_tel, issues = defaultdict(int), 0, defaultdict(int)
+    for a in manques:
+        noms = {n for n in (_groupe(e) for e in etapes[a["id"]]) if n}
+        for n in noms:
+            sonne[n] += 1
+        sans_tel += not noms
+        issues[_issue(a, etapes[a["id"]])] += 1
+    for s in par_service:
+        s["manques"] = sonne.get(s["nom"], 0)
+    return {"periode": periode, "libelle": libelle or PERIODES[periode][0], "test": test, "entrants": len(appels),
+            "manques_sans_telephone": sans_tel, "manques_par_issue": dict(issues),
             "taux": round(100 * len(decroches) / len(appels)) if appels else None,
             "manques": len(appels) - len(decroches),
             "conv_moy": round(sum(conv) / len(conv)) if conv else None, "par_service": par_service}

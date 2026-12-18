@@ -136,6 +136,59 @@ with TestClient(main.app):
         ok('"appels_recus": 0' in vus[1]["messages"][-1]["content"], "chiffres clés lus pour le modèle")
         ok(rep["liens"][0]["url"].startswith(f"/h/{hid}/rapports/analyse?q=Pourquoi") and "0612345678" not in rep["texte"], "bouton vers Nouvelle analyse pré-remplie, numéro masqué")
 
+        # appels de la semaine : 1 décroché, 3 manqués (iPhone seul, Accueil puis iPhone, raccroché à l'accueil vocal)
+        from datetime import datetime as _dt, timedelta as _td
+        import comptes_rendus as _cr
+        quand = _cr.maintenant_local("Europe/Paris") - _td(minutes=30)
+        with db.proprio() as c:
+            sv = {n: c.execute("insert into services (hotel_id, nom) values (%s, %s) returning id", (hid, n)).fetchone()["id"]
+                  for n in ("iPhone réception", "Accueil")}
+            for k, legs in enumerate([[("Accueil", True)], [("iPhone réception", False)],
+                                      [("Accueil", False), ("iPhone réception", False)], []]):
+                aid = c.execute("insert into appels (hotel_id, uid, debut, type, statut_final, duree_s) values (%s, %s, %s, 'Inbound', %s, 0) returning id",
+                                (hid, f"asst-{k}", quand, "ANSWERED" if k == 0 else "NO ANSWER")).fetchone()["id"]
+                for i, (nom_s, dec) in enumerate(legs):
+                    c.execute("insert into etapes (appel_id, numero, heure, vers_numero, statut, conversation_s, sonnerie_s, messagerie, decroche_humain, service_id) "
+                              "values (%s, %s, %s, '201', %s, %s, 20, false, %s, %s)",
+                              (aid, i + 1, quand, "ANSWERED" if dec else "NO ANSWER", 60 if dec else 0, dec, sv[nom_s]))
+
+        d, f, lib = assistant.bornes_chiffres({"periode": "semaine"}, "Europe/Paris")
+        ok(d.weekday() == 0 and d.hour == 0 and lib.startswith("Cette semaine"), "« cette semaine » = depuis lundi")
+        d, f, lib = assistant.bornes_chiffres({"jours": 10}, "Europe/Paris")
+        ok(round((f - d).total_seconds() / 86400) == 10 and lib == "10 derniers jours", "« les 10 derniers jours »")
+        d, f, lib = assistant.bornes_chiffres({"du": "2026-12-01", "au": "2026-12-05"}, "Europe/Paris")
+        ok((d, f) == (_dt(2026, 12, 1), _dt(2026, 12, 6)), "dates du/au, dernier jour inclus")
+
+        # 1er message : chiffres de la semaine, la réponse rapporte les données lues
+        vus.clear()
+        reponses[:] = [outil("chiffres_cles", periode="semaine"),
+                       {"role": "assistant", "content": "3 appels manqués cette semaine, dont 2 ont sonné sur l'iPhone réception."}]
+        h = [{"role": "user", "content": "Combien d'appels manqués cette semaine ?"}]
+        rep = adm.post(f"/h/{hid}/assistant", json={"messages": h}).json()
+        lu = json.loads(vus[1]["messages"][-1]["content"])
+        tel = {x["nom"]: x for x in lu["par_telephone"]}
+        ok(lu["appels_manques"] == 3 and tel["iPhone réception"]["appels_manques_qui_y_ont_sonne"] == 2
+           and tel["Accueil"]["appels_manques_qui_y_ont_sonne"] == 1 and lu["appels_manques_sans_sonner_sur_un_telephone"] == 1,
+           "manqués par téléphone et manqués qui n'ont sonné nulle part")
+        ok(lu["periode"].startswith("Cette semaine"), "période nommée dans les chiffres")
+        ok(rep["memo"] and rep["memo"][0]["outil"] == "chiffres_cles" and rep["memo"][0]["resultat"]["appels_manques"] == 3,
+           "la réponse rapporte les chiffres lus (gardés par le navigateur)")
+
+        # 2e message « et le dernier ? » : le modèle retrouve les chiffres de sa réponse précédente
+        vus.clear()
+        reponses[:] = [{"role": "assistant", "content": "Le 3e appel manqué a raccroché avant de sonner sur un téléphone."}]
+        h += [{"role": "assistant", "content": rep["texte"], "memo": rep["memo"]}, {"role": "user", "content": "et le dernier ?"}]
+        rep2 = adm.post(f"/h/{hid}/assistant", json={"messages": h}).json()
+        systeme = vus[0]["messages"][0]["content"]
+        ok("Données déjà lues" in systeme and '"appels_manques_sans_sonner_sur_un_telephone": 1' in systeme
+           and "réponse n°1" in systeme, "au message suivant, le modèle a les chiffres de sa réponse précédente")
+        ok("« et les 10 ? »" in systeme and "pas une durée" in systeme, "consigne : suivre la conversation")
+        ok(rep2["memo"] == [], "pas de nouvelles données lues, pas de memo")
+        # données trafiquées ou inconnues écartées
+        mauvais = [{"outil": "programmer_envoi", "args": {}, "resultat": {"x": 1}}, {"outil": "chiffres_cles", "resultat": "texte"},
+                   {"outil": "chiffres_cles", "args": {}, "resultat": {"y": "z" * 9900}}]
+        ok(assistant.nettoyer_memo(mauvais) == [] and assistant.nettoyer_memo("x") == [], "données renvoyées par le navigateur filtrées")
+
         # service IA en panne : le lecteur simple prend le relais
         assistant.httpx = types.SimpleNamespace(Client=lambda **kw: httpx.Client(transport=httpx.MockTransport(lambda r: httpx.Response(503))), HTTPError=httpx.HTTPError)
         rep = dire(adm, "un compte rendu par mail chaque mardi à 7h").json()
