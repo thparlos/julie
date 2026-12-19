@@ -1257,6 +1257,24 @@ async def classer_numero(request: Request, hid: str):
     raise Redirection(f"/h/{hid}/numeros-frequents?info=" + quote(texte))
 
 
+@app.post("/h/{hid}/numeros-frequents/lignes")
+async def lignes_sur_place(request: Request, hid: str):
+    """Relais : les lignes cochées sont celles des clients déjà sur place (ex. la file « IA Chambre »)."""
+    moi, ctx = pilotage(request, hid)
+    f = await formulaire(request)
+    code = str(f.get("code") or "")
+    with db.proprio() as c:
+        cible = next((r for r in correspondants.frequents(c, hid, suivi.maintenant_local(c, hid))
+                      if r["code"] == code and r["categorie"] == "relais"), None)
+        if not cible:
+            raise HTTPException(404, "Relais introuvable dans la liste.")
+        lignes = [k[6:] for k in f if k.startswith("ligne_")]
+        r = correspondants.regler_lignes(c, hid, cible["empreinte"], lignes, moi["id"])
+    texte = f"#{code} : {len(lignes)} ligne(s) « clients sur place »"
+    texte += f", {r['fiches_closes']} fiche(s) close(s)." if r["fiches_closes"] else "."
+    raise Redirection(f"/h/{hid}/numeros-frequents?info=" + quote(texte))
+
+
 @app.post("/h/{hid}/demandes/{did}/note")
 async def note_demande(request: Request, hid: str, did: int):
     """Une note libre de l'équipe sur la demande."""

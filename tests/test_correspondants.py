@@ -110,6 +110,37 @@ with db.proprio() as c:
     d3 = c.execute("select contact_empreinte from demandes where appel_origine_id = %s", (a3,)).fetchone()
 ok(d3 and d3["contact_empreinte"] is None, "relais : fiche ouverte sans client rattaché")
 
+# ------------------------------------------------------------------ 3 bis. relais : la ligne d'arrivée trie les appels
+ia_ = securite.empreinte_numero("0185491212")
+with db.proprio() as c:
+    correspondants.classer(c, hid, ia_, "relais")
+    def appel_relais(quand, did):
+        a = appel(c, quand, ia_)
+        c.execute("update appels set did = %s where id = %s", (did, a))
+        c.execute(f"""update appels a set categorie = {correspondants.CATEGORIE_APPEL} from correspondants k
+                       where a.id = %s and k.hotel_id = a.hotel_id and k.empreinte = a.origine_empreinte""", (a,))
+        extraction(c, a, DEMANDE)
+        return a
+    sur_place = appel_relais(J, "0185490098")          # file IA Chambre
+    exterieur = appel_relais(J, "+33185490095")        # file IA Réception
+integrer(sur_place), integrer(exterieur)
+ok(len(demandes_de(sur_place)) == 1 and len(demandes_de(exterieur)) == 1, "relais sans ligne réglée : deux fiches")
+with db.proprio() as c:
+    L = correspondants.lignes_appelees(c, hid, ia_, J + timedelta(days=1))
+    r = correspondants.regler_lignes(c, hid, ia_, ["01 85 49 00 98"])
+    cats = {x["id"]: x["categorie"] for x in c.execute("select id, categorie from appels where id = any(%s)",
+                                                         ([sur_place, exterieur],))}
+    etats = {x["appel_origine_id"]: x["etat"] for x in c.execute(
+        "select d.appel_origine_id, v.etat from demandes d left join v_demandes_etat v on v.demande_id = d.id "
+        "where d.appel_origine_id = any(%s)", ([sur_place, exterieur],))}
+ok(sorted(x["suffixe"] for x in L) == ["185490095", "185490098"], "les deux lignes appelées par le relais sont listées")
+ok(cats == {sur_place: "chambres", exterieur: "relais"}, f"arrivé par la file IA Chambre : appel des chambres ({cats})")
+ok(r["fiches_closes"] == 1 and etats[sur_place] == "close_sans_suite" and etats[exterieur] != "close_sans_suite",
+   "sa fiche est close, celle du client extérieur reste ouverte")
+with db.proprio() as c:
+    nouveau = appel_relais(J + timedelta(hours=1), "0185490098")
+ok(integrer(nouveau) == [], "nouvel appel par la file IA Chambre : aucune fiche")
+
 # ------------------------------------------------------------------ 4. un appel, un séjour, deux besoins : une fiche
 cl = securite.empreinte_numero("0611000201")
 with db.proprio() as c:

@@ -16,9 +16,21 @@ EXPLICATIONS = {
                 "gardé 30 jours.",
     "equipe": "Un membre de l'équipe : jamais de fiche, pas compté comme client.",
     "partenaire": "Taxi, fournisseur, prestataire : jamais de fiche, pas compté comme client.",
-    "relais": "De vrais clients transférés sans leur numéro : appels gardés, mais jamais regroupés en un seul client.",
+    "relais": "De vrais clients transférés sans leur numéro : appels gardés, mais jamais regroupés en un seul client. "
+              "Cochez ensuite les lignes par lesquelles arrivent les clients déjà sur place : ces appels sont traités "
+              "comme ceux des chambres.",
 }
 JOURS = 120
+
+# Catégorie d'un appel d'après le classement de son numéro : un relais arrivé par une ligne « sur place » est un appel
+# des chambres. a = appels, k = correspondants.
+CATEGORIE_APPEL = """case when k.categorie = 'relais'
+                         and right(regexp_replace(coalesce(a.did, ''), '[^0-9]', '', 'g'), 9) = any(k.lignes_sur_place)
+                         then 'chambres' when k.categorie = 'client' then null else k.categorie end"""
+
+
+def suffixe(numero) -> str:
+    return "".join(ch for ch in str(numero or "") if ch.isdigit())[-9:]
 SEUIL_APPELS = 40
 
 
@@ -43,10 +55,10 @@ def frequents(c, hotel_id, maintenant) -> list[dict]:
                   sum((a.type = 'Inbound')::int) entrants, sum((a.type = 'Outbound')::int) sortants,
                   count(distinct a.did) filter (where a.type = 'Inbound') lignes,
                   sum((a.type = 'Inbound' and (extract(hour from a.debut) >= 20 or extract(hour from a.debut) < 7))::int) nuit,
-                  min(a.debut) premier, max(a.debut) dernier, k.categorie, k.classe_le
+                  min(a.debut) premier, max(a.debut) dernier, k.categorie, k.classe_le, k.lignes_sur_place
              from appels a left join correspondants k on k.hotel_id = a.hotel_id and k.empreinte = a.origine_empreinte
             where a.hotel_id = %s and a.origine_empreinte is not null and a.type <> 'Internal' and a.debut >= %s
-            group by a.origine_empreinte, k.categorie, k.classe_le
+            group by a.origine_empreinte, k.categorie, k.classe_le, k.lignes_sur_place
            having count(*) >= %s
             order by count(*) desc limit 30""", (hotel_id, maintenant - timedelta(days=JOURS), SEUIL_APPELS)).fetchall()
     res = []
@@ -59,6 +71,8 @@ def frequents(c, hotel_id, maintenant) -> list[dict]:
             """select y.resume from appels a join syntheses y on y.appel_id = a.id
                 where a.hotel_id = %s and a.origine_empreinte = %s and y.resume not like 'Conversation inaudible%%'
                 order by a.debut desc limit 3""", (hotel_id, r["empreinte"]))]
+        r["lignes_appelees"] = lignes_appelees(c, hotel_id, r["empreinte"], maintenant) \
+            if r["categorie"] == "relais" else []
         res.append(r)
     return res
 
@@ -76,16 +90,51 @@ def classer(c, hotel_id, empreinte, categorie, utilisateur_id=None) -> dict:
     c.execute("""insert into correspondants (hotel_id, empreinte, categorie, classe_par) values (%s, %s, %s, %s)
                  on conflict (hotel_id, empreinte) do update set categorie = excluded.categorie,
                    classe_par = excluded.classe_par, classe_le = now()""", (hotel_id, empreinte, categorie, utilisateur_id))
-    appels = c.execute("update appels set categorie = %s where hotel_id = %s and origine_empreinte = %s",
-                       (None if categorie == "client" else categorie, hotel_id, empreinte)).rowcount
+    return _appliquer(c, hotel_id, empreinte, utilisateur_id)
+
+
+def regler_lignes(c, hotel_id, empreinte, lignes, utilisateur_id=None) -> dict:
+    """Relais : les lignes de l'hôtel par lesquelles arrivent les clients déjà sur place."""
+    c.execute("update correspondants set lignes_sur_place = %s where hotel_id = %s and empreinte = %s",
+              (sorted({suffixe(x) for x in lignes if len(suffixe(x)) == 9}), hotel_id, empreinte))
+    return _appliquer(c, hotel_id, empreinte, utilisateur_id)
+
+
+def _appliquer(c, hotel_id, empreinte, utilisateur_id=None) -> dict:
+    """Recalcule la catégorie des appels du numéro ; les fiches ouvertes nées d'un appel qui n'est pas un client
+    (chambres, équipe, partenaire) sont closes comme « pas une demande »."""
+    appels = c.execute(f"""update appels a set categorie = {CATEGORIE_APPEL} from correspondants k
+                           where k.hotel_id = a.hotel_id and k.empreinte = a.origine_empreinte
+                             and a.hotel_id = %s and a.origine_empreinte = %s""", (hotel_id, empreinte)).rowcount
     closes = 0
-    if categorie in ("chambres", "equipe", "partenaire"):
-        maintenant = suivi.maintenant_local(c, hotel_id)
-        for r in c.execute("""select d.id from demandes d left join v_demandes_etat v on v.demande_id = d.id
-                               where d.hotel_id = %s and d.contact_empreinte = %s
-                                 and coalesce(v.etat, '') not in ('close_reservee', 'close_sans_suite')""", (hotel_id, empreinte)).fetchall():
-            suivi.corriger(c, r["id"], "pas_une_demande", utilisateur_id, maintenant)
-            suivi.recalculer(c, r["id"], maintenant)
-            closes += 1
+    maintenant = suivi.maintenant_local(c, hotel_id)
+    for r in c.execute("""select distinct d.id from demandes d left join v_demandes_etat v on v.demande_id = d.id
+                           join appels a on a.id = d.appel_origine_id
+                           where d.hotel_id = %s and a.origine_empreinte = %s
+                             and a.categorie in ('chambres', 'equipe', 'partenaire')
+                             and coalesce(v.etat, '') not in ('close_reservee', 'close_sans_suite')""",
+                       (hotel_id, empreinte)).fetchall():
+        suivi.corriger(c, r["id"], "pas_une_demande", utilisateur_id, maintenant)
+        suivi.recalculer(c, r["id"], maintenant)
+        closes += 1
     c.execute("delete from stats_cache where hotel_id = %s", (hotel_id,))
     return {"appels": appels, "fiches_closes": closes}
+
+
+def lignes_appelees(c, hotel_id, empreinte, maintenant) -> list[dict]:
+    """Les lignes de l'hôtel qu'un relais appelle, avec le téléphone ou la file où elles arrivent."""
+    rows = c.execute("""select right(regexp_replace(a.did, '[^0-9]', '', 'g'), 9) suffixe, min(a.did) did, count(*) n
+                          from appels a where a.hotel_id = %s and a.origine_empreinte = %s and a.type = 'Inbound'
+                           and a.did is not null and a.debut >= %s
+                         group by 1 order by count(*) desc""",
+                     (hotel_id, empreinte, maintenant - timedelta(days=JOURS))).fetchall()
+    res = []
+    for r in rows:
+        if len(r["suffixe"] or "") != 9:
+            continue
+        p = c.execute("""select p.nom_yeastar, s.nom service from postes p left join services s on s.id = p.service_id
+                          where p.hotel_id = %s and p.valable_au is null and exists (select 1 from unnest(p.numeros_entrants) x
+                                where right(regexp_replace(x, '[^0-9]', '', 'g'), 9) = %s)
+                          order by p.genre <> 'file' limit 1""", (hotel_id, r["suffixe"])).fetchone()
+        res.append({**r, "arrivee": " · ".join(x for x in [(p or {}).get("service"), (p or {}).get("nom_yeastar")] if x)})
+    return res
