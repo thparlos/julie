@@ -132,10 +132,13 @@
     if (!texte || etat.attente) return;
     etat.messages.push({ role: 'user', content: texte });
     etat.attente = true; zone.value = ''; envoyer.disabled = true; rendre();
-    var historique = etat.messages.map(function (m) { return { role: m.role, content: m.content }; }).slice(-12);
+    // les données lues par l'assistant (chiffres…) repartent avec ses réponses : il garde le fil d'un message à l'autre
+    var historique = etat.messages.map(function (m) {
+      return m.memo && m.memo.length ? { role: m.role, content: m.content, memo: m.memo } : { role: m.role, content: m.content };
+    }).slice(-12);
     appeler('/h/' + hid + '/assistant', { messages: historique }).then(function (r) {
       etat.messages.push({ role: 'assistant', content: r.texte || 'Je n’ai pas de réponse.', liens: r.liens || [],
-                           propositions: r.propositions || [] });
+                           propositions: r.propositions || [], memo: r.memo || [] });
     }).catch(function () {
       etat.messages.push({ role: 'assistant', content: 'Le serveur ne répond pas. Réessayez dans un instant.', erreur: true });
     }).then(function () {

@@ -1725,12 +1725,18 @@ def _env_assistant(moi, ctx, hid) -> dict:
         programmes = c.execute("select * from comptes_rendus_programmes where hotel_id = %s order by cree_le",
                                (hid,)).fetchall() if "consultation" in roles else []
 
-    def chiffres(periode):
-        k = indicateurs.chiffres(moi["id"], hid, periode)
+    def chiffres(debut, fin, libelle):
+        k = indicateurs.chiffres(moi["id"], hid, debut=debut, fin=fin, libelle=libelle)
         return {"periode": k["libelle"], "appels_recus": k["entrants"], "taux_decroche_pct": k["taux"],
                 "appels_manques": k["manques"], "conversation_moyenne": indicateurs.duree(k["conv_moy"]),
-                "par_telephone": [{"nom": x["nom"], "appels": x["appels"], "decroches": x["decroches"]}
-                                  for x in k["par_service"][:20]]}
+                "appels_manques_selon_la_fin": k["manques_par_issue"],
+                "appels_manques_sans_sonner_sur_un_telephone": k["manques_sans_telephone"],
+                "par_telephone": [{"nom": x["nom"], "appels_qui_y_ont_sonne": x["appels"], "decroches": x["decroches"],
+                                   "appels_manques_qui_y_ont_sonne": x["manques"]}
+                                  for x in sorted(k["par_service"], key=lambda x: -x["appels"])[:20]],
+                "a_savoir": "Un appel manqué n'a été décroché par personne. Un même appel peut sonner sur plusieurs "
+                            "téléphones : la somme par téléphone peut dépasser le total. Les appels manqués « sans "
+                            "sonner sur un téléphone » ont raccroché avant (accueil vocal, file d'attente)."}
     return {"uid": moi["id"], "hid": hid, "email": moi["email"], "nom": moi["nom"], "roles": roles,
             "organisation": ctx["h"]["nom"], "fuseau": ctx["h"].get("fuseau") or "Europe/Paris",
             "telephones": telephones, "programmes": programmes, "chiffres": chiffres}
@@ -1749,7 +1755,7 @@ def assistant_message(request: Request, hid: str, corps: dict = Body(...)):
     rep = assistant.repondre(corps.get("messages") or [], _env_assistant(moi, ctx, hid))
     if rep.get("cout"):
         log.info("Assistant : organisation %s, coût IA %.5f €", hid, rep["cout"])
-    return JSONResponse({k: rep[k] for k in ("texte", "liens", "propositions")})
+    return JSONResponse({"texte": rep["texte"], **{k: rep.get(k) or [] for k in ("liens", "propositions", "memo")}})
 
 
 @app.post("/h/{hid}/assistant/confirmer")
